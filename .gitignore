@@ -88,3 +88,6 @@ __pycache__/
 
 # Backlog.md task board (local planning, not shared)
 /backlog/
+
+# Local agent instructions (not shared)
+/CLAUDE.md
