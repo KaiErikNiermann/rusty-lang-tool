@@ -1,24 +1,26 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type * as Monaco from "monaco-editor";
+  import {
+    createChecker,
+    RltError,
+    type Checker,
+    type CheckResult,
+    type Diagnostic,
+    type LanguageInfo,
+    type LoadState,
+    type Track,
+  } from "rusty-lang-tool";
+  import { attachChecker, type MonacoBinding } from "rusty-lang-tool/monaco";
 
-  import type { FetchState, WebManifest } from "#lib/artifacts/types.js";
-  import { makeByteToUtf16 } from "#lib/checker/spanmap.js";
-  import type { Diagnostic } from "#lib/checker/types.js";
-  import { WorkerChecker } from "#lib/checker/worker-client.js";
   import {
     ARTIFACT_BASE_URL,
     DEFAULT_LANG,
     DEFAULT_TRACK,
-    LOAD_PLANS,
     MANIFEST_URL,
     SAMPLE_TEXT,
     TRACK_STORAGE_KEY,
-    type TrackId,
   } from "#lib/config.js";
-  import { registerRltCodeActions } from "#lib/editor/codeactions.js";
-  import { DiagnosticIndex } from "#lib/editor/diagnostics.js";
-  import { applyFixAll, applyReplacement, byteSpanToRange } from "#lib/editor/fixes.js";
   import { loadMonaco, RLT_THEME } from "#lib/editor/monaco.js";
   import DownloadProgress from "#lib/ui/DownloadProgress.svelte";
   import DownloadTrackToggle from "#lib/ui/DownloadTrackToggle.svelte";
@@ -28,130 +30,68 @@
 
   let editorEl: HTMLDivElement;
 
-  let manifest = $state<WebManifest | null>(null);
+  let languages = $state<readonly LanguageInfo[]>([]);
   let currentLang = $state(DEFAULT_LANG);
   // Which download track the load uses (persisted across visits). Read from localStorage in onMount.
-  let currentTrack = $state<TrackId>(DEFAULT_TRACK);
+  let currentTrack = $state<Track>(DEFAULT_TRACK);
   let busy = $state(true);
   let ready = $state(false);
-  let fetchState = $state<FetchState>({ kind: "idle" });
+  let loadState = $state<LoadState>({ kind: "idle" });
   let errorMessage = $state<string | null>(null);
-  // The current check's findings plus the exact snapshot they were computed against. Byte spans are
-  // only valid against `checkedText`, so the panel's apply path guards on `model.getValue() === checkedText`.
-  let diagnostics = $state<Diagnostic[]>([]);
-  let checkedText = $state("");
+  // The latest result that still matches the editor text (the binding drops stale ones).
+  let result = $state<CheckResult | null>(null);
+  const diagnostics = $derived<Diagnostic[]>(result?.diagnostics ?? []);
   const findingCount = $derived(diagnostics.length);
 
   // The cascade layers active for the current language — L3 is shown when it ships a confusion model.
   const activeLayers = $derived(
-    manifest?.languages[currentLang]?.files["confusion.rkyv"]
+    languages.find((l) => l.code === currentLang)?.layers.includes("confusion")
       ? "L1 spelling · L2 grammar · L3 confusion"
       : "L1 spelling · L2 grammar",
   );
 
   // Non-reactive engine handles (set once in onMount).
-  let monaco: typeof Monaco | undefined;
   let editor: Monaco.editor.IStandaloneCodeEditor | undefined;
-  let model: Monaco.editor.ITextModel | undefined;
-  let client: WorkerChecker | undefined;
-  let overflowWidgets: HTMLDivElement | undefined;
-  const index = new DiagnosticIndex();
-  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-  let checkSeq = 0;
-
-  async function runCheck() {
-    if (!ready || !model || !client || !monaco) return;
-    const text = model.getValue();
-    const seq = ++checkSeq;
-    try {
-      const result = await client.check(text);
-      // Drop a superseded result, and never map a snapshot's spans onto an edited model.
-      if (seq !== checkSeq || !model || model.getValue() !== text) return;
-      index.apply(monaco, model, text, result);
-      diagnostics = result;
-      checkedText = text;
-    } catch (err) {
-      if (seq === checkSeq) console.error("check failed", err);
-    }
-  }
-
-  function scheduleCheck() {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => void runCheck(), 300);
-  }
-
-  /** Panel applies are only valid while the model still matches the snapshot the spans were built on. */
-  function spansValid(): boolean {
-    return !!model && model.getValue() === checkedText;
-  }
-
-  // After an edit lands the byte spans are stale, so re-check immediately instead of waiting out the
-  // debounce armed by the content-change event — the panel then refreshes within one (fast) check.
-  function recheckNow() {
-    clearTimeout(debounceTimer);
-    void runCheck();
-  }
+  let checker: Checker | undefined;
+  let binding: MonacoBinding | undefined;
 
   function fixOne(diag: Diagnostic, replacement: string) {
-    if (!model || !spansValid()) return;
-    const range = byteSpanToRange(model, makeByteToUtf16(checkedText), diag.span);
-    applyReplacement(model, range, replacement);
-    recheckNow();
-  }
-
-  function fixAll() {
-    if (!model || !spansValid()) return;
-    applyFixAll(model, makeByteToUtf16(checkedText), diagnostics);
-    recheckNow();
-  }
-
-  function reveal(diag: Diagnostic) {
-    if (!model || !editor || !spansValid()) return;
-    const range = byteSpanToRange(model, makeByteToUtf16(checkedText), diag.span);
-    editor.revealRangeInCenter(range);
-    editor.setSelection(range);
-    editor.focus();
+    binding?.applySuggestion(diag, diag.suggestions.findIndex((s) => s.replacement === replacement));
   }
 
   async function selectLanguage(code: string, rebuild = false) {
-    if (!client || !monaco || !model) return;
+    if (!checker || !editor) return;
     const previous = currentLang;
-    // Highlight the picked language immediately (the artifact swap can take a beat) and revert if it
-    // fails — so the button feels responsive instead of waiting on the internal load.
+    // Highlight the picked language at once (the artifact swap can take a beat) and revert if it fails.
     currentLang = code;
     busy = true;
     errorMessage = null;
-    // Drop the previous language's findings so the panel doesn't show stale rows during the load.
-    diagnostics = [];
-    checkedText = "";
-    // The first cascade layer to come online flips the UI to interactive; later layers (staged loads)
-    // just re-check so their findings appear progressively. A monolithic load fires this once ("all").
+    // The first layer to come online makes the editor interactive; the binding re-checks on every
+    // layer by itself, so later layers' findings appear as they arrive.
     let lit = false;
-    const onStage = () => {
-      if (!lit) {
-        lit = true;
-        ready = true;
-        busy = false;
-        const sample = SAMPLE_TEXT[code];
-        if (sample !== undefined && model) model.setValue(sample);
-      }
-      void runCheck();
+    const onLayer = () => {
+      if (lit) return;
+      lit = true;
+      ready = true;
+      busy = false;
+      const sample = SAMPLE_TEXT[code];
+      if (sample !== undefined) editor?.getModel()?.setValue(sample);
     };
     try {
-      await client.select(code, LOAD_PLANS[currentTrack], onStage, rebuild);
+      await checker.load(code, { onLayer, rebuild, track: currentTrack });
     } catch (err) {
-      // Only revert the language if nothing ever became usable — on a staged load, spelling may already
-      // be live (a later layer failing shouldn't yank the user back to the previous language).
+      // A newer selection aborts this one and owns `busy` from here on; nothing to show.
+      if (err instanceof RltError && err.code === "aborted") return;
+      // Keep the language if a staged load already made spelling usable.
       if (!lit) currentLang = previous;
       errorMessage = err instanceof Error ? err.message : String(err);
-    } finally {
-      busy = false;
     }
+    busy = false;
   }
 
   // Switch download track: persist the choice and rebuild the current language so the new path runs
   // (codec + progressive-vs-monolithic differ). Re-fetches only the bytes not already cached.
-  function selectTrack(track: TrackId) {
+  function selectTrack(track: Track) {
     if (track === currentTrack) return;
     currentTrack = track;
     try {
@@ -164,17 +104,17 @@
 
   onMount(() => {
     let disposed = false;
-    let codeActions: Monaco.IDisposable | undefined;
+    const unsubscribers: (() => void)[] = [];
 
     // Render hover / suggest / quick-fix widgets into a body-level node so the rounded editor frame's
     // `overflow-hidden` can't clip them (e.g. hovering an error on the first line). `fixedOverflowWidgets`
     // makes them position:fixed; the explicit dom node guarantees they live outside the clipped frame.
-    overflowWidgets = document.createElement("div");
+    const overflowWidgets = document.createElement("div");
     overflowWidgets.className = "monaco-editor rlt-overflow-widgets";
     document.body.append(overflowWidgets);
 
     (async () => {
-      monaco = await loadMonaco();
+      const monaco = await loadMonaco();
       if (disposed) return;
       editor = monaco.editor.create(editorEl, {
         value: "",
@@ -193,9 +133,6 @@
         fixedOverflowWidgets: true,
         overflowWidgetsDomNode: overflowWidgets,
       });
-      model = editor.getModel() ?? undefined;
-      codeActions = registerRltCodeActions(monaco, index);
-      editor.onDidChangeModelContent(scheduleCheck);
 
       // Restore the saved download track before the first load picks a plan.
       try {
@@ -206,9 +143,19 @@
       }
 
       try {
-        client = new WorkerChecker();
-        client.state.subscribe((s) => (fetchState = s));
-        manifest = await client.init(MANIFEST_URL, ARTIFACT_BASE_URL);
+        checker = await createChecker({
+          manifest: MANIFEST_URL,
+          sources: [ARTIFACT_BASE_URL],
+          track: currentTrack,
+          persistStorage: true,
+        });
+        if (disposed) return checker.dispose();
+        languages = checker.languages;
+        unsubscribers.push(checker.state.subscribe((s) => (loadState = s)));
+        binding = attachChecker(monaco, editor, checker, {
+          onError: (err) => console.error("check failed", err),
+        });
+        unsubscribers.push(binding.results.subscribe((r) => (result = r)));
         await selectLanguage(DEFAULT_LANG);
       } catch (err) {
         errorMessage = err instanceof Error ? err.message : String(err);
@@ -218,11 +165,11 @@
 
     return () => {
       disposed = true;
-      clearTimeout(debounceTimer);
-      codeActions?.dispose();
-      client?.dispose();
+      for (const u of unsubscribers) u();
+      binding?.dispose();
+      checker?.dispose();
       editor?.dispose();
-      overflowWidgets?.remove();
+      overflowWidgets.remove();
     };
   });
 </script>
@@ -243,14 +190,14 @@
     </p>
   </header>
 
-  {#if manifest}
+  {#if languages.length > 0}
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <LanguagePicker {manifest} current={currentLang} {busy} onselect={selectLanguage} />
+      <LanguagePicker {languages} current={currentLang} {busy} onselect={selectLanguage} />
       <DownloadTrackToggle current={currentTrack} {busy} onselect={selectTrack} />
     </div>
   {/if}
 
-  <DownloadProgress state={fetchState} />
+  <DownloadProgress state={loadState} />
 
   {#if errorMessage}
     <ErrorBanner message={errorMessage} onretry={() => selectLanguage(currentLang)} />
@@ -273,14 +220,19 @@
             <span
               class="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white/90"
             ></span>
-            Loading {manifest?.languages[currentLang]?.label ?? "language"}…
+            Loading {languages.find((l) => l.code === currentLang)?.label ?? "language"}…
           </span>
         </div>
       {/if}
     </div>
 
     {#if ready}
-      <FindingsPanel {diagnostics} onfix={fixOne} onfixall={fixAll} onreveal={reveal} />
+      <FindingsPanel
+        {diagnostics}
+        onfix={fixOne}
+        onfixall={() => binding?.applyAll()}
+        onreveal={(d) => binding?.reveal(d)}
+      />
     {/if}
   </div>
 

@@ -1,14 +1,14 @@
 <script lang="ts">
-  import type { TrackId } from "#lib/config.js";
+  import type { Track } from "rusty-lang-tool";
 
   interface Props {
-    current: TrackId;
+    current: Track;
     busy: boolean;
-    onselect: (track: TrackId) => void;
+    onselect: (track: Track) => void;
   }
   let { current, busy, onselect }: Props = $props();
 
-  const TRACKS: { id: TrackId; label: string; hint: string }[] = [
+  const TRACKS: { id: Track; label: string; hint: string }[] = [
     { id: "reliable", label: "Reliable", hint: "gzip · loads all at once · the dependable default" },
     {
       id: "fast",

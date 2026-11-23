@@ -4,10 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { sveltekit } from "@sveltejs/kit/vite";
-import type { Connect, Plugin } from "vite";
-// `defineConfig` from vitest/config (a superset of vite's) so the `test` block typechecks — vitest 4
-// no longer augments vite's own `UserConfig` with a `test` key.
-import { defineConfig } from "vitest/config";
+import { defineConfig, type Connect, type Plugin } from "vite";
 
 const ARTIFACTS_DIR = fileURLToPath(new URL("static/artifacts", import.meta.url));
 
@@ -48,9 +45,6 @@ const base: "" | `/${string}` = process.env.BASE_PATH
   ? `/${process.env.BASE_PATH.replace(/^\/+/, "")}`
   : "";
 
-// `$wasm` (the wasm-pack --target web bundle) is aliased via the sveltekit() `alias` option, which feeds
-// both Vite and TS. It's imported dynamically (client-only) so it never enters the SSR/prerender graph,
-// and excluded from dep-optimization so Vite serves the .wasm with the right MIME type.
 export default defineConfig({
   plugins: [
     rawArtifacts(),
@@ -59,24 +53,19 @@ export default defineConfig({
       // Fully static (no server). 404 fallback so the SPA route resolves under any path.
       adapter: adapter({ fallback: "404.html" }),
       paths: { base },
-      // `$wasm` → the wasm-pack (--target web) bundle. `alias` feeds both Vite and the generated
-      // tsconfig paths, so TS resolves the .js import to its sibling rlt_wasm.d.ts.
-      alias: { $wasm: "../crates/rlt-wasm/pkg/rlt_wasm.js" },
       // The whole app is client-only (WASM + Monaco are browser-only); see +layout.ts.
       prerender: { entries: ["*"] },
     }),
   ],
-  optimizeDeps: { exclude: ["$wasm"] },
-  // The wasm-pack bundle (`$wasm`) + its `rlt_wasm_bg.wasm` live in ../crates/rlt-wasm/pkg, outside the
-  // web root, so the dev server must be allowed to serve from the repo root (the `?url` asset import in
-  // checker/wasm.ts pulls the binary from there).
-  server: { fs: { allow: [".."] } },
-  // The checker worker dynamically imports `$wasm` (code-splitting), so it must be bundled as an ES
-  // module — Vite's default IIFE worker format can't code-split.
+  // `rusty-lang-tool` is a workspace package, so Vite serves it as source rather than pre-bundling
+  // it; that keeps its `new URL("./worker.js" | "./wasm/rlt_wasm_bg.wasm", import.meta.url)`
+  // references intact. Excluding it says so explicitly, should it ever come from the registry.
+  optimizeDeps: { exclude: ["rusty-lang-tool"] },
+  // The workspace package sits outside the paths Vite serves by default; without this its worker
+  // script is refused with 403. (A copy installed from the registry lives in node_modules, which is
+  // allowed already.)
+  server: { fs: { allow: ["packages"] } },
+  // The library's worker dynamically imports the wasm-pack glue (code-splitting), so it must be bundled
+  // as an ES module — Vite's default IIFE worker format can't code-split.
   worker: { format: "es" },
-  // Vitest: jsdom for the spanmap/DOM-touching unit tests.
-  test: {
-    environment: "jsdom",
-    include: ["src/**/*.test.ts"],
-  },
 });

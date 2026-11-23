@@ -3,7 +3,7 @@
 // editing features work without the language-service workers we don't need (plain text + our markers).
 import type * as Monaco from "monaco-editor";
 
-import type { DiagnosticSource } from "../checker/types";
+import type { DiagnosticSource } from "rusty-lang-tool";
 
 let monacoPromise: Promise<typeof Monaco> | null = null;
 

@@ -1,6 +1,6 @@
 import { resolve } from "$app/paths";
 
-import type { LoadPlan } from "./artifacts/types";
+import type { Track } from "rusty-lang-tool";
 
 // The site root under the base path (`/<repo>/` on Pages, `/` locally). Not `asset(...)`: that is typed
 // against the files in static/, and the manifest + artifacts are only staged there at build time.
@@ -9,29 +9,15 @@ const ROOT = resolve("/");
 /** The integrity manifest baked into the deployed site (root of trust). */
 export const MANIFEST_URL = `${ROOT}web-artifacts.json`;
 
-/** The named download tracks the UI toggle picks between. */
-export type TrackId = "reliable" | "fast";
-
-/**
- * Download-track presets:
- * - **reliable** — gzip artifacts inflated by the browser, built in one shot. The dependable default.
- * - **fast** — smaller brotli artifacts (decoded in wasm) loaded progressively, so spelling appears
- *   before grammar/confusion finish downloading. Newer path, hence "beta".
- */
-export const LOAD_PLANS: Record<TrackId, LoadPlan> = {
-  reliable: { codec: "gzip", staged: false },
-  fast: { codec: "brotli", staged: true },
-};
-
-export const DEFAULT_TRACK: TrackId = "reliable";
+export const DEFAULT_TRACK: Track = "reliable";
 
 /** `localStorage` key persisting the user's track choice across visits. */
 export const TRACK_STORAGE_KEY = "rlt-download-track";
 
 /**
- * Where the compressed `.gz` artifacts live. In production this is the GitHub Release download URL
- * (passed at build via `VITE_ARTIFACT_BASE_URL`); locally it falls back to a static server you point
- * at `dist/web-artifacts/` (see README), or the site's own `/artifacts` dir.
+ * Where the compressed artifacts live: the site's own `/artifacts` directory, where the Pages build
+ * copies the release assets (GitHub Release downloads send no CORS header, so the page cannot fetch
+ * them directly). `VITE_ARTIFACT_BASE_URL` points the demo at another host.
  */
 export const ARTIFACT_BASE_URL = import.meta.env.VITE_ARTIFACT_BASE_URL ?? `${ROOT}artifacts`;
 
