@@ -93,3 +93,4 @@ __pycache__/
 
 # Local agent instructions (not shared)
 /CLAUDE.md
+/bench/harper-worker/target/

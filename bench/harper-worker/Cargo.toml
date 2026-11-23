@@ -1,0 +1,21 @@
+[package]
+name = "harper-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Times Harper on a corpus, speaking the protocol of the bench_worker example"
+
+# Standalone on purpose: Harper is only a benchmark subject, so it stays out of the root workspace
+# and its lock file.
+[workspace]
+
+[[bin]]
+name = "harper_worker"
+path = "src/main.rs"
+
+[dependencies]
+harper-core = "=3.2.0"
+serde_json = "1"
+
+[profile.release]
+debug = false
