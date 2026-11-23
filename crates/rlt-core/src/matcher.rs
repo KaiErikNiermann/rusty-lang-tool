@@ -198,6 +198,14 @@ struct CompiledSuggestion {
     parts: Vec<CompiledPart>,
 }
 
+impl CompiledSuggestion {
+    /// Whether the template is empty on purpose (`<suggestion></suggestion>`): it deletes the
+    /// marked text.
+    fn deletes(&self) -> bool {
+        self.parts.is_empty()
+    }
+}
+
 enum CompiledPart {
     Text(String),
     /// Copy the Nth matched token's surface, apply the optional regex substitution, then `case`.
@@ -530,7 +538,13 @@ impl CompiledRegexpRule {
                         .collect()
                 })
                 .collect();
-            let suggestions = dedup_suggestions(rendered.iter().cloned());
+            let suggestions =
+                dedup_suggestions(rendered.iter().zip(&self.suggestions).map(|(r, t)| {
+                    (
+                        r.as_slice(),
+                        t.as_ref().is_some_and(CompiledSuggestion::deletes),
+                    )
+                }));
             if suggestions.is_empty() {
                 continue;
             }
@@ -599,15 +613,23 @@ fn render_regexp_suggestion(sug: &CompiledSuggestion, caps: &regex::Captures) ->
     Some(out)
 }
 
-/// Collect rendered suggestion strings into [`Suggestion`]s, dropping empties and duplicates
-/// (order-preserving) — the same templates can render to the same correction.
-fn dedup_suggestions(rendered: impl Iterator<Item = Vec<String>>) -> Vec<Suggestion> {
+/// Collect rendered suggestion strings into [`Suggestion`]s, dropping duplicates (order-preserving)
+/// — the same templates can render to the same correction — and empties, except those of a
+/// template that is empty on purpose: `<suggestion></suggestion>` offers to delete the marked text
+/// (LT keeps it as a suggestion with no replacement text), whereas a template whose references
+/// render nothing has no correction to offer.
+fn dedup_suggestions<'a>(rendered: impl Iterator<Item = (&'a [String], bool)>) -> Vec<Suggestion> {
     let mut seen: Vec<String> = Vec::new();
     let mut out = Vec::new();
-    for rep in rendered.flatten() {
-        if !rep.is_empty() && !seen.contains(&rep) {
+    for (forms, deletes) in rendered {
+        for rep in forms {
+            if (rep.is_empty() && !deletes) || seen.contains(rep) {
+                continue;
+            }
             seen.push(rep.clone());
-            out.push(Suggestion { replacement: rep });
+            out.push(Suggestion {
+                replacement: rep.clone(),
+            });
         }
     }
     out
@@ -1227,7 +1249,12 @@ fn render(
             })
         })
         .collect();
-    let suggestions = dedup_suggestions(rendered.iter().cloned());
+    let suggestions = dedup_suggestions(rendered.iter().zip(&rule.suggestions).map(|(r, t)| {
+        (
+            r.as_slice(),
+            t.as_ref().is_some_and(CompiledSuggestion::deletes),
+        )
+    }));
     if suggestions.is_empty() {
         return None;
     }
@@ -2968,6 +2995,45 @@ mod tests {
             ],
         );
         assert_eq!(matcher.grammar_diagnostics("isst isse", &other), []);
+    }
+
+    #[test]
+    fn an_empty_suggestion_deletes_the_marked_text() {
+        // DOPPELTES_VERB: `<suggestion></suggestion>`. LT keeps it; an empty rendering from
+        // references that match nothing is still no correction.
+        let delete = Rule {
+            id: "DEL".to_owned(),
+            pattern: vec![Construct::MarkerStart, lit("dog"), Construct::MarkerEnd],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![IrSuggestion { parts: vec![] }],
+        };
+        let matcher = IrMatcher::new(&[delete]);
+        let analysis = analyze("dog", &[("dog", &[], &[])]);
+        assert_eq!(replacements(&matcher, "dog", &analysis), [String::new()]);
+
+        let optional = Rule {
+            id: "OPT".to_owned(),
+            pattern: vec![
+                Construct::Token(TokenPat {
+                    text: Some("cat".to_owned()),
+                    min: Some(0),
+                    ..Default::default()
+                }),
+                lit("dog"),
+            ],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![SugPart::Token {
+                    no: 1,
+                    case: Case::Keep,
+                    transform: None,
+                }],
+            }],
+        };
+        let matcher = IrMatcher::new(&[optional]);
+        assert_eq!(replacements(&matcher, "dog", &analysis), [] as [String; 0]);
     }
 
     /// A back-reference behind an optional first element still gets the bounded work of
