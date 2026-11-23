@@ -47,7 +47,7 @@ semgrep:
 
 # Check the repo's semgrep rules fire on their planted cases (.semgrep/fixtures)
 semgrep-test:
-    for r in conventions core-utils; do poetry run semgrep --test --metrics=off --config ".semgrep/$r.yml" ".semgrep/fixtures/$r.ts"; done
+    for f in .semgrep/fixtures/*.*; do r=$(basename "${f%.*}"); poetry run semgrep --test --metrics=off --config ".semgrep/$r.yml" "$f"; done
 
 # Install the pinned semgrep (Poetry, py3.12) — run once after cloning
 semgrep-setup:

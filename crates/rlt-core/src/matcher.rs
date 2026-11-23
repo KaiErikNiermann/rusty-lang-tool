@@ -53,6 +53,11 @@ impl IrMatcher {
     /// (`<match postag=…>`) are rendered with them, otherwise they behave as in [`IrMatcher::new`].
     #[must_use]
     pub fn with_synthesizer(rules: &[Rule], synthesizer: Option<Arc<dyn Synthesizer>>) -> Self {
+        crate::regex_cache::scoped(|| Self::build(rules, synthesizer))
+    }
+
+    /// [`with_synthesizer`](Self::with_synthesizer), inside its regex cache scope.
+    fn build(rules: &[Rule], synthesizer: Option<Arc<dyn Synthesizer>>) -> Self {
         let synthesis = synthesizer.is_some();
         let mut compiled = Vec::new();
         let mut by_first_literal: HashMap<String, Vec<usize>> = HashMap::new();
@@ -193,7 +198,7 @@ enum CompiledPart {
     Token {
         no: usize,
         case: Case,
-        regex: Option<(Regex, String)>,
+        regex: Option<(Arc<Regex>, String)>,
     },
     /// The inflected forms of the Nth matched token (see [`CompiledSynth`]); every form is cased
     /// like the matched surface and yields its own suggestion.
@@ -256,12 +261,12 @@ struct TokenMatcher {
 
 enum TextMatch {
     Literal { value: String, case_sensitive: bool },
-    Regex(Regex),
+    Regex(Arc<Regex>),
 }
 
 enum TagMatch {
     Literal(String),
-    Regex(Regex),
+    Regex(Arc<Regex>),
 }
 
 impl TagMatch {
@@ -390,7 +395,7 @@ fn compile_token_part(
 ) -> Option<CompiledPart> {
     let regex = match transform {
         Some((m, r)) => {
-            let re = Regex::new(&crate::java_regex::translate(m)).ok()?;
+            let re = crate::regex_cache::compile(&crate::java_regex::translate(m))?;
             let rep = crate::java_regex::translate_replacement(r, re.captures_len() - 1);
             Some((re, rep))
         }
@@ -403,7 +408,7 @@ fn compile_token_part(
 struct CompiledRegexpRule {
     id: String,
     message: String,
-    regex: Regex,
+    regex: Arc<Regex>,
     mark: Option<usize>,
     /// Indexed like the IR rule's suggestions; `None` where a template cannot render.
     suggestions: Vec<Option<CompiledSuggestion>>,
@@ -462,7 +467,7 @@ fn compile_regexp_rule(r: &Rule) -> Option<CompiledRegexpRule> {
     } else {
         format!("(?i){pattern}")
     };
-    let regex = Regex::new(&crate::java_regex::translate(&src)).ok()?;
+    let regex = crate::regex_cache::compile(&crate::java_regex::translate(&src))?;
     // Capture groups carry no tags, so there is nothing to synthesize from.
     let suggestions = compile_suggestions(&r.suggestions, false)?;
     Some(CompiledRegexpRule {
@@ -635,10 +640,10 @@ fn compile_constraint(
 }
 
 /// Compile a whole-token-anchored regex (optionally case-insensitive). `None` on regex error.
-fn anchored(pattern: &str, case_insensitive: bool) -> Option<Regex> {
+fn anchored(pattern: &str, case_insensitive: bool) -> Option<Arc<Regex>> {
     let prefix = if case_insensitive { "(?i)" } else { "" };
     let pattern = crate::java_regex::translate(pattern);
-    Regex::new(&format!("{prefix}^(?:{pattern})$")).ok()
+    crate::regex_cache::compile(&format!("{prefix}^(?:{pattern})$"))
 }
 
 /// Whether whitespace precedes `tokens[k]` — i.e. there is a gap between this token's start and the
@@ -1288,7 +1293,9 @@ impl Disambiguator {
     #[must_use]
     pub fn new(rules: &[DisambigRule]) -> Self {
         Self {
-            rules: rules.iter().filter_map(compile_disambig).collect(),
+            rules: crate::regex_cache::scoped(|| {
+                rules.iter().filter_map(compile_disambig).collect()
+            }),
         }
     }
 

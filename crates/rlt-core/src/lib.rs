@@ -18,6 +18,7 @@
 mod disambig;
 mod java_regex;
 mod matcher;
+mod regex_cache;
 mod spell;
 mod synth;
 #[doc(hidden)]

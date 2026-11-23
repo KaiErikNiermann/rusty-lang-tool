@@ -10,6 +10,8 @@
 
 use std::collections::BTreeSet;
 
+use std::sync::Arc;
+
 use regex::Regex;
 
 use crate::{Token, java_regex};
@@ -37,9 +39,9 @@ pub(crate) struct CompiledSynth {
     /// `Match.setLemmaString` sets `postagRegexp = true`, `Match.java` line 133).
     regexp: bool,
     /// `postag` as a regex that must match a whole tag (Java `matches`).
-    tag_full: Regex,
+    tag_full: Arc<Regex>,
     /// `postag` unanchored, for `replaceAll` (Java's `Matcher.replaceAll` finds anywhere).
-    tag_find: Regex,
+    tag_find: Arc<Regex>,
     /// `postag_replace`, in the `regex` crate's replacement syntax.
     replace: Option<String>,
     /// A fixed lemma to inflect instead of the matched token's lemmas.
@@ -58,11 +60,11 @@ impl CompiledSynth {
         suppress: bool,
     ) -> Option<Self> {
         let translated = java_regex::translate(postag);
-        let tag_find = Regex::new(&translated).ok()?;
+        let tag_find = crate::regex_cache::compile(&translated)?;
         Some(Self {
             postag: postag.to_owned(),
             regexp: postag_regexp || lemma.is_some(),
-            tag_full: Regex::new(&format!("^(?:{translated})$")).ok()?,
+            tag_full: crate::regex_cache::compile(&format!("^(?:{translated})$"))?,
             replace: postag_replace
                 .map(|r| java_regex::translate_replacement(r, tag_find.captures_len() - 1)),
             tag_find,
