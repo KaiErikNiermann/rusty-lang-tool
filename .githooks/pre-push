@@ -27,6 +27,13 @@ else
     echo "  skipped: jscpd not installed (pnpm add -g jscpd)"
 fi
 
+echo "[pre-push] cargo deny (advisories, deny.toml)"
+if command -v cargo-deny >/dev/null 2>&1; then
+    cargo deny check advisories
+else
+    echo "  skipped: cargo-deny not installed (cargo install cargo-deny --version 0.20.2 --locked)"
+fi
+
 echo "[pre-push] cargo test"
 cargo test --workspace
 

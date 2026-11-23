@@ -31,6 +31,13 @@ jobs:
         run: cargo fmt --all --check
       - name: language coherence (every configured language wired into all sites; no fetch needed)
         run: cargo run -p xtask -- lang-coherence
+      # Pinned: cargo-deny 0.22 changed the `unmaintained` default, which flips which ignores count
+      # as used; deny.toml sets it explicitly, and the pin keeps CI and local runs in step.
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with: { tool: cargo-deny@0.20.2 }
+      - name: dependency advisories (deny.toml)
+        run: cargo deny check advisories
 
   test:
     runs-on: ubuntu-latest

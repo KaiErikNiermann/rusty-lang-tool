@@ -61,8 +61,12 @@ web-lint:
 dup:
     jscpd --config .jscpd.json --silent
 
-# The blocking gate mirrored from CI / pre-push (clippy + semgrep + duplication + coherence + tests)
-check: clippy semgrep semgrep-test dup coherence test
+# Dependency advisories (deny.toml; CI pins cargo-deny 0.20.2)
+deny:
+    cargo deny check advisories
+
+# The blocking gate mirrored from CI / pre-push (clippy + semgrep + duplication + advisories + coherence + tests)
+check: clippy semgrep semgrep-test dup deny coherence test
 
 # --- LanguageTool data & artifacts ---
 
