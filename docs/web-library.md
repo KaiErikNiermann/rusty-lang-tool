@@ -4,9 +4,10 @@ The web demo in `web/` used to hold everything needed to run the checker in a br
 
 ## Scope
 
-The package relays what the engine produces. It adds no rules, no ranking and no UI widgets of its own. It has two entry points in one package, `rusty-lang-tool`:
+The package relays what the engine produces. It adds no rules, no ranking and no UI widgets of its own. It has three entry points in one package, `rusty-lang-tool`:
 
 - `rusty-lang-tool` is the programmatic side: artifact loading, the worker, `check()`, typed errors, and small editor-independent primitives (span mapping, fix planning).
+- `rusty-lang-tool/inline` runs the engine on the calling thread instead of in a worker. It is a separate entry so that a page using the worker never references the engine, and its bundler does not emit a second copy of the `.wasm` for the main thread.
 - `rusty-lang-tool/monaco` binds those primitives to a Monaco editor: markers, quick fixes and a debounced re-check. Monaco is an optional peer dependency and is passed in by the caller, so the core entry never imports it.
 
 Other editors (CodeMirror, a plain `<textarea>`) are served by the core primitives; adapters for them can be added later as further subpath exports.
@@ -37,14 +38,14 @@ Options:
 | `languages` | all in the manifest | allow-list of language codes this checker may load |
 | `track` | `"reliable"` | `"reliable"` (gzip, one build once every file is in), `"fast"` (brotli decoded in wasm, layers built as they arrive), or an explicit `{ codec, staged }` |
 | `wasm` | the bundled `.wasm` | URL or bytes of `rlt_wasm_bg.wasm`, for pages that host it elsewhere |
-| `worker` | `"auto"` | `"auto"` runs in a Web Worker when one is available, `false` runs on the calling thread, a function returns a `Worker` the caller built (for bundlers that need their own worker syntax) |
+| `worker` | `"auto"` | `"auto"` runs in a Web Worker (and fails with `unsupported` where there is none); a function returns a `Worker` the caller built (for bundlers that need their own worker syntax); `inline` from `rusty-lang-tool/inline` runs on the calling thread (Node, tests) |
 | `cache` | on | Cache Storage name for verified artifacts, or `false` to keep nothing between visits |
 | `persistStorage` | `false` | ask the browser to make the cache persistent (`navigator.storage.persist()`); some browsers ask the user first |
 | `maxLiveCheckers` | `3` | how many built languages stay in memory for instant switching |
 | `maxTextLength` | `1_000_000` | longest text `check()` accepts, in UTF-16 code units |
 | `attempts` | `3` | rounds over all sources per artifact before giving up |
 
-Everything in the options must be structured-cloneable, because the worker receives them; that is why sources are strings and templates rather than callbacks. A custom `fetch` is only accepted with `worker: false`.
+Everything in the options must be structured-cloneable, because the worker receives them; that is why sources are strings and templates rather than callbacks. A custom `fetch` is only accepted with `worker: inline`.
 
 ## Hosting and fallback
 
@@ -117,4 +118,4 @@ The core entry exports what any editor binding needs:
 
 ## Package layout and build
 
-The package lives in `web/packages/rusty-lang-tool/`, a pnpm workspace member next to the demo, which depends on it with `workspace:*`. It is plain TypeScript compiled by `tsc` to ES modules with declarations. Not bundling keeps the `new URL("./worker.js", import.meta.url)` and `new URL("./wasm/rlt_wasm_bg.wasm", import.meta.url)` references intact. Vite resolves both to emitted assets (the demo builds this way); webpack 5 documents the same pattern but has not been tested here. A Vite dev server serving the package from a workspace needs its directory in `server.fs.allow`, or the worker script is refused with 403. The wasm-pack output (`--target web`) is copied into the package at build time and shipped in it.
+The package lives in `web/packages/rusty-lang-tool/`, a pnpm workspace member next to the demo, which depends on it with `workspace:*`. It is plain TypeScript compiled by `tsc` to ES modules with declarations. Not bundling keeps the `new URL("./worker.js", import.meta.url)` and `new URL("./wasm/rlt_wasm_bg.wasm", import.meta.url)` references intact. Vite and webpack 5 both resolve them to emitted assets: the browser tests build a fixture page with each and run it in Chromium, Firefox and WebKit. Relative imports carry `.js` extensions (`NodeNext` resolution), which webpack and Node need for ES modules. A Vite dev server serving the package from a workspace needs its directory in `server.fs.allow`, or the worker script is refused with 403. The wasm-pack output (`--target web`) is copied into the package at build time and shipped in it.

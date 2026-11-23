@@ -36,9 +36,19 @@ binding.results.subscribe((r) => console.log(r?.diagnostics.length ?? 0, "issues
 
 The binding checks after edits, shows markers, offers each suggestion as a quick fix, and re-checks when a new layer or language comes online. For other editors, `planFixes` and `applyEdits` from the main entry turn diagnostics into non-overlapping text edits.
 
+## Without a worker
+
+In Node or in tests, run the engine on the calling thread:
+
+```ts
+import { inline } from "rusty-lang-tool/inline";
+
+const checker = await createChecker({ manifest, sources, worker: inline, wasm: wasmBytes });
+```
+
 ## Bundlers
 
-The package ships ES modules that start their worker with `new Worker(new URL("./worker.js", import.meta.url))` and load `./wasm/rlt_wasm_bg.wasm` the same way. Vite resolves both to emitted assets (the demo in this repository builds with it); webpack 5 documents the same pattern, but it has not been tested here. With Vite, set `worker.format: "es"` and add the package to `optimizeDeps.exclude`, so the pre-bundler does not rewrite those URLs. Where that does not work, pass `worker: () => new Worker(...)` and `wasm: url` yourself.
+The package ships ES modules that start their worker with `new Worker(new URL("./worker.js", import.meta.url))` and load `./wasm/rlt_wasm_bg.wasm` the same way. Vite and webpack 5 resolve both to emitted assets; the package's browser tests build with each and run in Chromium, Firefox and WebKit. With Vite, set `worker.format: "es"` and add the package to `optimizeDeps.exclude`, so the pre-bundler does not rewrite those URLs. Where that does not work, pass `worker: () => new Worker(...)` and `wasm: url` yourself.
 
 The full option table and the error codes are in [`docs/web-library.md`](https://github.com/KaiErikNiermann/rusty-lang-tool/blob/master/docs/web-library.md).
 
