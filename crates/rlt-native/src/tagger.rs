@@ -52,6 +52,9 @@ pub enum TaggerError {
     /// The fst bytes are not a valid finite-state map.
     #[error("tagger fst: {0}")]
     Fst(String),
+    /// An analysis points past the lemma or tag table.
+    #[error("tagger artifact: {0}")]
+    Invalid(String),
 }
 
 /// A loaded POS tagger.
@@ -74,6 +77,22 @@ impl Tagger {
         let data = rkyv::from_bytes::<TaggerData, rkyv::rancor::Error>(&rlt_ir::align_bytes(bytes))
             .map_err(|e| TaggerError::Rkyv(e.to_string()))?;
         let fst = Map::new(data.fst_bytes).map_err(|e| TaggerError::Fst(e.to_string()))?;
+        // rkyv checks the layout, not that the indices point into the tables: an out-of-range one
+        // would panic on every lookup of its word. Check them once here, so a bad artifact fails
+        // to load instead.
+        let (lemmas, tags) = (data.lemmas.len(), data.tags.len());
+        if let Some((word, &(li, ti))) =
+            data.entries.iter().enumerate().find_map(|(i, analyses)| {
+                analyses
+                    .iter()
+                    .find(|&&(li, ti)| li as usize >= lemmas || ti as usize >= tags)
+                    .map(|a| (i, a))
+            })
+        {
+            return Err(TaggerError::Invalid(format!(
+                "entry {word} names lemma {li} and tag {ti}, but there are {lemmas} lemmas and {tags} tags"
+            )));
+        }
         Ok(Self {
             fst,
             lemmas: data.lemmas,
@@ -226,6 +245,23 @@ mod tests {
             lemma: lemma.to_owned(),
             tag: tag.to_owned(),
         }
+    }
+
+    #[test]
+    fn rejects_an_artifact_whose_analyses_point_past_the_tables() {
+        let good = build_artifact(&BTreeMap::from([(
+            "walks".to_owned(),
+            vec![wd("walk", "VBZ")],
+        )]))
+        .expect("builds");
+        let mut data =
+            rkyv::from_bytes::<TaggerData, rkyv::rancor::Error>(&rlt_ir::align_bytes(&good))
+                .expect("reads");
+        data.entries[0][0].1 = 7;
+        let bad = rkyv::to_bytes::<rkyv::rancor::Error>(&data).expect("writes");
+        let err = Tagger::from_bytes(&bad).err().expect("rejected");
+        assert!(matches!(err, TaggerError::Invalid(_)), "{err}");
+        assert!(Tagger::from_bytes(&good).is_ok());
     }
 
     fn fixture() -> Tagger {

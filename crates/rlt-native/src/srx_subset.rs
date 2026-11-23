@@ -135,8 +135,12 @@ pub(crate) fn subset(xml: &str, lang: &str) -> Result<String, NativeError> {
     let mut out = String::with_capacity(xml.len());
     let mut at = 0;
     for r in drop {
-        out.push_str(&xml[at..r.start]);
-        at = r.end;
+        // Ranges overlap only in a malformed file (an element nested in a dropped one); merge them
+        // rather than slice backwards.
+        if r.start >= at {
+            out.push_str(&xml[at..r.start]);
+        }
+        at = at.max(r.end);
     }
     out.push_str(&xml[at..]);
     Ok(out)
@@ -214,6 +218,19 @@ mod tests {
                 "{}",
                 cfg.code
             );
+        }
+    }
+
+    #[test]
+    fn a_malformed_file_with_nested_elements_does_not_panic() {
+        // segment.srx is a downloaded artifact: a broken one must fail or pass, never panic. The
+        // self-closing map inside rule set A gives two dropped ranges, one inside the other.
+        let nested = r#"<srx><header cascade="yes"/><body><languagerules>
+<languagerule languagerulename="A"><languagemap languagepattern="zz" languagerulename="B"/></languagerule>
+<languagerule languagerulename="B"></languagerule>
+</languagerules><maprules><languagemap languagepattern="en" languagerulename="A"></languagemap></maprules></body></srx>"#;
+        for lang in ["en", "zz", "de"] {
+            let _ = subset(nested, lang);
         }
     }
 
