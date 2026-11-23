@@ -14,7 +14,7 @@
 //! matched surface. Rules left with an unsupported construct (`<unify>` — unused in English — or
 //! `<filter>`) are skipped rather than matched wrong.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use regex::Regex;
@@ -40,8 +40,13 @@ pub struct IrMatcher {
     rules: Vec<CompiledRule>,
     /// Indices of rules whose first element is a plain literal word → only tried where it occurs.
     by_first_literal: HashMap<String, Vec<usize>>,
-    /// Indices of rules whose first element is not a plain literal → tried at every position.
+    /// Indices of rules whose first element is not a plain literal and that require no literal word
+    /// anywhere → tried at every position of every text.
     general: Vec<usize>,
+    /// Indices of the other rules whose first element is not a plain literal, keyed by one word
+    /// they require ([`CompiledRule::required`]) → tried at every position, but only in texts
+    /// that contain all their required words.
+    general_by_word: HashMap<String, Vec<usize>>,
     /// Rule-level `<regexp>` rules, matched as a regex over the sentence text.
     regexp_rules: Vec<CompiledRegexpRule>,
     /// The language's word-form generator, if its artifact is present.
@@ -70,6 +75,7 @@ impl IrMatcher {
         let mut compiled = Vec::new();
         let mut by_first_literal: HashMap<String, Vec<usize>> = HashMap::new();
         let mut general = Vec::new();
+        let mut general_by_word: HashMap<String, Vec<usize>> = HashMap::new();
         let mut regexp_rules = Vec::new();
         for r in rules {
             if r.pattern
@@ -85,7 +91,11 @@ impl IrMatcher {
             let idx = compiled.len();
             match rule.first_literal() {
                 Some(word) => by_first_literal.entry(word).or_default().push(idx),
-                None => general.push(idx),
+                // The longest required word is the likeliest to be rare, so its texts are fewest.
+                None => match rule.required.iter().max_by_key(|w| w.len()) {
+                    Some(word) => general_by_word.entry(word.clone()).or_default().push(idx),
+                    None => general.push(idx),
+                },
             }
             compiled.push(rule);
         }
@@ -93,6 +103,7 @@ impl IrMatcher {
             rules: compiled,
             by_first_literal,
             general,
+            general_by_word,
             regexp_rules,
             synthesizer,
             // The operating system's clock where it can be read; wasm has none until the caller
@@ -155,6 +166,26 @@ impl IrMatcher {
             .iter()
             .map(|t| crate::fold_case(&t.text).collect())
             .collect();
+        // A rule can only match a text that contains every word it requires (LT skips such rules
+        // per sentence the same way, `PatternRule.canBeIgnoredFor`). The rules tried at every
+        // position are narrowed to those once per text, in index order as before, so the output
+        // does not change.
+        let present: HashSet<&str> = lower.iter().map(String::as_str).collect();
+        let possible = |ri: &usize| {
+            self.rules[*ri]
+                .required
+                .iter()
+                .all(|w| present.contains(w.as_str()))
+        };
+        let mut general: Vec<usize> = present
+            .iter()
+            .filter_map(|w| self.general_by_word.get(*w))
+            .flatten()
+            .copied()
+            .filter(possible)
+            .chain(self.general.iter().copied())
+            .collect();
+        general.sort_unstable();
         // Reused across every (start, rule) pair so the capture slots and failure marks are not
         // reallocated for each of the thousands of rule attempts per token.
         let mut scratch = MatchScratch::default();
@@ -163,7 +194,10 @@ impl IrMatcher {
                 .by_first_literal
                 .get(key)
                 .map_or(&[][..], Vec::as_slice);
-            for &ri in self.general.iter().chain(literal) {
+            for &ri in general
+                .iter()
+                .chain(literal.iter().filter(|ri| possible(ri)))
+            {
                 let rule = &self.rules[ri];
                 scratch.reset(&rule.elements, tokens, start);
                 let synth = self.synthesizer.as_deref();
@@ -221,6 +255,9 @@ impl GrammarChecker for IrMatcher {
 /// antipatterns that suppress it.
 struct CompiledRule {
     id: String,
+    /// Case-folded words every match contains: the literal text of each mandatory, un-negated
+    /// element that tests the surface (not the lemma). See [`CompiledRule::required_words`].
+    required: Vec<String>,
     message: String,
     elements: Vec<Elem>,
     marker: Option<(usize, usize)>,
@@ -267,6 +304,33 @@ enum CompiledPart {
 impl CompiledRule {
     /// The first element's literal case-folded word, if it is an un-negated literal-text token —
     /// used to index the rule so it is only attempted where that word occurs.
+    /// The words a text must contain for this rule to match anywhere in it: for every element
+    /// that must match at least once, the literal text of its un-negated, non-`inflected`
+    /// constraint (each constraint of an `<and>`). Literals compare as case-folded equality with
+    /// the token's surface ([`eq`]), so a text whose tokens fold to none of them cannot match.
+    fn required_words(elements: &[Elem]) -> Vec<String> {
+        let literal = |m: &TokenMatcher| match &m.text {
+            Some(TextMatch::Literal { value, .. })
+                if !m.negate && !m.inflected && !value.is_empty() =>
+            {
+                Some(crate::fold_case(value).collect::<String>())
+            }
+            _ => None,
+        };
+        let mut words: Vec<String> = elements
+            .iter()
+            .filter(|e| e.min >= 1)
+            .flat_map(|e| match &e.matcher {
+                Matcher::One(m) => literal(m).into_iter().collect::<Vec<_>>(),
+                Matcher::And(ms) => ms.iter().filter_map(literal).collect(),
+                Matcher::Or(_) => Vec::new(),
+            })
+            .collect();
+        words.sort_unstable();
+        words.dedup();
+        words
+    }
+
     fn first_literal(&self) -> Option<String> {
         let Matcher::One(m) = &self.elements.first()?.matcher else {
             return None; // or/and groups are tried at every position
@@ -475,6 +539,7 @@ fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
         .collect();
     Some(CompiledRule {
         id: r.id.clone(),
+        required: CompiledRule::required_words(&elements),
         message: r.message.clone(),
         elements,
         marker,
@@ -2727,6 +2792,78 @@ mod tests {
     /// Skip patterns must not blow up: four `skip="-1"` wildcards before a token that never
     /// matches took `n^4` steps without failure memoization (8.5 s at 200 tokens). With it, each
     /// start costs at most elements x reachable tokens x (skip width + 1) calls.
+    #[test]
+    fn required_words_are_the_mandatory_surface_literals() {
+        let tok = |text: &str, f: fn(&mut TokenPat)| {
+            let mut t = TokenPat {
+                text: Some(text.to_owned()),
+                ..Default::default()
+            };
+            f(&mut t);
+            Construct::Token(t)
+        };
+        let pattern = vec![
+            Construct::Token(TokenPat {
+                postag: Some("MD".to_owned()),
+                ..Default::default()
+            }),
+            lit("Of"),
+            tok("maybe", |t| t.min = Some(0)),
+            tok("not", |t| t.negate = true),
+            tok("go", |t| t.inflected = true),
+            tok("i.e|e.g", |t| t.regexp = true),
+            lit("Of"),
+        ];
+        let elements = compile_elements(&pattern).expect("compiles");
+        assert_eq!(CompiledRule::required_words(&elements), ["of"]);
+    }
+
+    #[test]
+    fn a_rule_runs_only_in_texts_with_its_required_words() {
+        // The first element is a POS test, so the rule is not indexed by its first word; "of" is
+        // required, matched case-insensitively.
+        let rule = Rule {
+            id: "MODAL_OF".to_owned(),
+            pattern: vec![
+                Construct::Token(TokenPat {
+                    postag: Some("MD".to_owned()),
+                    ..Default::default()
+                }),
+                lit("of"),
+            ],
+            antipatterns: vec![],
+            message: "Did you mean \"have\"?".to_owned(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![SugPart::Text("should have".to_owned())],
+            }],
+        };
+        let matcher = IrMatcher::new(&[rule]);
+        assert_eq!(matcher.general, [] as [usize; 0]);
+        assert_eq!(matcher.general_by_word.len(), 1);
+        let fired = |text: &str, tokens: &[(&str, &[&str], &[&str])]| {
+            matcher
+                .grammar_diagnostics(text, &analyze(text, tokens))
+                .len()
+        };
+        assert_eq!(
+            fired(
+                "should OF",
+                &[("should", &["MD"], &["should"]), ("OF", &["IN"], &["of"])]
+            ),
+            1
+        );
+        assert_eq!(
+            fired(
+                "should have",
+                &[
+                    ("should", &["MD"], &["should"]),
+                    ("have", &["VB"], &["have"])
+                ]
+            ),
+            0
+        );
+    }
+
     #[test]
     fn skip_patterns_do_bounded_work() {
         let pattern: Vec<Construct> = (0..4)
