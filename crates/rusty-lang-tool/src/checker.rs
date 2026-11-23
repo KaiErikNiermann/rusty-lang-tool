@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
+use rlt_core::Clock;
+
 use crate::diagnostics::{CheckResult, Diagnostic};
 use crate::error::{Error, ErrorKind, Result};
 use crate::events::{CheckerEvent, EventSink, Progress};
@@ -31,6 +33,7 @@ pub struct CheckerBuilder {
     max_text_len: usize,
     attempts: u32,
     events: Option<EventSink>,
+    clock: Option<Arc<dyn Clock>>,
     backoff: fn(u32) -> std::time::Duration,
 }
 
@@ -50,6 +53,7 @@ impl Default for CheckerBuilder {
             max_text_len: MAX_TEXT_LEN,
             attempts: 3,
             events: None,
+            clock: None,
             backoff: default_backoff,
         }
     }
@@ -127,6 +131,13 @@ impl CheckerBuilder {
         self
     }
 
+    /// Today's date for rules that depend on it (LanguageTool's date filters); default the system
+    /// clock. Pin it with [`FixedClock`](crate::FixedClock) for reproducible results.
+    pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
     /// Receive [`CheckerEvent`]s (possibly from download threads).
     pub fn on_event(mut self, f: impl Fn(&CheckerEvent) + Send + Sync + 'static) -> Self {
         self.events = Some(Arc::new(f));
@@ -164,13 +175,17 @@ impl CheckerBuilder {
             events: events.clone(),
             backoff: self.backoff,
         };
-        Ok(Checker::new(
+        let checker = Checker::new(
             Provider::Store(store),
             languages,
             self.max_live,
             self.max_text_len,
             events,
-        ))
+        );
+        Ok(match self.clock {
+            Some(clock) => checker.with_clock(clock),
+            None => checker,
+        })
     }
 }
 
@@ -360,6 +375,8 @@ pub struct Checker {
     active: RwLock<Option<(String, Arc<LanguageChecker>)>>,
     /// The token of the load in progress, cancelled when a newer load starts.
     current: Mutex<Option<CancelToken>>,
+    /// Today's date for the date rules; `None`: the matcher's default (the system clock).
+    clock: Option<Arc<dyn Clock>>,
 }
 
 impl Checker {
@@ -410,7 +427,16 @@ impl Checker {
             pool: Mutex::new(Vec::new()),
             active: RwLock::new(None),
             current: Mutex::new(None),
+            clock: None,
         }
+    }
+
+    /// Use `clock` for today's date in languages built from now on (see
+    /// [`CheckerBuilder::clock`]); for a checker from [`from_resources`](Self::from_resources).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = Some(clock);
+        self
     }
 
     /// The languages this checker may load, lightest first.
@@ -518,7 +544,7 @@ impl Checker {
     ) -> Result<LanguageChecker> {
         let bytes = self.provider.bytes(code, cancel, progress)?;
         cancel.check()?;
-        LanguageChecker::build(code, &bytes)
+        LanguageChecker::build(code, &bytes, self.clock.as_ref())
     }
 
     fn activate(&self, entry: (String, Arc<LanguageChecker>)) {

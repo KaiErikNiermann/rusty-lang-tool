@@ -383,3 +383,40 @@ fn random_text_gives_ranges_on_character_boundaries_in_every_staged_language() {
             .unwrap_or_else(|e| panic!("{code}: {e}"));
     }
 }
+
+#[test]
+fn the_clock_decides_the_year_of_a_date_without_one() {
+    use rusty_lang_tool::{Date, FixedClock};
+    let dir = staged_or_skip!();
+    if !dir.join("artifacts/de-grammar.rkyv.gz").is_file() {
+        eprintln!("skip: German is not staged");
+        return;
+    }
+    // "Samstag, 23.08." names no year, so LT's DateCheckFilter takes the current one: 23 August
+    // was a Saturday in 2014 and a Sunday in 2015.
+    let text = "Der Termin ist am Samstag, 23.08. in Berlin.";
+    let weekday_messages = |year: i32| -> Vec<String> {
+        let checker = Checker::builder()
+            .manifest_path(dir.join("web-artifacts.json"))
+            .source(ArtifactSource::Dir(dir.join("artifacts")))
+            .no_cache()
+            .languages(["de"])
+            .clock(Arc::new(FixedClock(Date::new(year, 1, 1).expect("date"))))
+            .build()
+            .expect("builds");
+        checker.load("de").expect("loads");
+        let r = checker.check(text).expect("checks");
+        r.diagnostics
+            .into_iter()
+            .filter(|d| d.code.starts_with("DE_DATE_WEEKDAY"))
+            .map(|d| d.message)
+            .collect()
+    };
+    assert_eq!(weekday_messages(2014), Vec::<String>::new());
+    // The message names the clock's year, so this cannot pass on the real date by coincidence.
+    let in_2015 = weekday_messages(2015);
+    assert!(
+        in_2015.len() == 1 && in_2015[0].contains("23.08.2015"),
+        "{in_2015:?}"
+    );
+}

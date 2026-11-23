@@ -8,7 +8,8 @@
 use std::sync::Arc;
 
 use rlt_core::{
-    Checker, Composite, ConfusionChecker, Disambiguator, IrMatcher, Synthesizer, WithConfusion,
+    Checker, Clock, Composite, ConfusionChecker, Disambiguator, IrMatcher, Synthesizer,
+    WithConfusion,
 };
 use rlt_lang::LangConfig;
 use rlt_native::{DictSynthesizer, NativeEngine};
@@ -62,7 +63,13 @@ impl LanguageChecker {
     /// [`ErrorKind::UnknownLanguage`] for a code without a configuration;
     /// [`ErrorKind::ArtifactInvalid`] when a file does not deserialize (most often an artifact
     /// built for another engine version).
-    pub(crate) fn build(code: &str, bytes: &LanguageBytes) -> Result<Self> {
+    /// `clock` gives the date rules today's date; `None` keeps the matcher's default (the system
+    /// clock).
+    pub(crate) fn build(
+        code: &str,
+        bytes: &LanguageBytes,
+        clock: Option<&Arc<dyn Clock>>,
+    ) -> Result<Self> {
         let cfg = config(code)?;
         let mut engine = NativeEngine::from_bytes(cfg, &bytes.segment_srx, &bytes.tagger)
             .map_err(|e| invalid(code, "the tagger or segment.srx", e))?;
@@ -85,8 +92,11 @@ impl LanguageChecker {
                     .map_err(|e| invalid(code, "synth.rkyv", e))?,
             )),
         };
-        let matcher = IrMatcher::from_rkyv_bytes_with(&bytes.grammar, synthesizer)
+        let mut matcher = IrMatcher::from_rkyv_bytes_with(&bytes.grammar, synthesizer)
             .map_err(|e| invalid(code, "grammar.rkyv", e))?;
+        if let Some(clock) = clock {
+            matcher = matcher.with_clock(clock.clone());
+        }
         let confusion = if bytes.confusion.is_empty() {
             ConfusionChecker::empty()
         } else {
