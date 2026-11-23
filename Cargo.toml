@@ -11,6 +11,7 @@ members = [
     "crates/rlt-tagger",
     "crates/rlt-cli",
     "crates/rlt-wasm",
+    "crates/rusty-lang-tool",
     "xtask",
 ]
 

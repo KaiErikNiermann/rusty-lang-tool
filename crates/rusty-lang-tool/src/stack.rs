@@ -1,0 +1,113 @@
+//! Assemble one language's checker from its artifact bytes.
+//!
+//! The cascade is the one the CLI and the wasm build run: sentence segmentation and tagging
+//! (`segment.srx`, `tagger.rkyv`, `disambig.rkyv`), the grammar matcher (`grammar.rkyv`, with the
+//! word-form synthesizer `synth.rkyv` where the language has one), the L3 confusion layer
+//! (`confusion.rkyv`, a no-op when absent) and spelling.
+
+use std::sync::Arc;
+
+use rlt_core::{
+    Checker, Composite, ConfusionChecker, Disambiguator, IrMatcher, Synthesizer, WithConfusion,
+};
+use rlt_lang::LangConfig;
+use rlt_native::{DictSynthesizer, NativeEngine};
+
+use crate::error::{Error, ErrorKind, Result};
+
+/// The raw (decompressed) artifacts of one language. Optional files are empty when absent.
+#[derive(Debug, Clone, Default)]
+pub struct LanguageBytes {
+    /// `segment.srx`, shared by every language.
+    pub segment_srx: String,
+    pub tagger: Vec<u8>,
+    pub disambig: Vec<u8>,
+    pub grammar: Vec<u8>,
+    pub synth: Vec<u8>,
+    pub confusion: Vec<u8>,
+}
+
+type Stack = Checker<WithConfusion<Composite<NativeEngine, IrMatcher>>>;
+
+/// A built language: the full cascade, ready to check text. `Send + Sync`, so one instance can
+/// serve checks from several threads.
+pub(crate) struct LanguageChecker {
+    stack: Stack,
+}
+
+fn invalid(code: &str, what: &str, err: impl std::fmt::Display) -> Error {
+    Error::new(
+        ErrorKind::ArtifactInvalid,
+        format!("{code}: {what} was rejected by the engine: {err}"),
+    )
+}
+
+/// The language's configuration, for the codes this build knows.
+pub(crate) fn config(code: &str) -> Result<&'static LangConfig> {
+    rlt_lang::config(code).ok_or_else(|| {
+        Error::new(
+            ErrorKind::UnknownLanguage,
+            format!(
+                "{code:?} is not a language this build supports ({})",
+                rlt_lang::known()
+            ),
+        )
+    })
+}
+
+impl LanguageChecker {
+    /// Build the cascade for `code` from `bytes`.
+    ///
+    /// # Errors
+    /// [`ErrorKind::UnknownLanguage`] for a code without a configuration;
+    /// [`ErrorKind::ArtifactInvalid`] when a file does not deserialize (most often an artifact
+    /// built for another engine version).
+    pub(crate) fn build(code: &str, bytes: &LanguageBytes) -> Result<Self> {
+        let cfg = config(code)?;
+        let mut engine = NativeEngine::from_bytes(cfg, &bytes.segment_srx, &bytes.tagger)
+            .map_err(|e| invalid(code, "the tagger or segment.srx", e))?;
+        if !bytes.disambig.is_empty() {
+            let d = Disambiguator::from_rkyv_bytes(&bytes.disambig)
+                .map_err(|e| invalid(code, "disambig.rkyv", e))?;
+            engine = engine.with_disambiguator(d);
+        }
+        let synthesizer: Option<Arc<dyn Synthesizer>> = match (bytes.synth.is_empty(), cfg.synth) {
+            (true, _) => None,
+            (false, None) => {
+                return Err(invalid(
+                    code,
+                    "synth.rkyv",
+                    "the language has no synthesizer configured",
+                ));
+            }
+            (false, Some(s)) => Some(Arc::new(
+                DictSynthesizer::from_bytes(&bytes.synth, s.policy)
+                    .map_err(|e| invalid(code, "synth.rkyv", e))?,
+            )),
+        };
+        let matcher = IrMatcher::from_rkyv_bytes_with(&bytes.grammar, synthesizer)
+            .map_err(|e| invalid(code, "grammar.rkyv", e))?;
+        let confusion = if bytes.confusion.is_empty() {
+            ConfusionChecker::empty()
+        } else {
+            ConfusionChecker::from_rkyv_bytes(&bytes.confusion)
+                .map_err(|e| invalid(code, "confusion.rkyv", e))?
+        };
+        Ok(Self {
+            stack: Checker::with_spell(
+                WithConfusion::new(Composite::new(engine, matcher), confusion),
+                cfg.spell.alphabet,
+                cfg.spell.message,
+            ),
+        })
+    }
+
+    pub(crate) fn check(&self, text: &str) -> Vec<rlt_core::Diagnostic> {
+        self.stack.check(text)
+    }
+}
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<LanguageChecker>();
+};
