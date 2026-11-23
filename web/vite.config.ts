@@ -112,7 +112,8 @@ export default defineConfig({
   // The workspace package sits outside the paths Vite serves by default; without this its worker
   // script is refused with 403. (A copy installed from the registry lives in node_modules, which is
   // allowed already.)
-  server: { fs: { allow: ["packages"] } },
+  // The benchmarks page reads its numbers from ../bench/results at build time (lib/benchmarks).
+  server: { fs: { allow: ["packages", "../bench/results"] } },
   // The library's worker dynamically imports the wasm-pack glue (code-splitting), so it must be bundled
   // as an ES module — Vite's default IIFE worker format can't code-split.
   worker: { format: "es" },

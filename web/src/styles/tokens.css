@@ -42,6 +42,15 @@
   --color-warn-soft: color-mix(in oklch, var(--color-warn) 12%, transparent);
   --color-danger: light-dark(oklch(55% 0.19 25deg), oklch(72% 0.16 25deg));
 
+  /* Chart series, in fixed order (the dataviz reference palette's first three slots, validated as
+     a set against --color-surface in both schemes; light aqua is under 3:1, so every chart prints
+     its values and has a table). "before" is the same checker at an earlier commit: context, not
+     an identity, so it takes the dimmed ink. */
+  --color-series-1: light-dark(#2a78d6, #3987e5);
+  --color-series-2: light-dark(#eb6834, #d95926);
+  --color-series-3: light-dark(#1baf7a, #199e70);
+  --color-series-before: var(--color-ink-dim);
+
   /* Document sizes: the long-reading profile, three steps above the 16px body. */
   --text-doc-1: 2.125rem;
   --text-doc-1--line-height: 1.15;
@@ -99,6 +108,14 @@
     --focus-ring: 2px solid var(--color-accent);
     --code-size: 0.875em;
     --radius-doc: 0.5rem;
+
+    /* Chart marks (lib/benchmarks/BarChart.svelte): thin bars, a 4px rounded data end, a 2px gap. */
+    --bar-thickness: 0.875rem;
+    --radius-bar: 4px;
+    --bar-gap: 2px;
+
+    /* The longest bar's share of the chart width; the rest holds its value label. */
+    --bar-reach: 0.82;
     --shadow-pop: 0 0.75rem 2.5rem color-mix(in oklch, var(--color-ink) 18%, transparent);
   }
 

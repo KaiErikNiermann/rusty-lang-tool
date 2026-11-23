@@ -123,8 +123,7 @@ export const NAV: readonly NavSection[] = [
       {
         title: "Benchmarks",
         path: "/docs/fidelity/benchmarks",
-        summary: "Coverage and speed against LanguageTool on the same texts",
-        stub: true,
+        summary: "Speed and memory against LanguageTool on the same texts",
       },
     ],
   },

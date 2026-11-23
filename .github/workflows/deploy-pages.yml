@@ -10,7 +10,7 @@ on:
     branches: [master]
     # `crates/**` because the wasm bundle compiles the whole engine (rlt-core/native/convert/…), so an
     # engine change must redeploy even though only rlt-wasm is the direct entry point.
-    paths: ["web/**", "crates/**", ".github/workflows/deploy-pages.yml"]
+    paths: ["web/**", "bench/results/**", "crates/**", ".github/workflows/deploy-pages.yml"]
   # Redeploy after the artifacts are re-cut (an LT sync, or a change to the artifact format in
   # crates/rlt-ir or crates/rlt-convert) so the demo always serves the latest release — the build below
   # resolves the latest `artifacts-*` release, which is the one that just published.
