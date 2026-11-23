@@ -37,6 +37,7 @@ Builder options:
 | `max_text_len(bytes)` | 1 000 000 | longest text `check` accepts, in UTF-8 bytes |
 | `attempts(n)` | 3 | rounds over all sources per file |
 | `on_event(f)` | none | receives `Loaded`, `SourceFailed` and `CacheUnavailable` events, possibly from download threads |
+| `clock(c)` | the system clock (UTC date) | today's date for the rules that depend on it (LanguageTool's date filters); pin it with `FixedClock` for reproducible results; `Checker::with_clock` does the same for `from_resources` |
 
 URL sources and `manifest_url` need the `http` feature (on by default; ureq with rustls). Without it, only directory sources work.
 
@@ -100,5 +101,4 @@ The example is its own Cargo workspace, so the library's `cargo test --workspace
 
 - Staged loading (spelling first, then grammar, then confusion) as the web package's fast track does; native loads build once every file is in.
 - The CLI and the wasm crate still assemble the cascade themselves; both should build it through this crate so there is one construction path.
-- The date filters being added to the matcher need the current date; the facade will pass the system date once that lands.
 - Semver checks (cargo-semver-checks) and publishing (TASK-7.2), fuzzing of the public entry points (TASK-6.5).
