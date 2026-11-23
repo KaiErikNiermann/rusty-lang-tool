@@ -1471,6 +1471,11 @@ fn manifest_inputs(
 }
 
 /// Hex SHA-256 + byte length of a file, or `None` if it doesn't exist.
+/// The first 12 characters of a hex hash, for status lines; a shorter (hand-edited) value whole.
+fn short_hash(h: &str) -> &str {
+    h.get(..12).unwrap_or(h)
+}
+
 fn sha256_file(path: &str) -> Option<(String, u64)> {
     use std::fmt::Write as _;
 
@@ -2007,15 +2012,15 @@ fn lang_status(opt_lang: Option<&str>) -> Result<()> {
             match (current.as_deref(), recorded.as_deref()) {
                 (Some(c), Some(r)) if c == r => {}
                 (Some(c), Some(r)) => {
-                    println!("  CHANGED  {key}: {}… → {}…", &r[..12], &c[..12]);
+                    println!("  CHANGED  {key}: {}… → {}…", short_hash(r), short_hash(c));
                     drifted = true;
                 }
                 (Some(c), None) => {
-                    println!("  NEW      {key}: {}… (not in manifest)", &c[..12]);
+                    println!("  NEW      {key}: {}… (not in manifest)", short_hash(c));
                     drifted = true;
                 }
                 (None, Some(r)) => {
-                    println!("  MISSING  {key}: was {}…", &r[..12]);
+                    println!("  MISSING  {key}: was {}…", short_hash(r));
                     drifted = true;
                 }
                 (None, None) => {
