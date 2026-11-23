@@ -142,8 +142,10 @@ export class Engine {
       this.state.set({ kind: "ready", language: code, label: lang.label });
     } catch (err) {
       ctl.abort(); // stop downloads a staged load still has running
-      const e = toRltError(err, "artifact-unavailable");
-      if (e.code !== "aborted") {
+      const e = this.disposed
+        ? new RltError("disposed", "the checker was disposed during the load")
+        : toRltError(err, "artifact-unavailable");
+      if (e.code !== "aborted" && e.code !== "disposed") {
         this.state.set({ kind: "error", language: code, code: e.code, message: e.message, retryable: e.retryable });
       }
       throw e;
