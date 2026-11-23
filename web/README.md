@@ -6,24 +6,22 @@ inline squiggles and quick-fixes. No login, no server, no telemetry.
 
 ## Architecture
 
-- **WASM checker** — `RltChecker.with_native(lang, srx, tagger, disambig, grammar)` (L1 spelling + L2
-  grammar) or `with_native_confusion(…, confusion)` (adds **L3 real-word errors** — their/there, to/too)
-  from `crates/rlt-wasm`, built `--target web --no-default-features` (pure-native, no nlprule). en/de/ru/
-  fr/es ship a confusion model; ar/it run L1+L2.
-- **Web Worker** (`src/lib/checker/checker.worker.ts`) — wasm init, the artifact fetch/verify/decompress,
-  the heavy rkyv deserialize, and every `check()` run **off the main thread**, so the UI never freezes on a
-  100 MB-language load or a large-input check. The main thread (`worker-client.ts`) just sends text and
-  renders the diagnostics that come back.
-- **ArtifactStore** (`src/lib/artifacts/store.ts`) — streams each gzipped artifact, verifies its SHA-256
-  against the manifest, decompresses via the native `DecompressionStream`, caches it in the Cache Storage
-  API keyed by content hash, and re-fetches with backoff on any corruption. The cache key is the hash, so
-  bumping an artifact transparently invalidates it; a full storage quota degrades to no-cache (re-download
-  next time) rather than failing.
-- **Root of trust** — `web-artifacts.json` (emitted by `cargo xtask web-manifest`) records the SHA-256 +
-  sizes of every compressed artifact. It's baked into the deployed site; the artifacts live on a GitHub
-  Release. The same CI job emits both, so the hashes always match the bytes.
-- **spanmap** (`src/lib/checker/spanmap.ts`) — maps the engine's UTF-8 **byte** spans to Monaco's UTF-16
-  positions (the correctness crux; unit-tested in `spanmap.test.ts`).
+The checker itself lives in the `rusty-lang-tool` package (`packages/rusty-lang-tool/`, a pnpm
+workspace member); this app is one consumer of it. The package's API, hosting model and error codes
+are described in `../docs/web-library.md`.
+
+- **`createChecker`** (package) — fetches and validates the integrity manifest, starts the checker in
+  a **Web Worker** and loads the wasm module there. Artifact download, SHA-256 verification against
+  the manifest, decompression (gzip natively, brotli in wasm), Cache Storage and every `check()` run
+  off the main thread, so the page never freezes on a 100 MB-language load or a large-input check.
+- **`attachChecker`** (`rusty-lang-tool/monaco`) — re-checks the editor after edits, sets the
+  markers, registers the quick fixes and re-checks as each layer comes online. The findings panel
+  uses the same binding (`applySuggestion`, `applyAll`, `reveal`).
+- **Ranges** — the engine reports UTF-8 byte offsets; the package converts them to UTF-16 once, in
+  the worker, so every diagnostic's `range` indexes the checked text directly.
+- **Root of trust** — `web-artifacts.json` (emitted by `cargo xtask web-manifest`) records the
+  SHA-256 and sizes of every compressed artifact. It is baked into the deployed site, next to the
+  artifacts copied from the GitHub Release.
 
 ## Run it locally
 
@@ -52,10 +50,11 @@ RLT_WEB_LANGS=en,de,fr pnpm run stage    # or an explicit subset
 ```
 
 Staging is incremental (an unchanged artifact is not re-gzipped) and idempotent, so re-running is cheap.
-For production the artifacts are served from a GitHub Release; set `VITE_ARTIFACT_BASE_URL` to the
-release download URL and `BASE_PATH` to the Pages sub-path (the CI workflows do this). When no local
-`.rkyv` artifacts are present (e.g. the Pages build, which downloads `web-artifacts.json` from the
-Release), staging is skipped and the existing manifest is kept.
+For production the Pages build copies the GitHub Release assets into the site's own `artifacts/`
+directory (Release downloads send no CORS header) and sets `BASE_PATH` to the Pages sub-path;
+`VITE_ARTIFACT_BASE_URL` points the app at another host. When no local `.rkyv` artifacts are present
+(e.g. the Pages build, which downloads `web-artifacts.json` from the Release), staging is skipped and
+the existing manifest is kept.
 
 > The gzipped artifacts are gzip *content* the app decompresses in JS, so they must reach the browser
 > verbatim. A dev/preview Vite middleware (`rawArtifacts` in `vite.config.ts`) serves `/artifacts/*.gz`
@@ -70,7 +69,9 @@ Release), staging is skipped and the existing manifest is kept.
 | `pnpm run build` | wasm-pack + stage all languages + static build into `build/` |
 | `pnpm run stage` / `stage:all` | (re)stage artifacts + manifest into `static/` (English / all) |
 | `pnpm run check` | `svelte-check` (strict TS) |
-| `pnpm test` | vitest (spanmap vectors) |
+| `pnpm test` | the package's vitest suite (unit tests; wasm integration tests when artifacts are staged) |
+| `pnpm run lib` | build the package (`tsc` plus the wasm-pack output) |
+| `pnpm run lint` | ESLint over the app and the package |
 
 ## CI
 
