@@ -1078,7 +1078,16 @@ fn match_elements(
     // candidate. An element without `skip` that follows one with `skip` is not checked at all.
     let prev_skip = ei.checked_sub(1).map_or(0, |p| elements[p].skip);
 
-    for count in elem.min..=max {
+    // LT cannot end a match on an optional element that matched nothing: the element is tried at the
+    // next token and the attempt fails if it does not match there; only a later element that matches
+    // lets it be skipped (`AbstractPatternRulePerformer.matchFrom`, v6.8, lines 111-125 and 154).
+    // So the last element needs at least one token.
+    let min = if ei + 1 == elements.len() {
+        elem.min.max(1)
+    } else {
+        elem.min
+    };
+    for count in min..=max {
         if count > 0 && !(ti..ti + count).all(|k| elem.matcher.matches(tokens, k, &ctx)) {
             break; // contiguous run broken — larger counts cannot match either
         }
@@ -3096,5 +3105,26 @@ mod tests {
             plain_steps > 10 * memoized,
             "{plain_steps} unmemoized vs {memoized} memoized calls"
         );
+    }
+
+    #[test]
+    fn a_trailing_optional_element_needs_a_token_as_in_lt() {
+        // LT `matchFrom`: an optional last element that matches no token fails the attempt, it is
+        // only skipped when a later element matches.
+        let optional_last = |text: &str| {
+            Construct::Token(TokenPat {
+                text: Some(text.to_owned()),
+                min: Some(0),
+                ..Default::default()
+            })
+        };
+        let trailing = IrMatcher::new(&[ref_rule(vec![lit("a"), optional_last("b")], vec![])]);
+        assert_eq!(hits(&trailing, "a b"), 1);
+        assert_eq!(hits(&trailing, "a c"), 0);
+        let middle = IrMatcher::new(&[ref_rule(
+            vec![lit("a"), optional_last("b"), lit("c")],
+            vec![],
+        )]);
+        assert_eq!(hits(&middle, "a c"), 1);
     }
 }
