@@ -1,7 +1,7 @@
 /**
  * Every page of the site, in reading order. The sidebar, the page titles, the previous/next links and
- * the search palette all read this list. A page with a `task` is a stub: the docs layout puts an
- * under-construction notice naming that board task under its title.
+ * the search palette all read this list. A `stub` page is a placeholder: the docs layout puts an
+ * under-construction notice under its title.
  */
 
 export interface NavPage {
@@ -10,8 +10,8 @@ export interface NavPage {
   readonly path: string;
   /** One line for the palette and the overview cards. */
   readonly summary: string;
-  /** The backlog task that will fill the page in; absent for a finished page. */
-  readonly task?: string;
+  /** The page is a placeholder for planned work; absent for a written page. */
+  readonly stub?: true;
 }
 
 export interface NavSection {
@@ -42,31 +42,31 @@ export const NAV: readonly NavSection[] = [
         title: "Web library",
         path: "/docs/using/web-library",
         summary: "The npm package that hides the wasm handling",
-        task: "TASK-5",
+        stub: true,
       },
       {
         title: "Native Rust API",
         path: "/docs/using/native-api",
         summary: "A Rust API for native programs",
-        task: "TASK-6",
+        stub: true,
       },
       {
         title: "Server and protocol",
         path: "/docs/using/server",
         summary: "A network entry point for other languages and LanguageTool clients",
-        task: "TASK-6.3",
+        stub: true,
       },
       {
         title: "C FFI",
         path: "/docs/using/ffi",
         summary: "A C interface to the engine",
-        task: "TASK-6.4",
+        stub: true,
       },
       {
         title: "Installing",
         path: "/docs/using/installing",
         summary: "Getting the packages from npm and crates.io",
-        task: "TASK-7",
+        stub: true,
       },
     ],
   },
@@ -77,31 +77,31 @@ export const NAV: readonly NavSection[] = [
         title: "Overview",
         path: "/docs/how-it-works/overview",
         summary: "The four layers, L1 to L4, and what each one does",
-        task: "TASK-4.3",
+        stub: true,
       },
       {
         title: "Rules and the IR",
         path: "/docs/how-it-works/rules-and-ir",
         summary: "Converting LanguageTool rules to the intermediate representation",
-        task: "TASK-4.3",
+        stub: true,
       },
       {
         title: "The matcher",
         path: "/docs/how-it-works/matcher",
         summary: "How the IR matcher runs a rule over a sentence",
-        task: "TASK-4.3",
+        stub: true,
       },
       {
         title: "The native engine",
         path: "/docs/how-it-works/native-engine",
         summary: "Tokenizer, tagger, disambiguation and synthesis",
-        task: "TASK-4.4",
+        stub: true,
       },
       {
         title: "Artifacts",
         path: "/docs/how-it-works/artifacts",
         summary: "The per-language files the engine loads, and their formats",
-        task: "TASK-4.4",
+        stub: true,
       },
     ],
   },
@@ -112,19 +112,19 @@ export const NAV: readonly NavSection[] = [
         title: "Oracle and coverage",
         path: "/docs/fidelity/coverage",
         summary: "Measuring agreement with LanguageTool, example by example",
-        task: "TASK-4.5",
+        stub: true,
       },
       {
         title: "Known gaps",
         path: "/docs/fidelity/known-gaps",
         summary: "Where the output still differs from LanguageTool",
-        task: "TASK-4.5",
+        stub: true,
       },
       {
         title: "Benchmarks",
         path: "/docs/fidelity/benchmarks",
         summary: "Coverage and speed against LanguageTool on the same texts",
-        task: "TASK-4.7",
+        stub: true,
       },
     ],
   },
@@ -135,19 +135,19 @@ export const NAV: readonly NavSection[] = [
         title: "Setup and the Justfile",
         path: "/docs/contributing/setup",
         summary: "Building the project and the recipes for common tasks",
-        task: "TASK-4.6",
+        stub: true,
       },
       {
         title: "Gates and rules",
         path: "/docs/contributing/gates",
         summary: "The checks every change passes, including the semgrep rules",
-        task: "TASK-4.6",
+        stub: true,
       },
       {
         title: "Adding a language",
         path: "/docs/contributing/adding-a-language",
         summary: "What wiring a new language into the build involves",
-        task: "TASK-4.6",
+        stub: true,
       },
     ],
   },
@@ -158,7 +158,7 @@ export const NAV: readonly NavSection[] = [
         title: "API reference",
         path: "/docs/reference/api",
         summary: "Generated reference for the public and internal APIs",
-        task: "TASK-4.8",
+        stub: true,
       },
     ],
   },
@@ -169,7 +169,7 @@ export const NAV: readonly NavSection[] = [
         title: "Security and distribution",
         path: "/docs/security-and-distribution",
         summary: "Integrity checks, supply-chain precautions and licensing",
-        task: "TASK-7.4",
+        stub: true,
       },
     ],
   },

@@ -1,6 +1,6 @@
 <!--
   Every Markdown page under /docs. The title comes from the nav (`lib/nav.ts`), so a page's source starts
-  with its body, not a heading; a nav page with a `task` is a stub and gets the under-construction notice.
+  with its body, not a heading; a `stub` nav page gets the under-construction notice.
 -->
 <script lang="ts">
   import { page } from "$app/state";
@@ -16,8 +16,8 @@
 
 <article class="prose" data-chrome>
   <h1>{current?.title}</h1>
-  {#if current?.task}
-    <UnderConstruction task={current.task} />
+  {#if current?.stub}
+    <UnderConstruction />
   {/if}
   {@render children()}
 </article>
