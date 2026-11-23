@@ -17,6 +17,9 @@ rlt-ir = { path = "../crates/rlt-ir", features = ["arbitrary"] }
 rlt-core = { path = "../crates/rlt-core", features = ["arbitrary"] }
 rlt-native = { path = "../crates/rlt-native" }
 rlt-lang = { path = "../crates/rlt-lang" }
+rlt-morfologik = { path = "../crates/rlt-morfologik" }
+# The public native library: its manifest parser and full checks (no http: fuzzing reads local files).
+rusty-lang-tool = { path = "../crates/rusty-lang-tool", default-features = false }
 
 [profile.release]
 debug = 1
@@ -85,6 +88,46 @@ bench = false
 [[bin]]
 name = "disambig_apply"
 path = "fuzz_targets/disambig_apply.rs"
+test = false
+doc = false
+bench = false
+
+# Untrusted input: the morfologik automaton inside synth.rkyv, loaded and looked up.
+[[bin]]
+name = "morfologik_dict"
+path = "fuzz_targets/morfologik_dict.rs"
+test = false
+doc = false
+bench = false
+
+# Untrusted input: the German synthesis artifact, loaded and asked for forms.
+[[bin]]
+name = "synth_load"
+path = "fuzz_targets/synth_load.rs"
+test = false
+doc = false
+bench = false
+
+# Untrusted input: the artifact manifest the native library parses.
+[[bin]]
+name = "manifest_json"
+path = "fuzz_targets/manifest_json.rs"
+test = false
+doc = false
+bench = false
+
+# segment.srx (a downloaded artifact) cut to one language and used to split arbitrary text.
+[[bin]]
+name = "srx_segment"
+path = "fuzz_targets/srx_segment.rs"
+test = false
+doc = false
+bench = false
+
+# The native library's check() over arbitrary text: ranges, fixes and edits stay valid.
+[[bin]]
+name = "library_check"
+path = "fuzz_targets/library_check.rs"
 test = false
 doc = false
 bench = false

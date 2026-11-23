@@ -59,7 +59,7 @@ jobs:
         # through every built language (here only English — the multi-MB per-language taggers aren't all
         # built in CI; locally, with all artifacts present, it fuzzes all of them, or pin one via
         # RLT_FUZZ_LANG=<code>).
-        target: [ir_rkyv, confusion_rkyv, disambig_rkyv, ir_match, tagger_load, spell_edits1, engine_analyze]
+        target: [ir_rkyv, confusion_rkyv, disambig_rkyv, ir_match, tagger_load, spell_edits1, engine_analyze, morfologik_dict, synth_load, manifest_json, srx_segment, library_check]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust
@@ -75,8 +75,8 @@ jobs:
             resources/en
             resources/*.bin
           key: lt-en-${{ hashFiles('xtask/src/main.rs') }}
-      - name: Build English artifacts (engine_analyze fuzzes the real English engine)
-        if: matrix.target == 'engine_analyze'
+      - name: Build English artifacts (engine_analyze and library_check run the real English engine)
+        if: matrix.target == 'engine_analyze' || matrix.target == 'library_check'
         run: |
           cargo run -p xtask -- fetch-lt
           cargo run -p xtask -- build-lang --lang en

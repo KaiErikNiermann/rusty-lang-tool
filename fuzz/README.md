@@ -27,6 +27,11 @@ is off in every normal/runtime build.
 | `disambig_rkyv` | Same boundary for the native disambiguation artifact (`resources/disambig.rkyv`); also fuzzes rule **compilation** (regex building). | raw `&[u8]` |
 | `engine_analyze` | The native engine's `analyze` over arbitrary Unicode: segmentation, the word tokenizer, FST tagging, structural tagging (CD/PCT/NNP/SENT_START/SENT_END) and disambiguation. Asserts every token span is in-bounds, on a char boundary, and equals its source text. Loads the real artifacts once (no-ops if absent). | `Arbitrary` `String` |
 | `engine_analyze_de` | Same invariants for the **German** engine — additionally exercises the STTS tagset and the **compound splitter**, whose longest-match byte arithmetic runs over multibyte UTF-8 (umlauts). The richest new UB surface for the second language. | `Arbitrary` `String` |
+| `morfologik_dict` | **Untrusted input.** The morfologik automaton inside `synth.rkyv` (both CFSA2 and FSA5 readers): loading must fail or give a dictionary whose lookups return, with no panic and no endless walk (the load-time validation and lookup budget in `rlt-morfologik`). | `Arbitrary` `(bool, bytes, key)` |
+| `synth_load` | **Untrusted input.** The German synthesis artifact `synth.rkyv`, loaded and asked for forms. | raw `&[u8]` |
+| `manifest_json` | **Untrusted input.** The artifact manifest the native library parses (`rusty_lang_tool::Manifest::from_json`): a manifest or `ManifestInvalid`, never a panic. | raw `&[u8]` |
+| `srx_segment` | `segment.srx` (a downloaded artifact) cut to one language and used to split arbitrary text: sentence ranges stay in the text on character boundaries. | `Arbitrary` `(xml, text, lang)` |
+| `library_check` | The public native library's `check` over arbitrary text in every built language: ranges in bounds on character boundaries, planned fixes ordered and disjoint, applying them changes the text only inside their ranges. Loads the real artifacts once (no-op if absent). | `Arbitrary` `(u8, String)` |
 | `disambig_apply` | The disambiguation pass over arbitrary rules + an arbitrary token graph: regex compilation, marker resolution, the reused backtracking matcher, and tag-action application (retain/push over tags & lemmas). | `Arbitrary` `{ rules, tokens }` |
 
 The `*_rkyv` + `tagger_load` targets are the security-relevant boundary (deserialising

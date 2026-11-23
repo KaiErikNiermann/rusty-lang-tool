@@ -108,6 +108,20 @@ coverage lang="de":
 oracle:
     cargo test -p rlt-cli --test oracle --release -- --ignored --nocapture --test-threads 1
 
+# --- Fuzzing ---
+
+# Fuzz each target for `secs` seconds, one after another (needs nightly + cargo-fuzz; see fuzz/README.md)
+fuzz secs="60" *targets:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd fuzz
+    targets="{{ targets }}"
+    [ -n "$targets" ] || targets=$(cargo +nightly fuzz list)
+    for t in $targets; do
+        echo "=== $t"
+        cargo +nightly fuzz run "$t" -- -max_total_time={{ secs }} -rss_limit_mb=8192
+    done
+
 # --- Native library ---
 
 # Tests of the rusty-lang-tool crate (the staged-artifact tests skip without web/static artifacts)

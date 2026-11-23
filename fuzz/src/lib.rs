@@ -66,3 +66,46 @@ pub fn fuzz_analyze(selector: u8, text: &str) {
         assert_eq!(token.text, text[start..end], "token surface must equal its source span");
     }
 }
+
+/// A native-library checker for `codes()[idx]`, built once from `resources/` (`None` when unbuilt).
+fn checker(idx: usize) -> Option<&'static rusty_lang_tool::Checker> {
+    static CHECKERS: OnceLock<Vec<OnceLock<Option<rusty_lang_tool::Checker>>>> = OnceLock::new();
+    let checkers = CHECKERS.get_or_init(|| codes().iter().map(|_| OnceLock::new()).collect());
+    checkers[idx]
+        .get_or_init(|| {
+            const RES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../resources");
+            let checker = rusty_lang_tool::Checker::from_resources(RES).ok()?;
+            checker.load(codes()[idx]).ok()?;
+            Some(checker)
+        })
+        .as_ref()
+}
+
+/// Check `text` through the native library for the language `selector` picks (or `RLT_FUZZ_LANG`)
+/// and assert what its contract promises: every range lies inside the text on character boundaries,
+/// the planned fixes are in document order without overlaps, and applying them gives a string that
+/// differs from the text only inside the planned ranges. A no-op when the language is unbuilt.
+pub fn fuzz_check(selector: u8, text: &str) {
+    static PINNED: OnceLock<Option<usize>> = OnceLock::new();
+    let pinned = PINNED.get_or_init(|| {
+        std::env::var("RLT_FUZZ_LANG").ok().and_then(|c| codes().iter().position(|x| *x == c))
+    });
+    let idx = pinned.unwrap_or((selector as usize) % codes().len());
+    let Some(checker) = checker(idx) else { return };
+    let Ok(result) = checker.check(text) else { return };
+    for d in &result.diagnostics {
+        let r = &d.range;
+        assert!(r.start <= r.end && r.end <= text.len(), "range {r:?} outside a text of {}", text.len());
+        assert!(text.is_char_boundary(r.start) && text.is_char_boundary(r.end), "range {r:?} splits a character");
+    }
+    let plan = rusty_lang_tool::plan_fixes(&result.diagnostics);
+    for pair in plan.windows(2) {
+        assert!(pair[0].range.end <= pair[1].range.start, "overlapping fixes {pair:?}");
+    }
+    let fixed = rusty_lang_tool::apply_edits(text, &plan);
+    let (first, last) = (plan.first().map_or(text.len(), |e| e.range.start), plan.last().map_or(0, |e| e.range.end));
+    assert!(fixed.starts_with(&text[..first.min(text.len())]), "text before the first fix changed");
+    if last <= text.len() {
+        assert!(fixed.ends_with(&text[last..]), "text after the last fix changed");
+    }
+}
