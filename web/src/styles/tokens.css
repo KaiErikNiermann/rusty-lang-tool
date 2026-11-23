@@ -116,7 +116,10 @@
 
     /* Room kept at the end of each bar row for the value label ("1358 MiB" at 12px and its gap). */
     --value-room: 4.5rem;
-    --whisker-width: 1.5px;
+
+    /* Even, like the bar's 14px height, so the line centres on the bar in whole pixels (a 1.5px
+       line rendered 0.85 device px low at 1x, measured 2026-11-23). */
+    --whisker-width: 2px;
     --whisker-cap: 0.625rem;
     --shadow-pop: 0 0.75rem 2.5rem color-mix(in oklch, var(--color-ink) 18%, transparent);
   }
