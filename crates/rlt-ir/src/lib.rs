@@ -476,6 +476,8 @@ pub fn deserialize_confusion(bytes: &[u8]) -> Result<ConfusionModel, rkyv::ranco
 pub enum Construct {
     /// A `<token>` matcher.
     Token(TokenPat),
+    /// A `<token>` whose text is another matched token's (`<match no>` inside the token).
+    RefToken(Box<RefToken>),
     /// An `<or>` group: one token position that matches if **any** alternative matches.
     Or(Vec<TokenPat>),
     /// An `<and>` group: one token position that matches if **all** constraints hold on it.
@@ -563,6 +565,53 @@ pub struct TokenPat {
     pub space_before: Option<bool>,
     /// `<exception>` children: the token does *not* match if any exception matches it.
     pub exceptions: Vec<ExceptionPat>,
+}
+
+/// A `<token>` with a `<match no="N"/>` child: its [`text`](TokenPat::text) holds the placeholder
+/// `\N` (LT's own spelling), which is replaced at match time by the text of another matched token.
+///
+/// A [`Construct`] of its own, behind a `Box`, so that the ordinary token (almost all of them) does
+/// not pay for the field: as an inline `Option` on [`TokenPat`] it grew every artifact by 7 to 50 %.
+#[derive(Debug, Clone, Archive, Serialize, Deserialize, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct RefToken {
+    /// The token's other constraints (POS, `inflected`, `negate`, exceptions, …).
+    pub token: TokenPat,
+    /// Where the text comes from.
+    pub back_ref: BackRef,
+}
+
+/// A `<match no="N"/>` inside a pattern `<token>`: the token's text is built from the text of a token
+/// matched earlier in the same sentence (LT `PatternToken.compile`, `MatchState.toTokenString`, v6.8).
+///
+/// `no` is **not** the 1-based pattern position that `<match>` uses in a suggestion: LT resolves it
+/// as the offset of the sentence token from the first matched one (`PatternTokenMatcher.resolveReference`:
+/// `firstMatchToken + no`), so `no="0"` is the first matched token and a `skip` or an optional element
+/// in between shifts nothing.
+#[derive(Debug, Clone, Archive, Serialize, Deserialize, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct BackRef {
+    /// The referenced token's offset from the first matched token (0 is that token itself).
+    pub no: usize,
+    /// `case_conversion`, applied to the referenced token's text.
+    pub case: Case,
+    /// `(regexp_match, regexp_replace)` applied to the referenced token's text before `case`.
+    pub transform: Option<(String, String)>,
+    /// `postag` (with `postag_regexp` and `postag_replace`): use the forms the synthesizer generates
+    /// for the referenced token instead of its own text, joined with `|`.
+    pub synth: Option<BackRefSynth>,
+}
+
+/// The `postag` part of a [`BackRef`], as on a suggestion's `<match postag="…">`.
+#[derive(Debug, Clone, Archive, Serialize, Deserialize, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct BackRefSynth {
+    /// The target tag, or a regex over the referenced token's tags.
+    pub postag: String,
+    /// `postag_regexp="yes"`.
+    pub postag_regexp: bool,
+    /// `postag_replace`: a (Java) replacement building the target tag from each matching tag.
+    pub postag_replace: Option<String>,
 }
 
 /// Which token an `<exception>` is checked against (LT's `scope` attribute).

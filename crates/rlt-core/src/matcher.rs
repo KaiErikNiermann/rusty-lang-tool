@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use regex::Regex;
 use rlt_ir::{
-    Case, Construct, DisambigRule, ExceptionPat, ExceptionScope, Rule, SugPart,
+    BackRef, Case, Construct, DisambigRule, ExceptionPat, ExceptionScope, RefToken, Rule, SugPart,
     Suggestion as IrSuggestion, TagAction, TokenPat,
 };
 
@@ -136,8 +136,11 @@ impl IrMatcher {
             for &ri in self.general.iter().chain(literal) {
                 let rule = &self.rules[ri];
                 scratch.reset(&rule.elements, tokens, start);
-                if let Some(end) = match_elements(&rule.elements, 0, tokens, start, &mut scratch) {
-                    if suppressed(rule, tokens, start, end) {
+                let synth = self.synthesizer.as_deref();
+                if let Some(end) =
+                    match_elements(&rule.elements, 0, tokens, start, &mut scratch, synth)
+                {
+                    if suppressed(rule, tokens, start, end, synth) {
                         continue;
                     }
                     if let Some(d) = render(
@@ -231,6 +234,8 @@ struct Elem {
     min: usize,
     max: usize,
     skip: usize,
+    /// The matcher holds a back-reference, so its outcome depends on the first matched token.
+    has_ref: bool,
 }
 
 /// How a single token position is matched.
@@ -260,8 +265,99 @@ struct TokenMatcher {
 }
 
 enum TextMatch {
-    Literal { value: String, case_sensitive: bool },
+    Literal {
+        value: String,
+        case_sensitive: bool,
+    },
     Regex(Arc<Regex>),
+    /// The text of another matched token (`<match no>` in a token), known only while matching.
+    BackRef(Box<CompiledBackRef>),
+}
+
+/// A token whose text is built from another matched token's (see [`BackRef`]).
+struct CompiledBackRef {
+    /// LT's token string with the `\N` placeholder still in it.
+    template: String,
+    /// The placeholder: `\` and the referenced offset.
+    placeholder: String,
+    /// The referenced token's offset from the first matched one.
+    no: usize,
+    /// `regexp="yes"`: the substituted string is a regex.
+    regexp: bool,
+    case_sensitive: bool,
+    case: Case,
+    transform: Option<(Arc<Regex>, String)>,
+    synth: Option<CompiledSynth>,
+}
+
+/// What a back-reference needs besides the token it is tested on: where the match began, and the
+/// synthesizer for `postag`.
+#[derive(Clone, Copy)]
+struct RefCtx<'a> {
+    /// Index of the first token the match has captured so far (LT `firstMatchToken`).
+    first: Option<usize>,
+    synth: Option<&'a dyn Synthesizer>,
+}
+
+impl RefCtx<'_> {
+    /// For matchers that cannot hold a back-reference (exceptions, disambiguation).
+    const NONE: RefCtx<'static> = RefCtx {
+        first: None,
+        synth: None,
+    };
+}
+
+impl CompiledBackRef {
+    /// The token's text for this match: LT's `PatternToken.doCompile` (v6.8) replaces the
+    /// placeholder with `MatchState.toTokenString` of the token `first + no`; where that token does
+    /// not exist (`PatternTokenMatcher.resolveReference`, `refPos < tokens.length`) the
+    /// placeholder stays in the text and so matches nothing, but is not a wildcard.
+    fn resolve(&self, tokens: &[Token], ctx: &RefCtx<'_>) -> String {
+        let Some(token) = ctx
+            .first
+            .and_then(|first| tokens.get(first.checked_add(self.no)?))
+        else {
+            return self.template.clone();
+        };
+        let surface = token.text.as_str();
+        // `MatchState.toFinalString(null)`: a `postag` replaces the text by the synthesized forms
+        // (or the surface where there is no synthesizer); else `regexp_replace` runs on the surface.
+        let forms: Vec<String> = match (&self.synth, ctx.synth) {
+            (Some(_), None) => vec![apply_case(surface, self.case, surface)],
+            (Some(synth), Some(sy)) => synth
+                .forms(sy, token)
+                .unwrap_or_default()
+                .iter()
+                .map(|f| apply_case(f, self.case, surface))
+                .collect(),
+            (None, _) => {
+                let replaced = match &self.transform {
+                    Some((re, rep)) => re.replace_all(surface, rep.as_str()).into_owned(),
+                    None => surface.to_owned(),
+                };
+                vec![apply_case(&replaced, self.case, surface)]
+            }
+        };
+        // `PatternToken.normalizeTextPattern` trims the result.
+        self.template
+            .replace(&self.placeholder, &forms.join("|"))
+            .trim()
+            .to_owned()
+    }
+
+    /// Whether the token text `subject` matches the resolved `text`. An empty text sets no text
+    /// test in LT (`PatternToken.setTextMatcher`), so the caller treats it like a missing one.
+    fn accepts(&self, text: &str, subject: &str, negate: bool) -> bool {
+        if self.regexp {
+            let prefix = if self.case_sensitive { "" } else { "(?i)" };
+            let translated = crate::java_regex::translate(text);
+            // A surface that is not a valid regex makes LT throw; here the token matches nothing.
+            crate::regex_cache::compile(&format!("{prefix}^(?:{translated})$"))
+                .is_some_and(|re| re.is_match(subject) != negate)
+        } else {
+            eq(subject, text, self.case_sensitive) != negate
+        }
+    }
 }
 
 enum TagMatch {
@@ -292,7 +388,7 @@ fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
         match c {
             Construct::MarkerStart => marker_start = Some(elements.len()),
             Construct::MarkerEnd => marker = marker_start.map(|s| (s, elements.len())),
-            Construct::Token(_) | Construct::Or(_) | Construct::And(_) => {
+            Construct::Token(_) | Construct::RefToken(_) | Construct::Or(_) | Construct::And(_) => {
                 elements.push(compile_construct(c)?);
             }
             // Unsupported/Opaque (and any future construct) can't be matched faithfully — skip.
@@ -520,7 +616,7 @@ fn compile_elements(constructs: &[Construct]) -> Option<Vec<Elem>> {
     let mut elements = Vec::new();
     for c in constructs {
         match c {
-            Construct::Token(_) | Construct::Or(_) | Construct::And(_) => {
+            Construct::Token(_) | Construct::RefToken(_) | Construct::Or(_) | Construct::And(_) => {
                 elements.push(compile_construct(c)?);
             }
             Construct::MarkerStart | Construct::MarkerEnd => {}
@@ -535,6 +631,7 @@ fn compile_elements(constructs: &[Construct]) -> Option<Vec<Elem>> {
 fn compile_construct(c: &Construct) -> Option<Elem> {
     let (matcher, quant) = match c {
         Construct::Token(t) => (Matcher::One(compile_token(t)?), Some(t)),
+        Construct::RefToken(r) => (Matcher::One(compile_ref_token(r)?), Some(&r.token)),
         Construct::Or(alts) => (
             Matcher::Or(alts.iter().map(compile_token).collect::<Option<_>>()?),
             None,
@@ -546,11 +643,14 @@ fn compile_construct(c: &Construct) -> Option<Elem> {
         _ => return None,
     };
     let (min, max, skip) = quant.map_or((1, 1, 0), quantifiers);
+    let has_ref =
+        matches!(&matcher, Matcher::One(m) if matches!(m.text, Some(TextMatch::BackRef(_))));
     Some(Elem {
         matcher,
         min,
         max,
         skip,
+        has_ref,
     })
 }
 
@@ -579,9 +679,14 @@ fn compile_token(t: &TokenPat) -> Option<TokenMatcher> {
         t.postag_regexp,
         t.case_sensitive,
     )?;
+    Some(token_matcher(t, text, postag))
+}
+
+/// A [`TokenMatcher`] from `t`'s other attributes and its already compiled text and POS tests.
+fn token_matcher(t: &TokenPat, text: Option<TextMatch>, postag: Option<TagMatch>) -> TokenMatcher {
     // Exceptions: drop any whose regex fails to compile rather than discard the whole rule.
     let exceptions = t.exceptions.iter().filter_map(compile_exception).collect();
-    Some(TokenMatcher {
+    TokenMatcher {
         text,
         postag,
         inflected: t.inflected,
@@ -590,6 +695,53 @@ fn compile_token(t: &TokenPat) -> Option<TokenMatcher> {
         space_before: t.space_before,
         exceptions,
         scope: ExceptionScope::Current,
+    }
+}
+
+/// Compile a [`RefToken`]: its text is the back-reference, so only the POS test is compiled here.
+fn compile_ref_token(r: &RefToken) -> Option<TokenMatcher> {
+    let t = &r.token;
+    let (_, postag) = compile_constraint(
+        None,
+        t.postag.as_deref(),
+        t.regexp,
+        t.postag_regexp,
+        t.case_sensitive,
+    )?;
+    let text = TextMatch::BackRef(Box::new(compile_back_ref(t, &r.back_ref)?));
+    Some(token_matcher(t, Some(text), postag))
+}
+
+/// Compile a token's [`BackRef`]; `None` if one of its regexes does not compile.
+fn compile_back_ref(t: &TokenPat, b: &BackRef) -> Option<CompiledBackRef> {
+    let transform = match &b.transform {
+        Some((m, r)) => {
+            let re = crate::regex_cache::compile(&crate::java_regex::translate(m))?;
+            let rep = crate::java_regex::translate_replacement(r, re.captures_len() - 1);
+            Some((re, rep))
+        }
+        None => None,
+    };
+    let synth = match &b.synth {
+        Some(s) => Some(CompiledSynth::new(
+            &s.postag,
+            s.postag_regexp,
+            s.postag_replace.as_deref(),
+            None,
+            false,
+        )?),
+        None => None,
+    };
+    let template = t.text.clone().unwrap_or_default();
+    Some(CompiledBackRef {
+        placeholder: format!("\\{}", b.no),
+        template,
+        no: b.no,
+        regexp: t.regexp,
+        case_sensitive: t.case_sensitive,
+        case: b.case,
+        transform,
+        synth,
     })
 }
 
@@ -658,11 +810,11 @@ fn has_space_before(tokens: &[Token], k: usize) -> bool {
 
 impl Matcher {
     /// Whether this position-matcher accepts `tokens[k]`.
-    fn matches(&self, tokens: &[Token], k: usize) -> bool {
+    fn matches(&self, tokens: &[Token], k: usize, ctx: &RefCtx<'_>) -> bool {
         match self {
-            Matcher::One(m) => m.matches(tokens, k),
-            Matcher::Or(ms) => ms.iter().any(|m| m.matches(tokens, k)),
-            Matcher::And(ms) => ms.iter().all(|m| m.matches(tokens, k)),
+            Matcher::One(m) => m.matches(tokens, k, ctx),
+            Matcher::Or(ms) => ms.iter().any(|m| m.matches(tokens, k, ctx)),
+            Matcher::And(ms) => ms.iter().all(|m| m.matches(tokens, k, ctx)),
         }
     }
 }
@@ -680,14 +832,14 @@ impl Matcher {
 impl TokenMatcher {
     /// Whether this matcher accepts `tokens[k]` (applying the spacebefore constraint, negation, and
     /// exceptions).
-    fn matches(&self, tokens: &[Token], k: usize) -> bool {
+    fn matches(&self, tokens: &[Token], k: usize, ctx: &RefCtx<'_>) -> bool {
         if let Some(want) = self.space_before {
             if has_space_before(tokens, k) != want {
                 return false;
             }
         }
         let token = &tokens[k];
-        if !self.constraint(token) {
+        if !self.constraint(token, tokens, ctx) {
             return false;
         }
         // Disqualified if any exception matches: `current` ones against this token, `previous` ones
@@ -704,7 +856,7 @@ impl TokenMatcher {
     fn exception_hits(&self, tokens: &[Token], k: usize) -> bool {
         self.space_before
             .is_none_or(|want| has_space_before(tokens, k) == want)
-            && self.constraint(&tokens[k])
+            && self.constraint(&tokens[k], tokens, &RefCtx::NONE)
     }
 
     /// Whether `token` matches one of this matcher's `scope="next"` exceptions (see
@@ -719,7 +871,7 @@ impl TokenMatcher {
     /// `PatternToken.isMatched`,
     /// $(\text{text\_ok} \oplus \text{negate}) \land (\text{tag\_ok} \oplus \text{negate\_pos})$,
     /// and a negated token without text matches nothing.
-    fn constraint(&self, token: &Token) -> bool {
+    fn constraint(&self, token: &Token, tokens: &[Token], ctx: &RefCtx<'_>) -> bool {
         // LT's `PatternToken.getTestToken`: `inflected` tests the lemma, falling back to the surface
         // form for a reading without one; literal and regex text alike.
         let surface = std::slice::from_ref(&token.text);
@@ -731,6 +883,14 @@ impl TokenMatcher {
         // LT evaluates each reading on its own, so a negated lemma test holds if any lemma differs.
         let text_ok = match &self.text {
             None => !self.negate,
+            Some(TextMatch::BackRef(b)) => {
+                let text = b.resolve(tokens, ctx);
+                if text.is_empty() {
+                    !self.negate // LT sets no text test for an empty string
+                } else {
+                    subjects.iter().any(|s| b.accepts(&text, s, self.negate))
+                }
+            }
             Some(TextMatch::Regex(re)) => subjects.iter().any(|s| re.is_match(s) != self.negate),
             Some(TextMatch::Literal {
                 value,
@@ -766,7 +926,8 @@ fn eq(a: &str, b: &str, case_sensitive: bool) -> bool {
 /// range, and the `(element, token)` pairs already known not to lead to a match.
 ///
 /// Whether `elements[ei..]` can match from token `ti` depends only on `ei` and `ti` (elements test
-/// token content, never what earlier elements captured), so a pair that failed once fails again.
+/// token content, and a back-reference reads the first captured token, which is the same on every
+/// path unless the first element is optional), so a pair that failed once fails again.
 /// Remembering failures bounds a match attempt to (elements × reachable tokens) calls; without it,
 /// `k` skipping elements cost on the order of `n^k` on text where each keeps matching.
 #[derive(Default)]
@@ -774,6 +935,9 @@ struct MatchScratch {
     captures: Vec<Option<(usize, usize)>>,
     /// `failed[ei * width + (ti - start)] == stamp` marks a known failure for this attempt.
     failed: Vec<u32>,
+    /// Whether failures may be remembered: not when a back-reference can see a different first
+    /// token on another path (the first element is optional).
+    memoize: bool,
     stamp: u32,
     start: usize,
     width: usize,
@@ -787,6 +951,8 @@ impl MatchScratch {
     fn reset(&mut self, elements: &[Elem], tokens: &[Token], start: usize) {
         self.captures.clear();
         self.captures.resize(elements.len(), None);
+        self.memoize =
+            !(elements.iter().any(|e| e.has_ref) && elements.first().is_some_and(|e| e.min == 0));
         // The furthest token a match can reach: every element at its longest run and skip.
         let reach: usize = elements.iter().map(|e| e.max + e.skip).sum();
         self.start = start;
@@ -814,6 +980,9 @@ impl MatchScratch {
     }
 
     fn mark_failure(&mut self, ei: usize, ti: usize) {
+        if !self.memoize {
+            return;
+        }
         if let Some(i) = self.slot(ei, ti) {
             self.failed[i] = self.stamp;
         }
@@ -830,6 +999,7 @@ fn match_elements(
     tokens: &[Token],
     ti: usize,
     scratch: &mut MatchScratch,
+    synth: Option<&dyn Synthesizer>,
 ) -> Option<usize> {
     #[cfg(test)]
     {
@@ -842,6 +1012,15 @@ fn match_elements(
         return None;
     }
     let elem = &elements[ei];
+    // LT's `firstMatchToken`: the first token any earlier element captured.
+    let ctx = RefCtx {
+        first: if elem.has_ref {
+            scratch.captures[..ei].iter().flatten().next().map(|c| c.0)
+        } else {
+            None
+        },
+        synth,
+    };
     let remaining = tokens.len() - ti;
     let max = elem.max.min(remaining);
     // `scope="next"` exceptions are checked where LT v6.8 checks them
@@ -852,7 +1031,7 @@ fn match_elements(
     let prev_skip = ei.checked_sub(1).map_or(0, |p| elements[p].skip);
 
     for count in elem.min..=max {
-        if count > 0 && !(ti..ti + count).all(|k| elem.matcher.matches(tokens, k)) {
+        if count > 0 && !(ti..ti + count).all(|k| elem.matcher.matches(tokens, k, &ctx)) {
             break; // contiguous run broken — larger counts cannot match either
         }
         if count > 0
@@ -869,7 +1048,7 @@ fn match_elements(
             if elem.skip > 0 && next < tokens.len() && elem.matcher.blocks_next(tokens, next) {
                 break;
             }
-            if let Some(end) = match_elements(elements, ei + 1, tokens, next, scratch) {
+            if let Some(end) = match_elements(elements, ei + 1, tokens, next, scratch, synth) {
                 return Some(end);
             }
         }
@@ -886,6 +1065,7 @@ fn antipatterns_suppress(
     tokens: &[Token],
     start: usize,
     end: usize,
+    synth: Option<&dyn Synthesizer>,
 ) -> bool {
     let mut scratch = MatchScratch::default();
     antipatterns.iter().any(|ap| {
@@ -893,7 +1073,7 @@ fn antipatterns_suppress(
         (0..end).any(|from| {
             scratch.reset(ap, tokens, from);
             matches!(
-                match_elements(ap, 0, tokens, from, &mut scratch),
+                match_elements(ap, 0, tokens, from, &mut scratch, synth),
                 Some(stop) if stop > from && start < stop
             )
         })
@@ -901,8 +1081,14 @@ fn antipatterns_suppress(
 }
 
 /// Whether any of `rule`'s antipatterns suppresses its match `[start, end)`.
-fn suppressed(rule: &CompiledRule, tokens: &[Token], start: usize, end: usize) -> bool {
-    antipatterns_suppress(&rule.antipatterns, tokens, start, end)
+fn suppressed(
+    rule: &CompiledRule,
+    tokens: &[Token],
+    start: usize,
+    end: usize,
+    synth: Option<&dyn Synthesizer>,
+) -> bool {
+    antipatterns_suppress(&rule.antipatterns, tokens, start, end, synth)
 }
 
 /// Build a diagnostic from a successful match, or `None` if the marker is empty or no suggestion
@@ -1330,9 +1516,9 @@ fn apply_disambig_rule(rule: &CompiledDisambig, tokens: &mut [Token]) {
     let mut ti = 0;
     while ti < tokens.len() {
         scratch.reset(&rule.elements, tokens, ti);
-        match match_elements(&rule.elements, 0, tokens, ti, &mut scratch) {
+        match match_elements(&rule.elements, 0, tokens, ti, &mut scratch, None) {
             Some(end) if end > ti => {
-                if antipatterns_suppress(&rule.antipatterns, tokens, ti, end) {
+                if antipatterns_suppress(&rule.antipatterns, tokens, ti, end, None) {
                     ti += 1; // suppressed here — let a later, non-excluded position match
                 } else {
                     if let Some(range) = marker_token_range(rule.marker, &scratch.captures, ti, end)
@@ -1419,7 +1605,7 @@ fn compile_disambig(r: &DisambigRule) -> Option<CompiledDisambig> {
         match c {
             Construct::MarkerStart => marker_start = Some(elements.len()),
             Construct::MarkerEnd => marker = marker_start.map(|s| (s, elements.len())),
-            Construct::Token(_) | Construct::Or(_) | Construct::And(_) => {
+            Construct::Token(_) | Construct::RefToken(_) | Construct::Or(_) | Construct::And(_) => {
                 elements.push(compile_construct(c)?);
             }
             _ => return None,
@@ -2339,7 +2525,7 @@ mod tests {
         for start in 0..n {
             scratch.reset(&elements, &tokens, start);
             assert_eq!(
-                match_elements(&elements, 0, &tokens, start, &mut scratch),
+                match_elements(&elements, 0, &tokens, start, &mut scratch, None),
                 None
             );
         }
@@ -2603,5 +2789,158 @@ mod tests {
         );
         let diags = matcher.grammar_diagnostics("run", &analyze("run", &[("run", &["NN"], &[])]));
         assert_eq!(diags, [], "expected no diagnostics, got {diags:?}");
+    }
+
+    /// A token whose text is the `\no` placeholder, as the converter writes it.
+    fn back_ref(no: usize, case: Case) -> RefToken {
+        RefToken {
+            token: TokenPat {
+                text: Some(format!("\\{no}")),
+                ..Default::default()
+            },
+            back_ref: BackRef {
+                no,
+                case,
+                transform: None,
+                synth: None,
+            },
+        }
+    }
+
+    fn reference(token: RefToken) -> Construct {
+        Construct::RefToken(Box::new(token))
+    }
+
+    /// A rule over `pattern` (suggesting "x") with the given antipatterns.
+    fn ref_rule(pattern: Vec<Construct>, antipatterns: Vec<Vec<Construct>>) -> Rule {
+        Rule {
+            id: "REF".to_owned(),
+            pattern,
+            antipatterns,
+            message: String::new(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![SugPart::Text("x".to_owned())],
+            }],
+        }
+    }
+
+    /// How many diagnostics `matcher` reports for `words` (untagged, space separated).
+    fn hits(matcher: &IrMatcher, words: &str) -> usize {
+        let tagged: Vec<(&str, &[&str], &[&str])> =
+            words.split(' ').map(|w| (w, &[][..], &[][..])).collect();
+        matcher
+            .grammar_diagnostics(words, &analyze(words, &tagged))
+            .len()
+    }
+
+    #[test]
+    fn a_token_reference_must_equal_the_referenced_token() {
+        // <token>a</token><token><match no="0"/></token>: the second token repeats the first.
+        let rule = ref_rule(vec![lit("a"), reference(back_ref(0, Case::Keep))], vec![]);
+        let matcher = IrMatcher::new(&[rule]);
+        // "a" is the first matched token and the placeholder reads its own text: "a a" matches.
+        assert_eq!(hits(&matcher, "a a"), 1);
+        assert_eq!(hits(&matcher, "a b"), 0);
+    }
+
+    #[test]
+    fn the_reference_number_is_an_offset_from_the_first_matched_token() {
+        // LT `PatternTokenMatcher.resolveReference`: `tokens[firstMatchToken + no]`, whatever lies
+        // between. Here `a` has a `skip`, so the second pattern element can sit at token 1 or 2,
+        // while `no="1"` always reads token 1.
+        let skipping_a = Construct::Token(TokenPat {
+            text: Some("a".to_owned()),
+            skip: Some(1),
+            ..Default::default()
+        });
+        let any = Construct::Token(TokenPat::default());
+        let rule = ref_rule(
+            vec![skipping_a, any, reference(back_ref(1, Case::Keep))],
+            vec![],
+        );
+        let matcher = IrMatcher::new(&[rule]);
+        assert_eq!(hits(&matcher, "a z z b"), 1);
+        // The element after the wildcard repeats the wildcard's token only if both are token 1.
+        assert_eq!(hits(&matcher, "a z b b"), 0);
+    }
+
+    #[test]
+    fn a_reference_applies_case_conversion_and_regexp_replace() {
+        let case_sensitive = |mut t: RefToken| {
+            t.token.case_sensitive = true;
+            reference(t)
+        };
+        let lower = ref_rule(
+            vec![lit("Ein"), case_sensitive(back_ref(0, Case::Lower))],
+            vec![],
+        );
+        let matcher = IrMatcher::new(&[lower]);
+        assert_eq!(hits(&matcher, "Ein ein"), 1);
+        assert_eq!(hits(&matcher, "Ein Ein"), 0);
+
+        let mut stem = back_ref(0, Case::Keep);
+        stem.back_ref.transform = Some(("(.)en$".to_owned(), "$1".to_owned()));
+        let matcher = IrMatcher::new(&[ref_rule(vec![lit("gehen"), reference(stem)], vec![])]);
+        assert_eq!(hits(&matcher, "gehen geh"), 1);
+        assert_eq!(hits(&matcher, "gehen gehen"), 0);
+    }
+
+    #[test]
+    fn a_negated_reference_matches_a_different_token() {
+        let mut different = back_ref(0, Case::Keep);
+        different.token.negate = true;
+        let matcher = IrMatcher::new(&[ref_rule(vec![lit("a"), reference(different)], vec![])]);
+        assert_eq!(hits(&matcher, "a b"), 1);
+        assert_eq!(hits(&matcher, "a a"), 0);
+    }
+
+    #[test]
+    fn an_antipattern_may_hold_a_reference() {
+        // Before this, such an antipattern was dropped and could not suppress anything.
+        let rule = ref_rule(
+            vec![lit("dog")],
+            vec![vec![lit("dog"), reference(back_ref(0, Case::Keep))]],
+        );
+        let matcher = IrMatcher::new(&[rule]);
+        assert_eq!(hits(&matcher, "dog cat"), 1);
+        assert_eq!(hits(&matcher, "dog dog"), 0);
+    }
+
+    #[test]
+    fn a_reference_with_postag_compares_with_the_synthesized_forms() {
+        // DOPPELTES_VERB: the second verb must be a form of the first one's lemma.
+        let mut second = back_ref(0, Case::Keep);
+        second.back_ref.synth = Some(rlt_ir::BackRefSynth {
+            postag: "VER:.+".to_owned(),
+            postag_regexp: true,
+            postag_replace: None,
+        });
+        let synth: Arc<dyn Synthesizer> = Arc::new(Forms(vec![("essen", "VER:3:SIN", &["isst"])]));
+        let analysis = analyze(
+            "isst isst",
+            &[
+                ("isst", &["VER:3:SIN"], &["essen"]),
+                ("isst", &["VER:3:SIN"], &["essen"]),
+            ],
+        );
+        let first_verb = Construct::Token(TokenPat {
+            postag: Some("VER:.+".to_owned()),
+            postag_regexp: true,
+            ..Default::default()
+        });
+        let matcher = IrMatcher::with_synthesizer(
+            &[ref_rule(vec![first_verb, reference(second)], vec![])],
+            Some(synth),
+        );
+        assert_eq!(matcher.grammar_diagnostics("isst isst", &analysis).len(), 1);
+        // A different surface is not among the forms.
+        let other = analyze(
+            "isst isse",
+            &[
+                ("isst", &["VER:3:SIN"], &["essen"]),
+                ("isse", &["VER:1:SIN"], &["essen"]),
+            ],
+        );
+        assert_eq!(matcher.grammar_diagnostics("isst isse", &other), []);
     }
 }
