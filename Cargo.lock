@@ -1787,6 +1787,7 @@ version = "0.0.0"
 dependencies = [
  "criterion",
  "fst",
+ "quick-xml",
  "regex",
  "rkyv",
  "rlt-convert",

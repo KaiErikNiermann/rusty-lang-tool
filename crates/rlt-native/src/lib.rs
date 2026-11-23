@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod compound;
+mod srx_subset;
 mod synth;
 mod tagger;
 
@@ -282,10 +283,12 @@ pub struct Segmenter {
 impl Segmenter {
     /// Build from the contents of `segment.srx`, selecting the rules for `lang` (e.g. `"en"`).
     ///
+    /// Only the rule sets `lang` selects are compiled (see `srx_subset`).
+    ///
     /// # Errors
     /// Returns [`NativeError::Srx`] if the SRX XML does not parse.
     pub fn from_srx(srx_xml: &str, lang: &str) -> Result<Self, NativeError> {
-        let srx: srx::SRX = srx_xml
+        let srx: srx::SRX = srx_subset::subset(srx_xml, lang)?
             .parse()
             .map_err(|e| NativeError::Srx(format!("{e:?}")))?;
         Ok(Self {
