@@ -69,12 +69,14 @@
               <span class="sr-only">{s.label}{spread}</span>
               <span class="bar" style:--bar-color={s.color} style:--bar-share={share(value)}></span>
               {#if range}
-                <span
-                  class="whisker"
-                  aria-hidden="true"
-                  style:--from={share(range[0])}
-                  style:--to={share(range[1])}
-                ></span>
+                {#each ["whisker-halo", "whisker"] as part (part)}
+                  <span
+                    class={part}
+                    aria-hidden="true"
+                    style:--from={share(range[0])}
+                    style:--to={share(range[1])}
+                  ></span>
+                {/each}
               {/if}
               <span class="value text-xs text-ink" style:--at={share(Math.max(value, range?.[1] ?? 0))}
                 >{format(value)}</span
@@ -147,16 +149,30 @@
     background: var(--bar-color);
   }
 
-  /* A line from low to high with end caps, in the ink colour. */
+  /* A line from low to high with end caps, in the ink colour, over a halo: the same shape
+     --whisker-ring larger on every side, in the chart's surface colour, so the part over a dark bar
+     stays visible. Borders and backgrounds rather than a drop-shadow filter: Firefox rasterises a
+     filtered element on its own surface and snapped the line up to 0.48 device px off the bar's
+     centre (scripts/pixel-centre, 2026-11-23); plain boxes snap like the bar does. */
+  .whisker,
+  .whisker-halo {
+    --line: calc(var(--whisker-width) + 2 * var(--ring));
+
+    inline-size: calc((100% - var(--value-room)) * (var(--to) - var(--from)) + 2 * var(--ring));
+    block-size: calc(var(--whisker-cap) + 2 * var(--ring));
+    margin-inline-start: calc((100% - var(--value-room)) * var(--from) - var(--ring));
+    border-inline: var(--line) solid var(--ink);
+    background: linear-gradient(var(--ink), var(--ink)) center / 100% var(--line) no-repeat;
+  }
+
   .whisker {
-    inline-size: calc((100% - var(--value-room)) * (var(--to) - var(--from)));
-    block-size: var(--whisker-cap);
-    margin-inline-start: calc((100% - var(--value-room)) * var(--from));
-    border-inline: var(--whisker-width) solid var(--color-ink);
-    /* A ring in the chart's surface colour keeps the part over a dark bar visible. */
-    filter: drop-shadow(0 0 var(--whisker-width) var(--color-raised));
-    background: linear-gradient(var(--color-ink), var(--color-ink)) center / 100% var(--whisker-width)
-      no-repeat;
+    --ring: 0px;
+    --ink: var(--color-ink);
+  }
+
+  .whisker-halo {
+    --ring: var(--whisker-ring);
+    --ink: var(--color-raised);
   }
 
   .value {
