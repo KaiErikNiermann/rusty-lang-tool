@@ -57,9 +57,40 @@ jobs:
       - name: wasm32 compile gate (the Node smoke runs in the engine job, which has artifacts)
         run: cargo build -p rlt-wasm --target wasm32-unknown-unknown
 
-  # Web demo and the rusty-lang-tool package: strict svelte-check, ESLint, the package's unit tests
-  # and a production build. Builds the wasm pkg first, since the package ships it.
+  # Which areas a change touches, so a docs-only or Rust-only change skips the job it cannot affect. A
+  # skipped job still reports, so a required check never stays pending. Manual runs and the first push
+  # of a branch run everything.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            # The web app (docs site, demo, package) and what it is built from: the wasm bundle compiles
+            # the whole engine, so any crate change counts, as do the toolchain and this workflow.
+            web:
+              - 'web/**'
+              - 'crates/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.github/actions/setup-rust/**'
+              - '.github/workflows/ci.yml'
+
+  # The docs site and the demo (one SvelteKit app) and the rusty-lang-tool package: strict svelte-check,
+  # ESLint and stylelint (the docs stylesheets included), the package's unit tests and a production build
+  # that prerenders every docs page and fails on a broken link. Builds the wasm pkg first, since the
+  # package ships it.
   web:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+          || github.event.before == '0000000000000000000000000000000000000000'
+          || needs.changes.outputs.web == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -77,13 +108,14 @@ jobs:
         run: pnpm --prefix web run wasm
       - name: svelte-check (strict TS; builds the rusty-lang-tool package first)
         run: pnpm --prefix web run check
-      - name: ESLint (demo + package; sonarjs, unicorn, security)
+      - name: ESLint + stylelint (demo, package and docs; sonarjs, unicorn, security, token values)
         run: pnpm --prefix web run lint
       - name: Package tests (the wasm integration tests skip without staged artifacts)
         run: pnpm --prefix web test
       # `vite build` directly (not `pnpm run build`, which would stage artifacts) — a compile-only gate
-      # that catches build-time breaks the type-check misses, e.g. a Tailwind/PostCSS major bump.
-      - name: Production build gate
+      # that catches build-time breaks the type-check misses, e.g. a Tailwind major bump. It also
+      # prerenders the docs pages, so a broken internal link or #fragment fails here.
+      - name: Production build gate (docs site and demo)
         run: pnpm --prefix web exec vite build
 
   # --- Engine gate: fetch LT, build the English artifacts, run the on-thesis oracle -------------

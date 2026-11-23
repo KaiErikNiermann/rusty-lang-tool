@@ -1,8 +1,9 @@
-name: Deploy web demo to Pages
+name: Deploy docs and web demo to Pages
 
-# Build the SvelteKit demo (wasm-pack the checker, bake in the integrity manifest from the latest
-# artifact Release) and deploy to GitHub Pages. The manifest's hashes are produced alongside the
-# released bytes (see release-artifacts.yml), so the deployed root of trust matches what it fetches.
+# Build the SvelteKit app (the docs site at the root, the demo at /demo; wasm-pack the checker, bake in
+# the integrity manifest from the latest artifact Release) and deploy to GitHub Pages. The manifest's
+# hashes are produced alongside the released bytes (see release-artifacts.yml), so the deployed root of
+# trust matches what it fetches.
 
 on:
   push:
