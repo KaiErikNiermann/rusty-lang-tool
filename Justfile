@@ -53,7 +53,7 @@ semgrep-test:
 semgrep-setup:
     poetry install --no-interaction
 
-# ESLint over web/ — sonarjs + unicorn + security (semgrep cannot parse .svelte)
+# ESLint over web/ (sonarjs, unicorn, security; the docs stylesheets via @eslint/css) plus stylelint's token check
 web-lint:
     cd web && pnpm install --frozen-lockfile && pnpm run lint
 
@@ -66,7 +66,7 @@ deny:
     cargo deny check advisories
 
 # The blocking gate mirrored from CI / pre-push (clippy + semgrep + duplication + advisories + coherence + tests)
-check: clippy semgrep semgrep-test dup deny coherence test
+check: clippy semgrep semgrep-test web-semgrep dup deny coherence test
 
 # --- LanguageTool data & artifacts ---
 
@@ -168,9 +168,17 @@ web-test-browser-docker:
 web-leak:
     cd web/packages/rusty-lang-tool && pnpm run leak
 
-# Static production build into web/build
+# Static production build into web/build: the docs site and the demo, as deployed to Pages
 web-build:
     cd web && pnpm install && pnpm run build
+
+# Serve web/build as the Pages site would (run web-build first); the docs are at /, the demo at /demo
+web-preview port="4173":
+    cd web && pnpm exec vite preview --port {{ port }} --strictPort
+
+# Principled-CSS semgrep rules over the docs site's styles and markup (the demo's own files are left out)
+web-semgrep:
+    EIO_BACKEND=posix poetry run semgrep --config web/.semgrep/principled-css.yml --error --metrics=off --quiet --exclude src/lib/ui --exclude src/lib/editor --exclude src/routes/demo web/src
 
 # --- Backlog board ---
 #

@@ -8,16 +8,21 @@
 //
 // Plugin set per the project lint baseline: sonarjs (bug patterns + duplication), unicorn (modern
 // idiom), security (injection sinks).
+import css from "@eslint/css";
 import js from "@eslint/js";
 import security from "eslint-plugin-security";
 import sonarjs from "eslint-plugin-sonarjs";
 import svelte from "eslint-plugin-svelte";
 import unicorn from "eslint-plugin-unicorn";
+import { defineConfig } from "eslint/config";
 import globals from "globals";
+import { tailwind4 } from "tailwind-csstree";
 import ts from "typescript-eslint";
 import svelteParser from "svelte-eslint-parser";
 
-export default [
+const code = ["**/*.{js,mjs,ts,svelte}"];
+
+export default defineConfig([
   {
     ignores: [
       "build/",
@@ -35,14 +40,18 @@ export default [
     ],
   },
 
-  js.configs.recommended,
-  ...ts.configs.recommended,
-  ...svelte.configs["flat/recommended"],
-  sonarjs.configs.recommended,
-  security.configs.recommended,
-  unicorn.configs["recommended"],
+  // The code presets apply to code only: the stylesheets below are a different language.
+  ...[
+    js.configs.recommended,
+    ...ts.configs.recommended,
+    ...svelte.configs["flat/recommended"],
+    sonarjs.configs.recommended,
+    security.configs.recommended,
+    unicorn.configs["recommended"],
+  ].map((config) => ({ ...config, files: config.files ?? code })),
 
   {
+    files: code,
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: "module",
@@ -116,6 +125,12 @@ export default [
     },
   },
 
+  // Rune modules (`*.svelte.ts`) are TypeScript with `$state`/`$derived`: the TS parser reads them.
+  {
+    files: ["**/*.svelte.ts"],
+    languageOptions: { parser: ts.parser },
+  },
+
   // Svelte components: parsed by svelte-eslint-parser, with <script lang="ts"> handed to the TS parser.
   {
     files: ["**/*.svelte"],
@@ -129,6 +144,10 @@ export default [
       // for plain modules, where a top-level binding is module-global. 37 findings, all of them
       // ordinary Svelte.
       "unicorn/no-top-level-assignment-in-function": "off",
+      // The docs' internal links go through `routeHref` (lib/route-href.ts: `resolve()` with a looser
+      // type), which the rule cannot see through; the prerender crawl fails the build on any link
+      // that does not resolve.
+      "svelte/no-navigation-without-resolve": "off",
     },
   },
 
@@ -161,4 +180,32 @@ export default [
     files: ["*.config.ts", "*.config.js"],
     rules: { "unicorn/no-top-level-side-effects": "off" },
   },
-];
+  // The docs and app stylesheets (PC-4, PC-5, PC-8, PC-9): parsed as Tailwind 4 CSS, with Baseline,
+  // layers, logical properties and selector complexity enforced. The token values are checked by
+  // stylelint (`pnpm run lint:css`), which is the only one that can say a value must be a token.
+  {
+    files: ["src/styles/**/*.css"],
+    language: "css/css",
+    plugins: { css },
+    extends: ["css/recommended"],
+    languageOptions: { customSyntax: tailwind4 },
+    rules: {
+      "css/use-baseline": [
+        "error",
+        {
+          available: "newly",
+          // Firefox has no `pretty` yet; it falls back to normal wrapping.
+          allowPropertyValues: { "text-wrap": ["pretty"], "text-wrap-style": ["pretty"] },
+        },
+      ],
+      "css/no-important": "error",
+      "css/prefer-logical-properties": "error",
+      "css/use-layers": ["error", { requireImportLayers: false }],
+      "css/selector-complexity": ["error", { maxCompounds: 2, maxTypes: 1 }],
+      "css/no-invalid-properties": ["error", { allowUnknownVariables: true }],
+      "css/no-duplicate-imports": "error",
+      "css/relative-font-units": ["error", { allowUnits: ["rem", "em"] }],
+      "css/font-family-fallbacks": "error",
+    },
+  },
+]);

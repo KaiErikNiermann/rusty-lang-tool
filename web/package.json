@@ -13,7 +13,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "pnpm run lib && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "lint": "eslint .",
+    "lint": "eslint . && pnpm run lint:css",
+    "lint:css": "stylelint \"src/styles/**/*.css\"",
     "lint:fix": "eslint . --fix",
     "test": "pnpm --filter rusty-lang-tool test",
     "lib": "pnpm --filter rusty-lang-tool run build"
