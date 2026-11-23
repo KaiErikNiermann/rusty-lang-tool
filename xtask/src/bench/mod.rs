@@ -11,12 +11,18 @@
 //! The workers do different amounts of work, which the results page has to say: see
 //! `bench/README.md`.
 
+mod process;
+mod scaling;
+pub mod summary;
+
+pub use summary::summarise_dir;
+
+use process::{run_worker, wait_idle};
+
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
 use rlt_cli::coverage::RuleStatus;
@@ -58,6 +64,12 @@ pub struct Measure {
     /// The java executable on the machine that measures.
     #[arg(long, default_value = "java")]
     pub java: String,
+    /// Worker processes per checker (their spread gives the ranges of memory and start-up time).
+    #[arg(long, default_value_t = 3)]
+    pub repeats: usize,
+    /// Also measure how time and memory grow with text length (`scaling.rs`; slower).
+    #[arg(long)]
+    pub scaling: bool,
 }
 
 /// `bench-lt-run`: run the workers over a results directory that `bench-lt` prepared.
@@ -84,6 +96,9 @@ const MAX_BUSY: f64 = 0.05;
 /// Seconds to wait for the machine to become idle before giving up.
 const IDLE_WAIT_S: usize = 300;
 const WORKER: &str = "target/release/examples/bench_worker";
+/// Harper's worker (English only), measured when it has been built (`bench/harper-worker`).
+const HARPER: &str = "bench/harper-worker/target/release/harper_worker";
+const HARPER_MANIFEST: &str = "bench/harper-worker/Cargo.toml";
 const XTASK: &str = "target/release/xtask";
 const REMOTE_DIR: &str = "bench-rlt";
 
@@ -114,11 +129,20 @@ pub fn run(opts: &Options, lt_version: &str) -> Result<()> {
             "xtask",
         ],
     )?;
+    if Path::new(HARPER_MANIFEST).is_file() {
+        crate::run(
+            "cargo",
+            &["build", "--release", "--manifest-path", HARPER_MANIFEST],
+        )?;
+    }
     for code in &opts.langs {
         let cfg = rlt_lang::config(code).ok_or_else(|| anyhow!("no language config for {code}"))?;
         let dir = out.join(code);
         std::fs::create_dir_all(&dir)?;
         prepare(cfg, opts, &dir)?;
+        if opts.measure.scaling {
+            scaling::prepare(&out, code)?;
+        }
         compile_lt_bench(&crate::coverage::ensure_runtime(version, cfg.lt_module)?)?;
     }
     let run = RunOptions {
@@ -132,6 +156,9 @@ pub fn run(opts: &Options, lt_version: &str) -> Result<()> {
         None => measure(&run)?,
     }
     let table = summarise_dir(&out, &opts.langs)?;
+    if opts.measure.scaling {
+        scaling::summarise(&out, &opts.langs)?;
+    }
     print!("{table}");
     println!("results: {}", out.display());
     Ok(())
@@ -141,6 +168,9 @@ pub fn run(opts: &Options, lt_version: &str) -> Result<()> {
 /// under pm, and copy the results back.
 fn run_remote(host: &str, run: &RunOptions) -> Result<()> {
     let mut files: Vec<String> = vec![XTASK.into(), WORKER.into(), "resources/segment.srx".into()];
+    if Path::new(HARPER).is_file() {
+        files.push(HARPER.into());
+    }
     for code in &run.langs {
         let cfg = rlt_lang::config(code).ok_or_else(|| anyhow!("no language config for {code}"))?;
         // The library loads only the top-level .rkyv artifacts (not n-gram data or jars).
@@ -163,14 +193,16 @@ fn run_remote(host: &str, run: &RunOptions) -> Result<()> {
     crate::run("rsync", &rsync)?;
     let m = &run.measure;
     let remote_cmd = format!(
-        "cd ~/{REMOTE_DIR} && ./{XTASK} bench-lt-run --dir {} --lang {} --lt-version {} --warmup {} --passes {} --java {}{}",
+        "cd ~/{REMOTE_DIR} && ./{XTASK} bench-lt-run --dir {} --lang {} --lt-version {} --warmup {} --passes {} --repeats {} --java {}{}{}",
         run.dir.display(),
         run.langs.join(","),
         run.lt_version,
         m.warmup,
         m.passes,
+        m.repeats,
         m.java,
-        if m.allow_busy { " --allow-busy" } else { "" }
+        if m.allow_busy { " --allow-busy" } else { "" },
+        if m.scaling { " --scaling" } else { "" }
     );
     crate::run(
         "pm",
@@ -179,7 +211,7 @@ fn run_remote(host: &str, run: &RunOptions) -> Result<()> {
             "--ssh",
             host,
             "-t",
-            "3h",
+            "6h",
             "-l",
             "bench-lt",
             "--",
@@ -192,80 +224,99 @@ fn run_remote(host: &str, run: &RunOptions) -> Result<()> {
     crate::run("rsync", &["-a", &back, &format!("{}/", run.dir.display())])
 }
 
-/// Run the three workers per language, one at a time, and write their raw results and the
-/// machine they ran on.
+/// The worker command lines for one language and corpus: our library, LanguageTool (full, and
+/// restricted to our compiled rules unless `scaling`), and Harper for English when it is built.
+fn workers(
+    run: &RunOptions,
+    code: &str,
+    corpus: &str,
+    passes: (usize, usize),
+    scaling: bool,
+) -> Result<Vec<(&'static str, Vec<String>)>> {
+    let m = &run.measure;
+    let cfg = rlt_lang::config(code).ok_or_else(|| anyhow!("no language config for {code}"))?;
+    let compiled = run
+        .dir
+        .join(code)
+        .join("compiled-rules.txt")
+        .display()
+        .to_string();
+    let runtime = format!("tools/lt-runtime/{}/{}", run.lt_version, cfg.lt_module);
+    let jars = format!("{runtime}/bench-classes:{runtime}/*");
+    let (w, p) = (passes.0.to_string(), passes.1.to_string());
+    let argv = |parts: &[&str]| parts.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let lt = |mode: &str| {
+        argv(&[
+            &m.java, "-cp", &jars, "LtBench", code, mode, corpus, &compiled, &w, &p,
+        ])
+    };
+    let mut list = vec![
+        (
+            "rusty-lang-tool",
+            argv(&[WORKER, "resources", code, corpus, &w, &p]),
+        ),
+        ("languagetool", lt("full")),
+    ];
+    if !scaling {
+        list.push(("languagetool-restricted", lt("restricted")));
+    }
+    if code == "en" && Path::new(HARPER).is_file() {
+        list.push(("harper", argv(&[HARPER, code, corpus, &w, &p])));
+    }
+    Ok(list)
+}
+
+/// Run every worker per language, [`Measure::repeats`] times, interleaved (each repeat runs every
+/// checker once, so drift over the run hits all of them alike), one process at a time, and write
+/// their raw results and the machine they ran on; then the scaling run if asked for.
 pub fn measure(run: &RunOptions) -> Result<()> {
     let m = &run.measure;
     std::fs::write(
         run.dir.join("machine.json"),
         serde_json::to_string_pretty(&machine(&m.java))?,
     )?;
-    let (w, p) = (m.warmup.to_string(), m.passes.to_string());
     for code in &run.langs {
-        let cfg = rlt_lang::config(code).ok_or_else(|| anyhow!("no language config for {code}"))?;
         let dir = run.dir.join(code);
         let corpus = dir.join("corpus.jsonl").display().to_string();
-        let compiled = dir.join("compiled-rules.txt").display().to_string();
-        let runtime = format!("tools/lt-runtime/{}/{}", run.lt_version, cfg.lt_module);
-        let jars = format!("{runtime}/bench-classes:{runtime}/*");
-        let lt = |mode: &str| -> Vec<String> {
-            [
-                m.java.as_str(),
-                "-cp",
-                &jars,
-                "LtBench",
-                code,
-                mode,
-                &corpus,
-                &compiled,
-                &w,
-                &p,
-            ]
-            .map(str::to_owned)
-            .to_vec()
-        };
-        let workers: [(&str, Vec<String>); 3] = [
-            (
-                "rusty-lang-tool",
-                [WORKER, "resources", code, &corpus, &w, &p]
-                    .map(str::to_owned)
-                    .to_vec(),
-            ),
-            ("languagetool", lt("full")),
-            ("languagetool-restricted", lt("restricted")),
-        ];
-        for (name, argv) in workers {
-            wait_idle(m.allow_busy)?;
-            println!("{code}: running {name}");
-            let result = run_worker(&argv, &dir.join(format!("{name}.stderr.log")))?;
-            std::fs::write(
-                dir.join(format!("{name}.json")),
-                serde_json::to_string(&result)?,
-            )?;
+        for repeat in 0..m.repeats {
+            for (name, argv) in workers(run, code, &corpus, (m.warmup, m.passes), false)? {
+                wait_idle(m.allow_busy)?;
+                println!("{code}: {name}, repeat {}", repeat + 1);
+                let result = run_worker(&argv, &dir.join(format!("{name}.r{repeat}.stderr.log")))?;
+                std::fs::write(
+                    dir.join(format!("{name}.r{repeat}.json")),
+                    serde_json::to_string(&result)?,
+                )?;
+            }
+        }
+    }
+    if m.scaling {
+        for code in &run.langs {
+            let base = run.dir.join("scaling").join(code);
+            for size in scaling::SIZES {
+                let corpus = base
+                    .join(format!("size-{size}.jsonl"))
+                    .display()
+                    .to_string();
+                for repeat in 0..m.repeats {
+                    for (name, argv) in
+                        workers(run, code, &corpus, (scaling::WARMUP, scaling::PASSES), true)?
+                    {
+                        wait_idle(m.allow_busy)?;
+                        println!(
+                            "{code}: scaling {size} chars, {name}, repeat {}",
+                            repeat + 1
+                        );
+                        let file = scaling::result_name(name, size, repeat);
+                        let log = base.join(file.replace(".json", ".stderr.log"));
+                        let result = run_worker(&argv, &log)?;
+                        std::fs::write(base.join(file), serde_json::to_string(&result)?)?;
+                    }
+                }
+            }
         }
     }
     Ok(())
-}
-
-/// Summarise every worker result under `dir` into `summary.json` and `summary.md`; returns the table.
-pub fn summarise_dir(dir: &Path, langs: &[String]) -> Result<String> {
-    let mut summary = Vec::new();
-    for code in langs {
-        let texts = read_corpus(&dir.join(code).join("corpus.jsonl"))?;
-        for name in ["rusty-lang-tool", "languagetool", "languagetool-restricted"] {
-            let path = dir.join(code).join(format!("{name}.json"));
-            let mut result: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
-            summary.push(summarise(code, name, &mut result, &texts));
-        }
-    }
-    let summary = Value::Array(summary);
-    std::fs::write(
-        dir.join("summary.json"),
-        serde_json::to_string_pretty(&summary)?,
-    )?;
-    let table = table(&summary);
-    std::fs::write(dir.join("summary.md"), &table)?;
-    Ok(table)
 }
 
 /// Run `cmd args` and return its stdout and stderr, trimmed (empty if it cannot run).
@@ -393,7 +444,7 @@ fn prepare(
 }
 
 /// `(kind, characters)` per corpus line, in order.
-fn read_corpus(path: &Path) -> Result<Vec<(String, usize)>> {
+pub(crate) fn read_corpus(path: &Path) -> Result<Vec<(String, usize)>> {
     std::fs::read_to_string(path)?
         .lines()
         .map(|l| {
@@ -427,172 +478,4 @@ fn compile_lt_bench(runtime: &Path) -> Result<PathBuf> {
         bail!("javac failed on {}", src.display());
     }
     Ok(classes)
-}
-
-/// Fraction of all CPU time spent busy over the next second (`/proc/stat`, every core counted).
-fn busy_fraction() -> Result<f64> {
-    let sample = || -> Result<(u64, u64)> {
-        let stat = std::fs::read_to_string("/proc/stat")?;
-        let fields: Vec<u64> = stat
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .split_whitespace()
-            .skip(1)
-            .filter_map(|f| f.parse().ok())
-            .collect();
-        // user nice system idle iowait irq softirq steal ...: idle and iowait are not busy.
-        let idle = fields.get(3).copied().unwrap_or(0) + fields.get(4).copied().unwrap_or(0);
-        Ok((fields.iter().sum::<u64>(), idle))
-    };
-    let (t0, i0) = sample()?;
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    let (t1, i1) = sample()?;
-    let total = t1.saturating_sub(t0).max(1);
-    let busy = total.saturating_sub(i1.saturating_sub(i0));
-    // Jiffies over one second are small numbers, so the conversion is exact.
-    #[allow(clippy::cast_precision_loss)]
-    Ok(busy as f64 / total as f64)
-}
-
-/// Wait until the machine is idle before a worker starts: other work would show up as checker
-/// time. CPU use is sampled each second rather than read from the load average, which still
-/// counts the previous worker for a minute after it exits.
-fn wait_idle(allow_busy: bool) -> Result<()> {
-    let mut busy = busy_fraction()?;
-    for _ in 0..IDLE_WAIT_S {
-        if busy <= MAX_BUSY || allow_busy {
-            return Ok(());
-        }
-        busy = busy_fraction()?;
-    }
-    bail!(
-        "the CPUs stayed {:.0}% busy (> {:.0}%) for {IDLE_WAIT_S} s; wait for the machine to be idle or pass --allow-busy",
-        busy * 100.0,
-        MAX_BUSY * 100.0
-    )
-}
-
-/// Spawn a worker, time spawn-to-ready, and return its result object with `ready_ns` added.
-fn run_worker(argv: &[String], stderr_log: &Path) -> Result<Value> {
-    let (program, rest) = argv
-        .split_first()
-        .ok_or_else(|| anyhow!("empty worker command"))?;
-    let start = Instant::now();
-    let mut child = Command::new(program)
-        .args(rest)
-        .stdout(Stdio::piped())
-        .stderr(std::fs::File::create(stderr_log)?)
-        .spawn()
-        .with_context(|| format!("spawning {program}"))?;
-    let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
-    let mut lines = BufReader::new(stdout).lines();
-    let mut ready_ns = None;
-    let mut result = None;
-    for line in lines.by_ref() {
-        let v: Value = serde_json::from_str(&line?)?;
-        if v.get("ready").is_some() {
-            ready_ns = Some(start.elapsed().as_nanos());
-        } else {
-            result = Some(v);
-        }
-    }
-    let status = child.wait()?;
-    let (Some(ready_ns), Some(mut result)) = (ready_ns, result) else {
-        bail!(
-            "{program} exited ({status}) without a result; see {}",
-            stderr_log.display()
-        );
-    };
-    result["ready_ns"] = json!(ready_ns);
-    Ok(result)
-}
-
-/// The `p`th percentile (in percent) of sorted values, by nearest rank.
-fn percentile(sorted: &[f64], p: usize) -> f64 {
-    let rank = (p * sorted.len())
-        .div_ceil(100)
-        .clamp(1, sorted.len().max(1));
-    sorted.get(rank - 1).copied().unwrap_or(0.0)
-}
-
-/// One summary row per kind of text for a worker's result.
-fn summarise(code: &str, checker: &str, result: &mut Value, texts: &[(String, usize)]) -> Value {
-    let ms = |v: &Value| v.as_f64().unwrap_or(0.0) / 1e6;
-    let mut kinds = serde_json::Map::new();
-    for kind in ["sentence", "paragraph"] {
-        let rows: Vec<(&Value, usize)> = result["texts"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .zip(texts)
-                    .filter(|(_, t)| t.0 == kind)
-                    .map(|(v, t)| (v, t.1))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut lat: Vec<f64> = rows.iter().map(|(v, _)| ms(&v["median_ns"])).collect();
-        lat.sort_by(f64::total_cmp);
-        let chars: usize = rows.iter().map(|r| r.1).sum();
-        // A corpus has far fewer than 2^52 characters, so the conversion is exact.
-        #[allow(clippy::cast_precision_loss)]
-        let chars_f = chars as f64;
-        let mut tput: Vec<f64> = result["pass_ns"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .map(|p| chars_f / (p[kind].as_f64().unwrap_or(f64::NAN) / 1e9))
-                    .collect()
-            })
-            .unwrap_or_default();
-        tput.sort_by(f64::total_cmp);
-        kinds.insert(
-            kind.to_owned(),
-            json!({
-                "texts": rows.len(),
-                "chars": chars,
-                "matches": rows.iter().map(|(v, _)| v["matches"].as_u64().unwrap_or(0)).sum::<u64>(),
-                "latency_ms": {"p25": percentile(&lat, 25), "p50": percentile(&lat, 50), "p75": percentile(&lat, 75), "p90": percentile(&lat, 90), "p99": percentile(&lat, 99), "max": lat.last().copied().unwrap_or(0.0)},
-                "chars_per_s": {"median": percentile(&tput, 50), "min": tput.first().copied().unwrap_or(0.0), "max": tput.last().copied().unwrap_or(0.0)},
-            }),
-        );
-    }
-    json!({
-        "language": code,
-        "checker": checker,
-        "ready_ms": ms(&result["ready_ns"]),
-        "load_ms": ms(&result["load_ns"]),
-        "first_check_ms": ms(&result["first_check_ns"]),
-        "peak_rss_mib": result["peak_rss_bytes"].as_f64().unwrap_or(0.0) / 1_048_576.0,
-        "heap_used_after_gc_mib": result.get("heap_used_after_gc_bytes").and_then(Value::as_f64).map(|b| b / 1_048_576.0),
-        "active_rules": result.get("active_rules_after"),
-        "kinds": Value::Object(kinds),
-    })
-}
-
-/// A Markdown table of the summary.
-fn table(summary: &Value) -> String {
-    let mut s = String::from(
-        "| lang | checker | ready ms | sentence p50 ms | p90 | p99 | paragraph p50 ms | chars/s (paragraphs) | peak RSS MiB | matches (sentences) |\n|---|---|---|---|---|---|---|---|---|---|\n",
-    );
-    for r in summary.as_array().into_iter().flatten() {
-        let k = |kind: &str, path: [&str; 2]| {
-            r["kinds"][kind][path[0]][path[1]].as_f64().unwrap_or(0.0)
-        };
-        let _ = writeln!(
-            s,
-            "| {} | {} | {:.0} | {:.2} | {:.2} | {:.2} | {:.2} | {:.0} | {:.0} | {} |",
-            r["language"].as_str().unwrap_or_default(),
-            r["checker"].as_str().unwrap_or_default(),
-            r["ready_ms"].as_f64().unwrap_or(0.0),
-            k("sentence", ["latency_ms", "p50"]),
-            k("sentence", ["latency_ms", "p90"]),
-            k("sentence", ["latency_ms", "p99"]),
-            k("paragraph", ["latency_ms", "p50"]),
-            k("paragraph", ["chars_per_s", "median"]),
-            r["peak_rss_mib"].as_f64().unwrap_or(0.0),
-            r["kinds"]["sentence"]["matches"],
-        );
-    }
-    s
 }

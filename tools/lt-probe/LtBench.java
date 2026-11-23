@@ -7,8 +7,8 @@
 // The corpus has one JSON object {"id", "kind", "text"} per line. Prints a line {"ready": true} to
 // stdout once LanguageTool is built (the caller times spawn-to-ready), then one JSON object with
 // the results: per-text latency (median over the measured passes, ns), each pass's total time per
-// kind, matches per kind, the active rule counts, the heap in use after a full GC and the peak RSS
-// (VmHWM). Each text is checked with one JLanguageTool.check call on this thread, as one request.
+// kind (the warm-up passes too, the first of them cold), matches per kind, the active rule counts,
+// the heap in use after a full GC, the resident memory at ready (VmRSS) and the peak (VmHWM). Each text is checked with one JLanguageTool.check call on this thread, as one request.
 //
 // `restricted` disables every active rule whose full id (ID[n]) is not in compiled-rules.txt, except
 // the spelling rule, which our checker has too (JLanguageTool.ignoreRule checks both getFullId() and
@@ -84,24 +84,24 @@ public class LtBench {
     int activeAfter = lt.getAllActiveRules().size();
     long loadNs = System.nanoTime() - t0;
     PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+    long readyRss = procStatusBytes("VmRSS:");
     out.println("{\"ready\": true}");
 
     String[] texts = corpus.stream().map(n -> n.get("text").asText()).toArray(String[]::new);
     String[] kinds = corpus.stream().map(n -> n.get("kind").asText()).toArray(String[]::new);
     long firstNs = time(lt, texts[0]);
-    long[][] ns = new long[passes][texts.length];
+    // Every pass, warm-up passes first (the first of them cold, JIT included); per text, the matches
+    // of the last pass.
+    long[][] all = new long[warmup + passes][texts.length];
     long[] matches = new long[texts.length];
     for (int p = 0; p < warmup + passes; p++) {
       for (int i = 0; i < texts.length; i++) {
         long s = System.nanoTime();
-        int m = lt.check(texts[i]).size();
-        long e = System.nanoTime() - s;
-        if (p >= warmup) {
-          ns[p - warmup][i] = e;
-          matches[i] = m;
-        }
+        matches[i] = lt.check(texts[i]).size();
+        all[p][i] = System.nanoTime() - s;
       }
     }
+    long[][] ns = Arrays.copyOfRange(all, warmup, warmup + passes);
 
     ObjectNode res = json.createObjectNode();
     res.put("checker", restricted ? "languagetool-restricted" : "languagetool");
@@ -128,19 +128,15 @@ public class LtBench {
       t.put("median_ns", col[passes / 2]);
       t.put("matches", matches[i]);
     }
-    ArrayNode pass = res.putArray("pass_ns");
-    for (int p = 0; p < passes; p++) {
-      ObjectNode o = pass.addObject();
-      for (int i = 0; i < texts.length; i++) {
-        o.put(kinds[i], (o.has(kinds[i]) ? o.get(kinds[i]).asLong() : 0) + ns[p][i]);
-      }
-    }
+    totals(res.putArray("pass_ns"), ns, kinds);
+    totals(res.putArray("warmup_pass_ns"), Arrays.copyOfRange(all, 0, warmup), kinds);
+    res.put("ready_rss_bytes", readyRss);
     System.gc();
     Runtime rt = Runtime.getRuntime();
     res.put("heap_used_after_gc_bytes", rt.totalMemory() - rt.freeMemory());
     res.put("heap_committed_bytes", rt.totalMemory());
     res.put("heap_max_bytes", rt.maxMemory());
-    res.put("peak_rss_bytes", vmHwm());
+    res.put("peak_rss_bytes", procStatusBytes("VmHWM:"));
     res.put("jvm", System.getProperty("java.vm.name") + " " + System.getProperty("java.version"));
     out.println(json.writeValueAsString(res));
   }
@@ -151,10 +147,20 @@ public class LtBench {
     return System.nanoTime() - s;
   }
 
-  /** Peak resident set size from /proc/self/status (VmHWM, in kB), in bytes; -1 if unavailable. */
-  private static long vmHwm() throws Exception {
+  /** Each pass's total time per kind of text, appended to {@code into}. */
+  private static void totals(ArrayNode into, long[][] rows, String[] kinds) {
+    for (long[] row : rows) {
+      ObjectNode o = into.addObject();
+      for (int i = 0; i < kinds.length; i++) {
+        o.put(kinds[i], (o.has(kinds[i]) ? o.get(kinds[i]).asLong() : 0) + row[i]);
+      }
+    }
+  }
+
+  /** A memory field of /proc/self/status ("VmRSS:", "VmHWM:", in kB) in bytes; -1 if unavailable. */
+  private static long procStatusBytes(String field) throws Exception {
     for (String l : Files.readAllLines(Path.of("/proc/self/status"))) {
-      if (l.startsWith("VmHWM:")) {
+      if (l.startsWith(field)) {
         return Long.parseLong(l.replaceAll("[^0-9]", "")) * 1024;
       }
     }

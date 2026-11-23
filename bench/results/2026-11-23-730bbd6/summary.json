@@ -2,7 +2,11 @@
   {
     "active_rules": null,
     "checker": "rusty-lang-tool",
-    "first_check_ms": 4.410358,
+    "first_check_ms": {
+      "max": 4.410358,
+      "median": 4.410358,
+      "min": 4.410358
+    },
     "heap_used_after_gc_mib": null,
     "kinds": {
       "paragraph": {
@@ -12,6 +16,7 @@
           "median": 21698.94571130664,
           "min": 21650.13499456244
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 44.301551,
           "p25": 19.961518,
@@ -21,7 +26,12 @@
           "p99": 40.040602
         },
         "matches": 939,
-        "texts": 100
+        "texts": 100,
+        "warm_ms_per_text": {
+          "max": 24.896380559999997,
+          "median": 24.840377370000002,
+          "min": 24.62945255
+        }
       },
       "sentence": {
         "chars": 53001,
@@ -30,6 +40,7 @@
           "median": 27124.44457503964,
           "min": 26845.345156337844
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 8.627136,
           "p25": 1.194136,
@@ -39,18 +50,37 @@
           "p99": 5.692685
         },
         "matches": 944,
-        "texts": 1000
+        "texts": 1000,
+        "warm_ms_per_text": {
+          "max": 1.9743087559999999,
+          "median": 1.953993928,
+          "min": 1.943282361
+        }
       }
     },
     "language": "en",
     "load_ms": 983.331037,
     "peak_rss_mib": 273.1484375,
-    "ready_ms": 984.671216
+    "peak_rss_mib_range": [
+      273.1484375,
+      273.1484375
+    ],
+    "ready_ms": 984.671216,
+    "ready_ms_range": [
+      984.671216,
+      984.671216
+    ],
+    "ready_rss_mib": null,
+    "repeats": 1
   },
   {
     "active_rules": 5827,
     "checker": "languagetool",
-    "first_check_ms": 1623.766049,
+    "first_check_ms": {
+      "max": 1623.766049,
+      "median": 1623.766049,
+      "min": 1623.766049
+    },
     "heap_used_after_gc_mib": 128.5188980102539,
     "kinds": {
       "paragraph": {
@@ -60,6 +90,7 @@
           "median": 34397.83616174515,
           "min": 34336.73786623893
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 24.233887,
           "p25": 13.08829,
@@ -69,7 +100,12 @@
           "p99": 22.130132
         },
         "matches": 654,
-        "texts": 100
+        "texts": 100,
+        "warm_ms_per_text": {
+          "max": 15.69776378,
+          "median": 15.66988102,
+          "min": 15.52960233
+        }
       },
       "sentence": {
         "chars": 53001,
@@ -78,6 +114,7 @@
           "median": 32107.416040361037,
           "min": 31754.984751927477
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 11.262944,
           "p25": 1.048006,
@@ -87,18 +124,37 @@
           "p99": 4.442831
         },
         "matches": 656,
-        "texts": 1000
+        "texts": 1000,
+        "warm_ms_per_text": {
+          "max": 1.669060792,
+          "median": 1.6507401259999999,
+          "min": 1.612152195
+        }
       }
     },
     "language": "en",
     "load_ms": 1554.444336,
     "peak_rss_mib": 768.34375,
-    "ready_ms": 1579.69894
+    "peak_rss_mib_range": [
+      768.34375,
+      768.34375
+    ],
+    "ready_ms": 1579.69894,
+    "ready_ms_range": [
+      1579.69894,
+      1579.69894
+    ],
+    "ready_rss_mib": null,
+    "repeats": 1
   },
   {
     "active_rules": 5032,
     "checker": "languagetool-restricted",
-    "first_check_ms": 1587.920927,
+    "first_check_ms": {
+      "max": 1587.920927,
+      "median": 1587.920927,
+      "min": 1587.920927
+    },
     "heap_used_after_gc_mib": 114.14228820800781,
     "kinds": {
       "paragraph": {
@@ -108,6 +164,7 @@
           "median": 40361.72972778023,
           "min": 39998.29798897483
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 21.074154,
           "p25": 11.199029,
@@ -117,7 +174,12 @@
           "p99": 19.695913
         },
         "matches": 589,
-        "texts": 100
+        "texts": 100,
+        "warm_ms_per_text": {
+          "max": 13.4758234,
+          "median": 13.35448217,
+          "min": 13.182969720000001
+        }
       },
       "sentence": {
         "chars": 53001,
@@ -126,6 +188,7 @@
           "median": 37939.65036789328,
           "min": 37093.90574297666
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 8.986823,
           "p25": 0.87209,
@@ -135,18 +198,37 @@
           "p99": 3.923031
         },
         "matches": 591,
-        "texts": 1000
+        "texts": 1000,
+        "warm_ms_per_text": {
+          "max": 1.428833091,
+          "median": 1.3969817720000002,
+          "min": 1.352534098
+        }
       }
     },
     "language": "en",
     "load_ms": 1448.446684,
     "peak_rss_mib": 526.59375,
-    "ready_ms": 1522.107602
+    "peak_rss_mib_range": [
+      526.59375,
+      526.59375
+    ],
+    "ready_ms": 1522.107602,
+    "ready_ms_range": [
+      1522.107602,
+      1522.107602
+    ],
+    "ready_rss_mib": null,
+    "repeats": 1
   },
   {
     "active_rules": null,
     "checker": "rusty-lang-tool",
-    "first_check_ms": 5.422171,
+    "first_check_ms": {
+      "max": 5.422171,
+      "median": 5.422171,
+      "min": 5.422171
+    },
     "heap_used_after_gc_mib": null,
     "kinds": {
       "paragraph": {
@@ -156,6 +238,7 @@
           "median": 20986.19269291317,
           "min": 20607.86896716378
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 61.66784,
           "p25": 16.598168,
@@ -165,7 +248,12 @@
           "p99": 38.605445
         },
         "matches": 966,
-        "texts": 100
+        "texts": 100,
+        "warm_ms_per_text": {
+          "max": 21.66308417,
+          "median": 21.272557940000002,
+          "min": 21.00508841
+        }
       },
       "sentence": {
         "chars": 43743,
@@ -174,6 +262,7 @@
           "median": 24030.74437499292,
           "min": 23915.77534764895
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 15.420316,
           "p25": 1.19477,
@@ -183,18 +272,37 @@
           "p99": 7.2388
         },
         "matches": 977,
-        "texts": 1000
+        "texts": 1000,
+        "warm_ms_per_text": {
+          "max": 1.829043774,
+          "median": 1.8202931759999998,
+          "min": 1.798530841
+        }
       }
     },
     "language": "de",
     "load_ms": 930.513932,
     "peak_rss_mib": 377.75,
-    "ready_ms": 934.031368
+    "peak_rss_mib_range": [
+      377.75,
+      377.75
+    ],
+    "ready_ms": 934.031368,
+    "ready_ms_range": [
+      934.031368,
+      934.031368
+    ],
+    "ready_rss_mib": null,
+    "repeats": 1
   },
   {
     "active_rules": 5160,
     "checker": "languagetool",
-    "first_check_ms": 5703.518698,
+    "first_check_ms": {
+      "max": 5703.518698,
+      "median": 5703.518698,
+      "min": 5703.518698
+    },
     "heap_used_after_gc_mib": 338.8821258544922,
     "kinds": {
       "paragraph": {
@@ -204,6 +312,7 @@
           "median": 4889.97722287648,
           "min": 4844.123908984694
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 392.967715,
           "p25": 55.213141,
@@ -213,7 +322,12 @@
           "p99": 339.817335
         },
         "matches": 813,
-        "texts": 100
+        "texts": 100,
+        "warm_ms_per_text": {
+          "max": 92.15907940999999,
+          "median": 91.29490377,
+          "min": 91.14704284
+        }
       },
       "sentence": {
         "chars": 43743,
@@ -222,6 +336,7 @@
           "median": 4428.431067535282,
           "min": 4413.505032355916
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 291.039458,
           "p25": 5.391714,
@@ -231,18 +346,37 @@
           "p99": 53.150126
         },
         "matches": 780,
-        "texts": 1000
+        "texts": 1000,
+        "warm_ms_per_text": {
+          "max": 9.911170301,
+          "median": 9.877764682999999,
+          "min": 9.830010936999999
+        }
       }
     },
     "language": "de",
     "load_ms": 1542.460889,
     "peak_rss_mib": 1358.3046875,
-    "ready_ms": 1577.084545
+    "peak_rss_mib_range": [
+      1358.3046875,
+      1358.3046875
+    ],
+    "ready_ms": 1577.084545,
+    "ready_ms_range": [
+      1577.084545,
+      1577.084545
+    ],
+    "ready_rss_mib": null,
+    "repeats": 1
   },
   {
     "active_rules": 4492,
     "checker": "languagetool-restricted",
-    "first_check_ms": 4147.557187,
+    "first_check_ms": {
+      "max": 4147.557187,
+      "median": 4147.557187,
+      "min": 4147.557187
+    },
     "heap_used_after_gc_mib": 240.8058090209961,
     "kinds": {
       "paragraph": {
@@ -252,6 +386,7 @@
           "median": 5652.370769093317,
           "min": 5531.2226520816075
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 386.033373,
           "p25": 45.227717,
@@ -261,7 +396,12 @@
           "p99": 334.727904
         },
         "matches": 726,
-        "texts": 100
+        "texts": 100,
+        "warm_ms_per_text": {
+          "max": 80.71090753,
+          "median": 78.98101845000001,
+          "min": 78.52780813999999
+        }
       },
       "sentence": {
         "chars": 43743,
@@ -270,6 +410,7 @@
           "median": 5099.334858862331,
           "min": 5062.008140471927
         },
+        "cold_ms_per_text": null,
         "latency_ms": {
           "max": 293.602417,
           "p25": 4.456237,
@@ -279,12 +420,27 @@
           "p99": 50.729871
         },
         "matches": 734,
-        "texts": 1000
+        "texts": 1000,
+        "warm_ms_per_text": {
+          "max": 8.641432172,
+          "median": 8.578177588,
+          "min": 8.527852099
+        }
       }
     },
     "language": "de",
     "load_ms": 1518.604582,
     "peak_rss_mib": 984.8984375,
-    "ready_ms": 1548.84324
+    "peak_rss_mib_range": [
+      984.8984375,
+      984.8984375
+    ],
+    "ready_ms": 1548.84324,
+    "ready_ms_range": [
+      1548.84324,
+      1548.84324
+    ],
+    "ready_rss_mib": null,
+    "repeats": 1
   }
 ]
