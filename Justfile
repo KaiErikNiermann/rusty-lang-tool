@@ -111,7 +111,7 @@ oracle:
 # --- Fuzzing ---
 
 # Fuzz each target for `secs` seconds, one after another (needs nightly + cargo-fuzz; see fuzz/README.md)
-fuzz secs="60" *targets:
+fuzz secs="60" *targets: fuzz-seeds
     #!/usr/bin/env bash
     set -euo pipefail
     cd fuzz
@@ -121,6 +121,10 @@ fuzz secs="60" *targets:
         echo "=== $t"
         cargo +nightly fuzz run "$t" -- -max_total_time={{ secs }} -rss_limit_mb=8192
     done
+
+# Write the artifact targets' seed corpora into fuzz/corpus/, cut from the built artifacts
+fuzz-seeds:
+    cargo run -q --release -p xtask -- fuzz-seeds
 
 # --- Native library ---
 

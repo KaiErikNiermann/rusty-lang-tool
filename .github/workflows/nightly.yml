@@ -75,11 +75,15 @@ jobs:
             resources/en
             resources/*.bin
           key: lt-en-${{ hashFiles('xtask/src/main.rs') }}
-      - name: Build English artifacts (engine_analyze and library_check run the real English engine)
-        if: matrix.target == 'engine_analyze' || matrix.target == 'library_check'
+      # engine_analyze and library_check run the real English engine; the artifact targets start
+      # from seeds cut from the English artifacts (`cargo xtask fuzz-seeds`), since from random
+      # bytes rkyv validation rejects nearly every input.
+      - name: Build English artifacts
+        if: contains(fromJSON('["engine_analyze","library_check","ir_rkyv","confusion_rkyv","disambig_rkyv","tagger_load","morfologik_dict","synth_load"]'), matrix.target)
         run: |
           cargo run -p xtask -- fetch-lt
           cargo run -p xtask -- build-lang --lang en
+          cargo run -p xtask -- fuzz-seeds
       - name: Fuzz ${{ matrix.target }}
         run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ github.event.inputs.fuzz-seconds || '120' }} -rss_limit_mb=5120
       - name: Upload crash artifacts (if any)
