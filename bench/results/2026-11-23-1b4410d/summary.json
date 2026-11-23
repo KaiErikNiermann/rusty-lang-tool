@@ -1,0 +1,266 @@
+[
+  {
+    "active_rules": null,
+    "checker": "rusty-lang-tool",
+    "first_check_ms": 15.360527,
+    "heap_used_after_gc_mib": null,
+    "kinds": {
+      "paragraph": {
+        "chars": 53901,
+        "chars_per_s": {
+          "max": 7235.20704080195,
+          "median": 7157.7490529251645,
+          "min": 7052.056856451599
+        },
+        "latency_ms": {
+          "max": 123.791081,
+          "p50": 73.292776,
+          "p90": 92.501715,
+          "p99": 112.235535
+        },
+        "matches": 939,
+        "texts": 100
+      },
+      "sentence": {
+        "chars": 53001,
+        "chars_per_s": {
+          "max": 6985.116562880947,
+          "median": 6892.784574974528,
+          "min": 6860.131254995755
+        },
+        "latency_ms": {
+          "max": 28.23989,
+          "p50": 6.358513,
+          "p90": 12.856348,
+          "p99": 21.025315
+        },
+        "matches": 944,
+        "texts": 1000
+      }
+    },
+    "language": "en",
+    "load_ms": 958.913749,
+    "peak_rss_mib": 258.0234375,
+    "ready_ms": 976.050398
+  },
+  {
+    "active_rules": 5827,
+    "checker": "languagetool",
+    "first_check_ms": 1594.398216,
+    "heap_used_after_gc_mib": 128.44280242919922,
+    "kinds": {
+      "paragraph": {
+        "chars": 53901,
+        "chars_per_s": {
+          "max": 34991.82186831439,
+          "median": 34656.045544034925,
+          "min": 34558.059635752485
+        },
+        "latency_ms": {
+          "max": 24.05262,
+          "p50": 14.918229,
+          "p90": 19.727767,
+          "p99": 22.849538
+        },
+        "matches": 654,
+        "texts": 100
+      },
+      "sentence": {
+        "chars": 53001,
+        "chars_per_s": {
+          "max": 32386.714577014278,
+          "median": 32212.96431531918,
+          "min": 31289.197115748455
+        },
+        "latency_ms": {
+          "max": 10.117023,
+          "p50": 1.373165,
+          "p90": 2.622114,
+          "p99": 4.496301
+        },
+        "matches": 656,
+        "texts": 1000
+      }
+    },
+    "language": "en",
+    "load_ms": 1534.696149,
+    "peak_rss_mib": 752.2265625,
+    "ready_ms": 1563.03644
+  },
+  {
+    "active_rules": 5032,
+    "checker": "languagetool-restricted",
+    "first_check_ms": 1542.441473,
+    "heap_used_after_gc_mib": 113.7265625,
+    "kinds": {
+      "paragraph": {
+        "chars": 53901,
+        "chars_per_s": {
+          "max": 40835.54620133667,
+          "median": 40802.19842708399,
+          "min": 40206.88173844719
+        },
+        "latency_ms": {
+          "max": 20.980593,
+          "p50": 12.698013,
+          "p90": 16.998339,
+          "p99": 19.468826
+        },
+        "matches": 589,
+        "texts": 100
+      },
+      "sentence": {
+        "chars": 53001,
+        "chars_per_s": {
+          "max": 39629.68552138625,
+          "median": 38584.48715007504,
+          "min": 37772.344171006924
+        },
+        "latency_ms": {
+          "max": 10.499322,
+          "p50": 1.132077,
+          "p90": 2.175977,
+          "p99": 3.87975
+        },
+        "matches": 591,
+        "texts": 1000
+      }
+    },
+    "language": "en",
+    "load_ms": 1608.368607,
+    "peak_rss_mib": 580.4609375,
+    "ready_ms": 1639.5499
+  },
+  {
+    "active_rules": null,
+    "checker": "rusty-lang-tool",
+    "first_check_ms": 11.654204,
+    "heap_used_after_gc_mib": null,
+    "kinds": {
+      "paragraph": {
+        "chars": 44643,
+        "chars_per_s": {
+          "max": 9359.02163131238,
+          "median": 9336.4663502565,
+          "min": 9172.528876176166
+        },
+        "latency_ms": {
+          "max": 100.936274,
+          "p50": 45.090546,
+          "p90": 59.529023,
+          "p99": 69.588
+        },
+        "matches": 966,
+        "texts": 100
+      },
+      "sentence": {
+        "chars": 43743,
+        "chars_per_s": {
+          "max": 9331.035191994,
+          "median": 9230.953324865524,
+          "min": 9196.554593267483
+        },
+        "latency_ms": {
+          "max": 22.064479,
+          "p50": 4.182449,
+          "p90": 6.736574,
+          "p99": 12.558165
+        },
+        "matches": 977,
+        "texts": 1000
+      }
+    },
+    "language": "de",
+    "load_ms": 894.273158,
+    "peak_rss_mib": 371.73046875,
+    "ready_ms": 899.400821
+  },
+  {
+    "active_rules": 5160,
+    "checker": "languagetool",
+    "first_check_ms": 5857.518035,
+    "heap_used_after_gc_mib": 338.6804504394531,
+    "kinds": {
+      "paragraph": {
+        "chars": 44643,
+        "chars_per_s": {
+          "max": 4528.135597617584,
+          "median": 4516.349805583342,
+          "min": 4460.454478049748
+        },
+        "latency_ms": {
+          "max": 434.338414,
+          "p50": 75.610111,
+          "p90": 171.387954,
+          "p99": 381.881617
+        },
+        "matches": 813,
+        "texts": 100
+      },
+      "sentence": {
+        "chars": 43743,
+        "chars_per_s": {
+          "max": 4097.460191993041,
+          "median": 4075.8090023793593,
+          "min": 4041.9223917826557
+        },
+        "latency_ms": {
+          "max": 326.688088,
+          "p50": 6.569375,
+          "p90": 17.220659,
+          "p99": 60.18075
+        },
+        "matches": 780,
+        "texts": 1000
+      }
+    },
+    "language": "de",
+    "load_ms": 1605.343917,
+    "peak_rss_mib": 1338.5625,
+    "ready_ms": 1635.520353
+  },
+  {
+    "active_rules": 4492,
+    "checker": "languagetool-restricted",
+    "first_check_ms": 4186.738319,
+    "heap_used_after_gc_mib": 240.71792602539062,
+    "kinds": {
+      "paragraph": {
+        "chars": 44643,
+        "chars_per_s": {
+          "max": 5462.369228706692,
+          "median": 5435.938663330204,
+          "min": 5424.44569579358
+        },
+        "latency_ms": {
+          "max": 396.898225,
+          "p50": 58.653409,
+          "p90": 129.097426,
+          "p99": 347.288698
+        },
+        "matches": 726,
+        "texts": 100
+      },
+      "sentence": {
+        "chars": 43743,
+        "chars_per_s": {
+          "max": 5010.7568399264765,
+          "median": 4981.675957913513,
+          "min": 4951.78960596968
+        },
+        "latency_ms": {
+          "max": 313.051877,
+          "p50": 5.136556,
+          "p90": 13.952053,
+          "p99": 53.988231
+        },
+        "matches": 734,
+        "texts": 1000
+      }
+    },
+    "language": "de",
+    "load_ms": 1496.085126,
+    "peak_rss_mib": 960.26171875,
+    "ready_ms": 1583.382065
+  }
+]

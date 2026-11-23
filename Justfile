@@ -124,6 +124,12 @@ fuzz secs="60" *targets: fuzz-seeds
         cargo +nightly fuzz run "$t" -- -max_total_time={{ secs }} -rss_limit_mb=8192 $extra
     done
 
+# --- Benchmarks ---
+
+# Time rusty-lang-tool against LanguageTool on the same texts (args go to `xtask bench-lt`, e.g. --remote user@host)
+bench-lt *args:
+    cargo run -q --release -p xtask -- bench-lt {{ args }}
+
 # Write the artifact targets' seed corpora into fuzz/corpus/, cut from the built artifacts
 fuzz-seeds:
     cargo run -q --release -p xtask -- fuzz-seeds
