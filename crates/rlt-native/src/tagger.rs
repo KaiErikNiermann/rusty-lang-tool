@@ -77,6 +77,14 @@ impl Tagger {
         let data = rkyv::from_bytes::<TaggerData, rkyv::rancor::Error>(&rlt_ir::align_bytes(bytes))
             .map_err(|e| TaggerError::Rkyv(e.to_string()))?;
         let fst = Map::new(data.fst_bytes).map_err(|e| TaggerError::Fst(e.to_string()))?;
+        // `Map::new` checks only the header and footer; fst decodes nodes on lookup and panics on a
+        // malformed one (an integer underflow in `Node::new` found by the `tagger_load` fuzz target).
+        // Its CRC32 rejects any corrupted fst; about 0.1 ms on the 1 MB English fst (2026-11-23).
+        // A crafted fst with a matching checksum can still panic fst on lookup: the manifest's
+        // SHA-256 of every artifact is what keeps those out.
+        fst.as_fst()
+            .verify()
+            .map_err(|e| TaggerError::Fst(format!("checksum: {e}")))?;
         // rkyv checks the layout, not that the indices point into the tables: an out-of-range one
         // would panic on every lookup of its word. Check them once here, so a bad artifact fails
         // to load instead.
@@ -245,6 +253,28 @@ mod tests {
             lemma: lemma.to_owned(),
             tag: tag.to_owned(),
         }
+    }
+
+    #[test]
+    fn rejects_an_fst_that_fails_its_checksum() {
+        // Found by fuzzing: without the checksum this loads, and looking up a word panics inside
+        // fst (`attempt to subtract with overflow`, fst 0.4.7 raw/node.rs:658).
+        let crash = include_bytes!("testdata/tagger-fst-underflow.rkyv");
+        let err = Tagger::from_bytes(crash).err().expect("rejected");
+        assert!(matches!(err, TaggerError::Fst(_)), "{err}");
+
+        let words: BTreeMap<String, Vec<WordData>> = ["walk", "walks", "walked", "talk", "talks"]
+            .iter()
+            .map(|w| ((*w).to_owned(), vec![wd("walk", "VB")]))
+            .collect();
+        let good = build_artifact(&words).expect("builds");
+        let mut data =
+            rkyv::from_bytes::<TaggerData, rkyv::rancor::Error>(&rlt_ir::align_bytes(&good))
+                .expect("reads");
+        data.fst_bytes[10] ^= 0x40;
+        let bad = rkyv::to_bytes::<rkyv::rancor::Error>(&data).expect("writes");
+        let err = Tagger::from_bytes(&bad).err().expect("rejected");
+        assert!(matches!(err, TaggerError::Fst(_)), "{err}");
     }
 
     #[test]

@@ -6,6 +6,8 @@ Cargo.lock.orig
 # Generated / fetched data — NOT committed (fetched on demand via `cargo xtask fetch-*`)
 /resources/lt/
 *.rkyv
+# Test fixtures: small artifacts that once crashed a loader.
+!crates/*/src/testdata/*.rkyv
 *.dict
 # nlprule engine binaries (fetched via `cargo xtask fetch-engine`)
 /resources/*.bin
