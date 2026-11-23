@@ -114,8 +114,10 @@
     --radius-bar: 4px;
     --bar-gap: 2px;
 
-    /* The longest bar's share of the chart width; the rest holds its value label. */
-    --bar-reach: 0.82;
+    /* Room kept at the end of each bar row for the value label ("1358 MiB" at 12px and its gap). */
+    --value-room: 4.5rem;
+    --whisker-width: 1.5px;
+    --whisker-cap: 0.625rem;
     --shadow-pop: 0 0.75rem 2.5rem color-mix(in oklch, var(--color-ink) 18%, transparent);
   }
 

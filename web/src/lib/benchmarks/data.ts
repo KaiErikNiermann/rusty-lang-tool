@@ -5,7 +5,13 @@
  */
 import * as v from "valibot";
 
-const Latency = v.object({ p50: v.number(), p90: v.number(), p99: v.number(), max: v.number() });
+const Latency = v.object({
+  p25: v.number(),
+  p50: v.number(),
+  p75: v.number(), p90: v.number(),
+  p99: v.number(),
+  max: v.number(),
+});
 const Kind = v.object({
   texts: v.number(),
   chars: v.number(),

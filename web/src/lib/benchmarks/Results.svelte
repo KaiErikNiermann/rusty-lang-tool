@@ -23,27 +23,38 @@
 
   const before = runs.find((r) => r.id === BEFORE_PREFILTER);
 
-  const groups = (pick: (r: Row) => number | null): Group[] =>
-    LANGUAGES.map(({ code, label }) => ({
-      label,
-      values: Object.fromEntries(
-        CHECKERS.map((c) => {
-          const r = row(latest, code, c.key);
-          return [c.key, r ? (pick(r) ?? undefined) : undefined];
+  const groups = (
+    pick: (r: Row) => number | null,
+    spread?: (r: Row) => readonly [number, number],
+  ): Group[] =>
+    LANGUAGES.map(({ code, label }) => {
+      const rows = CHECKERS.map((c) => [c.key, row(latest, code, c.key)] as const);
+      return {
+        label,
+        values: Object.fromEntries(rows.map(([k, r]) => [k, r ? (pick(r) ?? undefined) : undefined])),
+        ...(spread && {
+          ranges: Object.fromEntries(rows.map(([k, r]) => [k, r ? spread(r) : undefined])),
         }),
-      ),
-    }));
+      };
+    });
+
+  /** The middle half of the sentences: from the 25th to the 75th percentile of per-sentence time. */
+  const quartiles = (r: Row): readonly [number, number] => [
+    r.kinds.sentence.latency_ms.p25,
+    r.kinds.sentence.latency_ms.p75,
+  ];
 
   const ms = (v: number): string => `${v.toFixed(v < 10 ? 2 : 1)} ms`;
   const mib = (v: number): string => `${Math.round(v)} MiB`;
 
-  const beforeAfter: Group[] = LANGUAGES.map(({ code, label }) => ({
-    label,
-    values: {
-      before: row(before, code, "rusty-lang-tool")?.kinds.sentence.latency_ms.p50,
-      after: row(latest, code, "rusty-lang-tool")?.kinds.sentence.latency_ms.p50,
-    },
-  }));
+  const beforeAfter: Group[] = LANGUAGES.map(({ code, label }) => {
+    const [b, a] = [row(before, code, "rusty-lang-tool"), row(latest, code, "rusty-lang-tool")];
+    return {
+      label,
+      values: { before: b?.kinds.sentence.latency_ms.p50, after: a?.kinds.sentence.latency_ms.p50 },
+      ranges: { before: b && quartiles(b), after: a && quartiles(a) },
+    };
+  });
 </script>
 
 {#if latest}
@@ -56,15 +67,15 @@
 
   <BarChart
     title="Time to check one sentence"
-    caption="Median over 1000 example sentences, in ms; shorter is faster"
+    caption="Median over 1000 example sentences, in ms; shorter is faster. Whiskers span the middle half of the sentences (25th to 75th percentile), not measurement error."
     series={CHECKERS}
-    groups={groups((r) => r.kinds.sentence.latency_ms.p50)}
+    groups={groups((r) => r.kinds.sentence.latency_ms.p50, quartiles)}
     format={ms}
   />
 
   <BarChart
     title="Peak memory"
-    caption="Peak resident set size of the process, in MiB; the JVM's heap grows to its default limit, so LanguageTool's heap after a full GC (table) is its lower bound"
+    caption="Peak resident set size of the process, in MiB, one measurement each; the JVM's heap grows to its default limit, so LanguageTool's heap after a full GC (table) is its lower bound"
     series={CHECKERS}
     groups={groups((r) => r.peak_rss_mib)}
     format={mib}
@@ -73,7 +84,7 @@
   {#if before && before.id !== latest.id}
     <BarChart
       title="rusty-lang-tool before and after the rule prefilter"
-      caption="Median time per sentence, in ms, at {before.build.commit} and at {latest.build.commit}, same machine"
+      caption="Median time per sentence, in ms, at {before.build.commit} and at {latest.build.commit}, same machine; whiskers span the 25th to 75th percentile"
       series={[
         { key: "before", label: `at ${before.build.commit}`, color: "var(--color-series-before)" },
         { key: "after", label: `at ${latest.build.commit}`, color: "var(--color-series-1)" },

@@ -1,7 +1,8 @@
 <!--
   Horizontal grouped bars: one group per row label (a language), one bar per series, the value
-  printed at each bar's end. Bars share one scale from zero across the chart. Drawn with a CSS grid
-  rather than an SVG, so text keeps the page's type scale at every width.
+  printed at each bar's end. A group may give a range per series, drawn as a whisker over the bar
+  (what the range means is the caption's to say). Bars, whiskers and labels share one scale from
+  zero across the chart. Drawn with CSS rather than an SVG, so text keeps the page's type scale.
 -->
 <script lang="ts">
   export interface Series {
@@ -14,6 +15,8 @@
   export interface Group {
     readonly label: string;
     readonly values: Readonly<Record<string, number | undefined>>;
+    /** Optional `[low, high]` per series key, drawn as a whisker. */
+    readonly ranges?: Readonly<Record<string, readonly [number, number] | undefined>>;
   }
 
   interface Props {
@@ -30,10 +33,13 @@
   const max = $derived(
     Math.max(
       0,
-      ...groups.flatMap((g) => series.map((s) => g.values[s.key] ?? 0)),
+      ...groups.flatMap((g) =>
+        series.map((s) => Math.max(g.values[s.key] ?? 0, g.ranges?.[s.key]?.[1] ?? 0)),
+      ),
     ),
   );
-  const share = (value: number): string => `${max > 0 ? (value / max) * 100 : 0}%`;
+  /** A value's fraction of the scale, 0 to 1; CSS multiplies it by the room left for marks. */
+  const share = (value: number): number => (max > 0 ? value / max : 0);
 </script>
 
 <figure class="chart">
@@ -56,11 +62,23 @@
         <span class="text-xs font-semibold text-ink">{g.label}</span>
         {#each series as s (s.key)}
           {@const value = g.values[s.key]}
+          {@const range = g.ranges?.[s.key]}
           {#if value !== undefined}
-            <div class="bar-row" title="{g.label}, {s.label}: {format(value)}">
-              <span class="sr-only">{s.label}</span>
+            {@const spread = range ? `, range ${format(range[0])} to ${format(range[1])}` : ""}
+            <div class="bar-row" title="{g.label}, {s.label}: {format(value)}{spread}">
+              <span class="sr-only">{s.label}{spread}</span>
               <span class="bar" style:--bar-color={s.color} style:--bar-share={share(value)}></span>
-              <span class="value text-xs text-ink">{format(value)}</span>
+              {#if range}
+                <span
+                  class="whisker"
+                  aria-hidden="true"
+                  style:--from={share(range[0])}
+                  style:--to={share(range[1])}
+                ></span>
+              {/if}
+              <span class="value text-xs text-ink" style:--at={share(Math.max(value, range?.[1] ?? 0))}
+                >{format(value)}</span
+              >
             </div>
           {/if}
         {/each}
@@ -109,16 +127,19 @@
     gap: var(--bar-gap);
   }
 
-  /* The bar and its value on one line; the longest bar leaves room for its value. */
+  /* Bar, whisker and value stacked in one grid cell and placed along the row by their share of
+     the scale, which spans the row less a fixed room for the longest value's label. */
   .bar-row {
-    display: flex;
+    display: grid;
     align-items: center;
-    gap: var(--space-2);
+  }
+
+  .bar-row > * {
+    grid-area: 1 / 1;
   }
 
   .bar {
-    flex: none;
-    inline-size: calc(var(--bar-share) * var(--bar-reach));
+    inline-size: calc((100% - var(--value-room)) * var(--bar-share));
     min-inline-size: var(--bar-gap);
     block-size: var(--bar-thickness);
     border-start-end-radius: var(--radius-bar);
@@ -126,7 +147,21 @@
     background: var(--bar-color);
   }
 
+  /* A line from low to high with end caps, in the ink colour. */
+  .whisker {
+    inline-size: calc((100% - var(--value-room)) * (var(--to) - var(--from)));
+    block-size: var(--whisker-cap);
+    margin-inline-start: calc((100% - var(--value-room)) * var(--from));
+    border-inline: var(--whisker-width) solid var(--color-ink);
+    /* A ring in the chart's surface colour keeps the part over a dark bar visible. */
+    filter: drop-shadow(0 0 var(--whisker-width) var(--color-raised));
+    background: linear-gradient(var(--color-ink), var(--color-ink)) center / 100% var(--whisker-width)
+      no-repeat;
+  }
+
   .value {
+    justify-self: start;
+    margin-inline-start: calc((100% - var(--value-room)) * var(--at) + var(--space-2));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
