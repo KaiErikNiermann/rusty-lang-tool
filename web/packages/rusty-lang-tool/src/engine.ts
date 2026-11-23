@@ -81,7 +81,10 @@ export class Engine {
   /** Load the wasm module and set up the store. */
   static async create(cfg: EngineConfig): Promise<Engine> {
     const engine = new Engine(cfg, await loadWasm(cfg.wasm));
-    void engine.store.collectGarbage().catch(() => {});
+    // Best-effort: a cache that cannot be cleaned only wastes space, so report it and go on.
+    engine.store.collectGarbage().catch((err: unknown) => {
+      engine.events.emit({ type: "cache-unavailable", message: `cleaning the cache failed: ${messageOf(err)}` });
+    });
     return engine;
   }
 

@@ -66,9 +66,6 @@ export interface Artifact {
   rawBytes: number;
 }
 
-/** The artifact files a language can ship. */
-export type ArtifactFile = "tagger.rkyv" | "grammar.rkyv" | "disambig.rkyv" | "confusion.rkyv" | "synth.rkyv";
-
 /** One language's artifacts. */
 export interface LanguageEntry {
   label: string;

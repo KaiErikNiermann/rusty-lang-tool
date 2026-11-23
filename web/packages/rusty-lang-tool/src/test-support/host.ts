@@ -4,13 +4,8 @@ import { gzipSync } from "node:zlib";
 
 import type { Artifact, Manifest } from "../manifest.js";
 
-export interface FakeFile {
-  asset: string;
-  raw: Uint8Array;
-}
-
 /** A gzip artifact entry for `raw`, plus the compressed bytes to serve. */
-export function gzArtifact(asset: string, raw: Uint8Array): { ref: Artifact; body: Uint8Array } {
+function gzArtifact(asset: string, raw: Uint8Array): { ref: Artifact; body: Uint8Array } {
   const body = new Uint8Array(gzipSync(raw));
   const sha256 = createHash("sha256").update(body).digest("hex");
   return { ref: { gzip: { asset, sha256, bytes: body.length }, rawBytes: raw.length }, body };

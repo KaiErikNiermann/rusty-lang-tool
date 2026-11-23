@@ -370,9 +370,10 @@ export class ArtifactStore {
       synth: after(files["synth.rkyv"]),
       confusion: after(files["confusion.rkyv"]),
     };
-    // The caller awaits these one by one and may stop early on an error; mark the rest handled so a
-    // later rejection is not reported as unhandled.
-    for (const p of Object.values(out)) (p as Promise<unknown>).catch(() => {});
+    // The caller awaits these one by one and may stop at the first error, which it then reports.
+    // Observing them all here keeps the rejections it never reaches from being reported as
+    // unhandled; the errors themselves still reach the caller through the promises it awaits.
+    void Promise.allSettled(Object.values(out));
     return out;
   }
 }
