@@ -91,9 +91,12 @@ impl IrMatcher {
             let idx = compiled.len();
             match rule.first_literal() {
                 Some(word) => by_first_literal.entry(word).or_default().push(idx),
-                // The longest required word is the likeliest to be rare, so its texts are fewest.
-                None => match rule.required.iter().max_by_key(|w| w.len()) {
-                    Some(word) => general_by_word.entry(word.clone()).or_default().push(idx),
+                None => match rule.index_clause() {
+                    Some(words) => {
+                        for w in words {
+                            general_by_word.entry(w.clone()).or_default().push(idx);
+                        }
+                    }
                     None => general.push(idx),
                 },
             }
@@ -170,12 +173,19 @@ impl IrMatcher {
         // per sentence the same way, `PatternRule.canBeIgnoredFor`). The rules tried at every
         // position are narrowed to those once per text, in index order as before, so the output
         // does not change.
-        let present: HashSet<&str> = lower.iter().map(String::as_str).collect();
+        // A case-insensitive regex also matches `ſ` (long s) where its word has `s`, which
+        // lower-casing does not give, so a token with one counts under both spellings.
+        let long_s: Vec<String> = lower
+            .iter()
+            .filter(|w| w.contains('ſ'))
+            .map(|w| w.replace('ſ', "s"))
+            .collect();
+        let present: HashSet<&str> = lower.iter().chain(&long_s).map(String::as_str).collect();
         let possible = |ri: &usize| {
             self.rules[*ri]
                 .required
                 .iter()
-                .all(|w| present.contains(w.as_str()))
+                .all(|clause| clause.iter().any(|w| present.contains(w.as_str())))
         };
         let mut general: Vec<usize> = present
             .iter()
@@ -186,6 +196,7 @@ impl IrMatcher {
             .chain(self.general.iter().copied())
             .collect();
         general.sort_unstable();
+        general.dedup();
         // Reused across every (start, rule) pair so the capture slots and failure marks are not
         // reallocated for each of the thousands of rule attempts per token.
         let mut scratch = MatchScratch::default();
@@ -255,9 +266,9 @@ impl GrammarChecker for IrMatcher {
 /// antipatterns that suppress it.
 struct CompiledRule {
     id: String,
-    /// Case-folded words every match contains: the literal text of each mandatory, un-negated
-    /// element that tests the surface (not the lemma). See [`CompiledRule::required_words`].
-    required: Vec<String>,
+    /// Case-folded words a text needs for the rule to match: each clause needs one of its words
+    /// among the text's tokens. See [`CompiledRule::required_words`].
+    required: Vec<Vec<String>>,
     message: String,
     elements: Vec<Elem>,
     marker: Option<(usize, usize)>,
@@ -302,35 +313,52 @@ enum CompiledPart {
 }
 
 impl CompiledRule {
-    /// The first element's literal case-folded word, if it is an un-negated literal-text token —
-    /// used to index the rule so it is only attempted where that word occurs.
-    /// The words a text must contain for this rule to match anywhere in it: for every element
-    /// that must match at least once, the literal text of its un-negated, non-`inflected`
-    /// constraint (each constraint of an `<and>`). Literals compare as case-folded equality with
-    /// the token's surface ([`eq`]), so a text whose tokens fold to none of them cannot match.
-    fn required_words(elements: &[Elem]) -> Vec<String> {
-        let literal = |m: &TokenMatcher| match &m.text {
-            Some(TextMatch::Literal { value, .. })
-                if !m.negate && !m.inflected && !value.is_empty() =>
-            {
-                Some(crate::fold_case(value).collect::<String>())
-            }
-            _ => None,
+    /// What a text must contain for this rule to match anywhere in it, as clauses that each
+    /// need one of their words: for every element that must match at least once, the words its
+    /// un-negated, non-`inflected` constraints accept ([`TokenMatcher::words`]; each constraint
+    /// of an `<and>`, the union over an `<or>` whose alternatives all have words).
+    fn required_words(elements: &[Elem]) -> Vec<Vec<String>> {
+        let words = |m: &TokenMatcher| {
+            (!m.negate && !m.inflected)
+                .then(|| m.words.clone())
+                .flatten()
         };
-        let mut words: Vec<String> = elements
+        let mut clauses: Vec<Vec<String>> = elements
             .iter()
             .filter(|e| e.min >= 1)
             .flat_map(|e| match &e.matcher {
-                Matcher::One(m) => literal(m).into_iter().collect::<Vec<_>>(),
-                Matcher::And(ms) => ms.iter().filter_map(literal).collect(),
-                Matcher::Or(_) => Vec::new(),
+                Matcher::One(m) => words(m).into_iter().collect::<Vec<_>>(),
+                Matcher::And(ms) => ms.iter().filter_map(words).collect(),
+                Matcher::Or(ms) => ms
+                    .iter()
+                    .map(words)
+                    .collect::<Option<Vec<_>>>()
+                    .map(|alts| {
+                        let mut all: Vec<String> = alts.into_iter().flatten().collect();
+                        all.sort_unstable();
+                        all.dedup();
+                        all
+                    })
+                    .into_iter()
+                    .collect(),
             })
             .collect();
-        words.sort_unstable();
-        words.dedup();
-        words
+        clauses.sort_unstable();
+        clauses.dedup();
+        clauses
     }
 
+    /// The clause to index the rule by: the fewest words, then the longest shortest word (long
+    /// words tend to be rare, so the rule is tried in fewest texts).
+    fn index_clause(&self) -> Option<&[String]> {
+        self.required
+            .iter()
+            .min_by_key(|c| (c.len(), std::cmp::Reverse(c.iter().map(String::len).min())))
+            .map(Vec::as_slice)
+    }
+
+    /// The first element's literal case-folded word, if it is an un-negated literal-text token —
+    /// used to index the rule so it is only attempted where that word occurs.
     fn first_literal(&self) -> Option<String> {
         let Matcher::One(m) = &self.elements.first()?.matcher else {
             return None; // or/and groups are tried at every position
@@ -376,6 +404,10 @@ struct TokenMatcher {
     /// `None` ignores it (the default). Checked against the gap between adjacent token spans.
     space_before: Option<bool>,
     exceptions: Vec<TokenMatcher>,
+    /// The case-folded words the text test accepts, when it accepts only a known list: a literal,
+    /// or a regex that is a plain alternation of words (see [`word_list`]). `None` otherwise, and
+    /// for exceptions, which never make a word required.
+    words: Option<Vec<String>>,
     /// Which token this matcher is checked against when it is an exception (`scope` attribute).
     scope: ExceptionScope,
 }
@@ -876,6 +908,14 @@ fn compile_token(t: &TokenPat) -> Option<TokenMatcher> {
 fn token_matcher(t: &TokenPat, text: Option<TextMatch>, postag: Option<TagMatch>) -> TokenMatcher {
     // Exceptions: drop any whose regex fails to compile rather than discard the whole rule.
     let exceptions = t.exceptions.iter().filter_map(compile_exception).collect();
+    // Only a text test compiled from `t.text` itself: a back-reference's template is no word.
+    let words = match &text {
+        Some(TextMatch::Literal { .. } | TextMatch::Regex(_)) => t
+            .text
+            .as_deref()
+            .and_then(|s| word_list(s, t.regexp, t.case_sensitive)),
+        _ => None,
+    };
     TokenMatcher {
         text,
         postag,
@@ -884,8 +924,44 @@ fn token_matcher(t: &TokenPat, text: Option<TextMatch>, postag: Option<TagMatch>
         negate_pos: t.negate_pos,
         space_before: t.space_before,
         exceptions,
+        words,
         scope: ExceptionScope::Current,
     }
+}
+
+/// The case-folded words a text test accepts, if it accepts only a fixed list of them: a literal,
+/// or a regex that is an alternation of plain words (`a|an`, `(?:für|über)`), matched whole as
+/// every token regex is.
+///
+/// A case-insensitive regex folds with Unicode's simple case folding, the literal and the token
+/// with [`crate::fold_case`]; those agree on ASCII and Latin-1 letters except that the regex also
+/// matches `ſ` for `s`, which the caller accounts for. Words with other letters are not listed for
+/// a case-insensitive regex (`σ` would also match `ς`, which lower-cases to itself).
+fn word_list(text: &str, regexp: bool, case_sensitive: bool) -> Option<Vec<String>> {
+    if text.is_empty() {
+        return None;
+    }
+    if !regexp {
+        return Some(vec![crate::fold_case(text).collect()]);
+    }
+    let inner = text
+        .strip_prefix("(?:")
+        .or_else(|| text.strip_prefix('('))
+        .and_then(|t| t.strip_suffix(')'))
+        .unwrap_or(text);
+    let plain = |c: char| {
+        matches!(c, '\'' | '’' | '-')
+            || c.is_ascii_alphanumeric()
+            || (case_sensitive && c.is_alphanumeric())
+            || (('\u{c0}'..='\u{ff}').contains(&c) && c != '×' && c != '÷')
+    };
+    let mut words: Vec<String> = inner
+        .split('|')
+        .map(|w| (!w.is_empty() && w.chars().all(plain)).then(|| crate::fold_case(w).collect()))
+        .collect::<Option<_>>()?;
+    words.sort_unstable();
+    words.dedup();
+    Some(words)
 }
 
 /// Compile a [`RefToken`]: its text is the back-reference, so only the POS test is compiled here.
@@ -951,6 +1027,7 @@ fn compile_exception(e: &ExceptionPat) -> Option<TokenMatcher> {
         negate_pos: e.negate_pos,
         space_before: e.space_before,
         exceptions: Vec::new(),
+        words: None,
         scope: e.scope,
     })
 }
@@ -2812,10 +2889,19 @@ mod tests {
             tok("not", |t| t.negate = true),
             tok("go", |t| t.inflected = true),
             tok("i.e|e.g", |t| t.regexp = true),
+            tok("(?:An|a)", |t| t.regexp = true),
+            tok("σ|x", |t| t.regexp = true),
+            tok("σ|x", |t| {
+                t.regexp = true;
+                t.case_sensitive = true;
+            }),
             lit("Of"),
         ];
         let elements = compile_elements(&pattern).expect("compiles");
-        assert_eq!(CompiledRule::required_words(&elements), ["of"]);
+        assert_eq!(
+            CompiledRule::required_words(&elements),
+            [vec!["a", "an"], vec!["of"], vec!["x", "σ"]]
+        );
     }
 
     #[test]
