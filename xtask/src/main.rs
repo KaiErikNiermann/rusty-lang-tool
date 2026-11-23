@@ -1533,56 +1533,11 @@ fn lang_manifest(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     Ok(())
 }
 
-/// One compressed *encoding* of an artifact: the flat Release asset name, the SHA-256 of the
-/// compressed bytes (verified on download; also the cache key), and the download size.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WebVariant {
-    /// Flat asset filename as uploaded to the Release (`en-tagger.rkyv.gz` / `.br`); the client fetches
-    /// `<VITE_ARTIFACT_BASE_URL>/<asset>`.
-    asset: String,
-    /// Hex SHA-256 of the compressed bytes — verified after download, before decompression.
-    sha256: String,
-    /// Compressed (downloaded) size in bytes.
-    bytes: u64,
-}
-
-/// One artifact the web client downloads, in every encoding we publish. Every artifact ships a `gzip`
-/// variant (the Reliable track) and a `brotli` variant (the Fast track, ≈32% smaller).
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WebAsset {
-    gzip: WebVariant,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    brotli: Option<WebVariant>,
-    /// Decompressed `.rkyv` size in bytes (a sanity check after the client decompresses, either codec).
-    raw_bytes: u64,
-}
-
-/// One language's `with_native` artifacts in the web manifest.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WebLang {
-    /// Display name (`English`), title-cased from `LangConfig::name`.
-    label: String,
-    /// Sum of the compressed file sizes — the download budget shown in the picker.
-    total_bytes: u64,
-    /// Keyed by logical artifact name (`tagger.rkyv` / `disambig.rkyv` / `grammar.rkyv`).
-    files: std::collections::BTreeMap<String, WebAsset>,
-}
-
-/// The web demo's root of trust: SHA-256 + sizes of every compressed artifact the browser fetches,
-/// baked into the deployed site so a download can be verified (and a corrupt one re-fetched).
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WebManifestJson {
-    schema_version: u32,
-    lt_version: String,
-    /// Artifacts shared across languages (just `segment.srx`), keyed by logical name.
-    shared: std::collections::BTreeMap<String, WebAsset>,
-    /// Per-language artifacts, keyed by ISO code.
-    languages: std::collections::BTreeMap<String, WebLang>,
-}
+// The manifest's types live in the library crate, which reads what this writes.
+use rusty_lang_tool::{
+    Artifact as WebAsset, LanguageEntry as WebLang, Manifest as WebManifestJson,
+    Variant as WebVariant,
+};
 
 /// Compress `src` into both `out_dir/<base>.gz` and `out_dir/<base>.br`, returning the manifest entry
 /// (per-variant hash + size, plus the raw size). `None` if `src` is absent (an optional artifact like a
