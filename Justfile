@@ -118,6 +118,14 @@ web-stage langs="en":
 web-check:
     cd web && pnpm install && pnpm run check && pnpm test && pnpm exec vite build
 
+# Package browser tests in Chromium + Firefox (Vite and webpack builds; needs staged en artifacts)
+web-test-browser:
+    cd web/packages/rusty-lang-tool && RLT_BROWSERS=chromium,firefox pnpm run test:browser
+
+# Package browser tests in all three engines, in Playwright's Ubuntu image (WebKit needs its libraries)
+web-test-browser-docker:
+    cd web/packages/rusty-lang-tool && pnpm run test:browser:docker
+
 # Static production build into web/build
 web-build:
     cd web && pnpm install && pnpm run build

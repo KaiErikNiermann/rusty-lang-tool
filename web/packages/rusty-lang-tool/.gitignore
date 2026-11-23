@@ -1,2 +1,4 @@
 dist/
 src/wasm/
+test/browser/.out/
+test/browser/.results/

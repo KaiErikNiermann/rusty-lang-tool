@@ -30,6 +30,8 @@ export default [
       // The library package: its build output and its copy of the wasm-pack glue.
       "packages/*/dist/",
       "packages/*/src/wasm/",
+      "packages/*/test/browser/.out/",
+      "packages/*/test/browser/.results/",
     ],
   },
 
@@ -133,13 +135,23 @@ export default [
   // Test files and build scripts: console output is their reporting channel, they legitimately
   // shell out and exit with a status, and they read paths assembled from their own arguments.
   {
-    files: ["**/*.test.ts", "**/test-support/**", "**/scripts/**", "**/*.config.ts", "**/*.config.js"],
+    files: ["**/*.test.ts", "**/test-support/**", "**/scripts/**", "**/test/browser/**", "**/*.config.ts", "**/*.config.js", "**/*.config.mjs"],
     rules: {
       "no-console": "off",
       "sonarjs/no-duplicate-string": "off",
       "unicorn/no-process-exit": "off",
       "sonarjs/no-os-command-from-path": "off",
       "security/detect-non-literal-fs-filename": "off",
+    },
+  },
+
+  // Tests talk to local `http://127.0.0.1` servers and made-up hosts; nothing leaves the machine.
+  // The browser fixtures exist to put the package on `globalThis` for the test to drive.
+  {
+    files: ["**/*.test.ts", "**/test/browser/**"],
+    rules: {
+      "sonarjs/no-clear-text-protocols": "off",
+      "unicorn/no-global-object-property-assignment": "off",
     },
   },
 
