@@ -101,4 +101,8 @@ The example is its own Cargo workspace, so the library's `cargo test --workspace
 
 - Staged loading (spelling first, then grammar, then confusion) as the web package's fast track does; native loads build once every file is in.
 - The CLI and the wasm crate still assemble the cascade themselves; both should build it through this crate so there is one construction path.
-- Semver checks (cargo-semver-checks) and publishing (TASK-7.2), fuzzing of the public entry points (TASK-6.5).
+- Semver checks (cargo-semver-checks) and publishing (TASK-7.2).
+
+## Fuzzing
+
+Every artifact the library loads from a source it does not control (the manifest, `segment.srx`, the tagger, the grammar, disambiguation and confusion blobs, the synthesizer and the morfologik automaton inside it) has a fuzz target in `fuzz/` that loads arbitrary bytes and then uses whatever loads, and `library_check` runs `check` over arbitrary text in every built language, requiring ranges on character boundaries and fixes that change the text only inside their ranges. `just fuzz [secs] [targets]` runs them locally (nightly Rust and cargo-fuzz); the nightly CI workflow runs each for two minutes. See [fuzz/README.md](../fuzz/README.md) for what each target checks.
