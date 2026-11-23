@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use rlt_convert::Example;
-use rlt_core::{Checker, Composite, Engine, GrammarChecker, IrMatcher, Source, Synthesizer};
+use rlt_core::{
+    Checker, Composite, Date, Engine, FixedClock, GrammarChecker, IrMatcher, Source, Synthesizer,
+};
 use rlt_engine::VendoredEngine;
 use serde::Serialize;
 
@@ -164,8 +166,13 @@ pub fn score_ir_with_engine<E: Engine>(
     synthesizer: Option<Arc<dyn Synthesizer>>,
 ) -> Result<ScoreReport> {
     let bytes = std::fs::read(blob).with_context(|| format!("reading {}", blob.display()))?;
+    // LT's own tests run with the date fixed to 1 January 2014 (`TestHackHelper`), because its
+    // examples were written for that year; the score uses it too so it does not drift with the day
+    // it is run on.
+    let examples_date = Date::new(2014, 1, 1).context("the examples' date")?;
     let ir = IrMatcher::from_rkyv_bytes_with(&bytes, synthesizer)
-        .map_err(|e| anyhow!("compiling IR rules from {}: {e}", blob.display()))?;
+        .map_err(|e| anyhow!("compiling IR rules from {}: {e}", blob.display()))?
+        .with_clock(Arc::new(FixedClock(examples_date)));
     let checker = Checker::new(Composite::new(engine, ir));
 
     let positives = positive_examples(grammar)?;
