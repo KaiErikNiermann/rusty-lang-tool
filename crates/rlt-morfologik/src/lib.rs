@@ -138,11 +138,19 @@ pub fn read_triples(dict: &[u8], meta: &DictMeta) -> Result<Vec<(String, String,
 /// Walk an automaton, decoding each accepted byte sequence into a triple.
 fn collect_triples(fsa: &impl Fsa, meta: &DictMeta, out: &mut Vec<(String, String, String)>) {
     let mut seq = Vec::new();
-    visit(fsa, fsa.root(), &mut seq, &mut |entry| {
-        if let Some(triple) = decode_entry(entry, meta) {
-            out.push(triple);
-        }
-    });
+    // Build-time over LT's own dictionaries: the whole automaton, no budget.
+    let mut unlimited = usize::MAX;
+    visit(
+        fsa,
+        fsa.root(),
+        &mut seq,
+        &mut |entry| {
+            if let Some(triple) = decode_entry(entry, meta) {
+                out.push(triple);
+            }
+        },
+        &mut unlimited,
+    );
 }
 
 /// A morfologik dictionary held in memory for repeated word lookups, without expanding it.
@@ -157,17 +165,19 @@ pub struct Dictionary {
 }
 
 impl Dictionary {
-    /// Take ownership of a `.dict` file's bytes, checking the header.
+    /// Take ownership of a `.dict` file's bytes, checking the header and the automaton (see
+    /// [`validate`]).
     ///
     /// # Errors
-    /// Returns an error if the bytes are not a supported morfologik automaton.
+    /// Returns an error if the bytes are not a supported morfologik automaton, or one whose arcs
+    /// point outside it, form a cycle, or nest deeper than [`MAX_DEPTH`].
     pub fn new(bytes: Vec<u8>, meta: DictMeta) -> Result<Self> {
         match bytes.get(..5) {
             Some(b"\\fsa\xc6") => {
-                Cfsa2::parse(&bytes)?;
+                validate(&Cfsa2::parse(&bytes)?)?;
             }
             Some(b"\\fsa\x05") => {
-                Fsa5::parse(&bytes)?;
+                validate(&Fsa5::parse(&bytes)?)?;
             }
             _ => bail!("not a supported morfologik FSA (bad magic or version)"),
         }
@@ -211,6 +221,17 @@ impl Dictionary {
 
 /// Follow `key` then `sep` from the root and emit what every entry continues with after them.
 fn lookup_entries(fsa: &impl Fsa, key: &[u8], sep: u8, emit: &mut impl FnMut(&[u8])) {
+    lookup_entries_with(fsa, key, sep, emit, &mut LOOKUP_BUDGET.clone());
+}
+
+/// [`lookup_entries`] spending `budget` (left with what remains).
+fn lookup_entries_with(
+    fsa: &impl Fsa,
+    key: &[u8],
+    sep: u8,
+    emit: &mut impl FnMut(&[u8]),
+    budget: &mut usize,
+) {
     let mut node = fsa.root();
     let mut path = key.iter().copied().chain(std::iter::once(sep)).peekable();
     while let Some(byte) = path.next() {
@@ -228,7 +249,7 @@ fn lookup_entries(fsa: &impl Fsa, key: &[u8], sep: u8, emit: &mut impl FnMut(&[u
                 emit(&[]);
             }
             if let Some(below) = fsa.target(arc) {
-                visit(fsa, below, &mut Vec::new(), emit);
+                visit(fsa, below, &mut Vec::new(), emit, budget);
             }
         }
     }
@@ -262,18 +283,127 @@ trait Fsa {
     fn target(&self, arc: usize) -> Option<usize>;
     /// The next sibling arc within the node, or `0` when `arc` is the last.
     fn next_arc(&self, arc: usize) -> usize;
+    /// Length of the arcs region; every arc and node offset lies below it.
+    fn len(&self) -> usize;
+    /// Whether every byte of `arc` lies inside the automaton (and its label index inside the label
+    /// table). The other methods never panic, but on an arc that does not fit they return
+    /// placeholder values; [`validate`] rejects an automaton with such an arc.
+    fn arc_fits(&self, arc: usize) -> bool;
 }
 
-/// Depth-first walk yielding every accepted byte sequence (one per dictionary entry).
-fn visit(fsa: &impl Fsa, node: usize, seq: &mut Vec<u8>, emit: &mut impl FnMut(&[u8])) {
+/// Longest path, in arcs, an automaton may have. It bounds the recursion of [`visit`]; morfologik
+/// entries are `word SEP base SEP tag`, a few dozen bytes. Measured by `real_dictionaries_validate`
+/// (2026-11-23): the deepest path in 11 real dictionaries (en, de, fr, es POS and synthesis; ru, ar,
+/// it) was 111 arcs (German), so this leaves about 4.6 times that.
+pub const MAX_DEPTH: usize = 512;
+
+/// Check an automaton before trusting it at run time: every arc reachable from the root lies inside
+/// the bytes, every target is an offset inside them, no path loops back on itself, and no path is
+/// longer than [`MAX_DEPTH`] arcs. After this, a lookup cannot read outside the automaton, loop, or
+/// recurse without bound. One iterative pass; each node is expanded once, using two bytes of memory
+/// per automaton byte while it runs.
+///
+/// Returns the root's height: the longest path, in arcs.
+///
+/// # Errors
+/// Names the first problem found.
+fn validate(fsa: &impl Fsa) -> Result<u16> {
+    const UNSEEN: u16 = 0;
+    const OPEN: u16 = u16::MAX;
+    let n = fsa.len();
+    // Per node offset: UNSEEN, OPEN (on the walk's stack), or 1 + its height in arcs.
+    let mut state = vec![UNSEEN; n];
+    // (node, current arc, tallest child height so far)
+    let mut stack: Vec<(usize, usize, u16)> = Vec::new();
+    let root = fsa.root();
+    ensure!(
+        root < n,
+        "root node {root} lies outside the automaton ({n} bytes)"
+    );
+    state[root] = OPEN;
+    stack.push((root, root, 0));
+    while let Some(&(node, arc, mut tallest)) = stack.last() {
+        ensure!(
+            fsa.arc_fits(arc),
+            "arc at {arc} runs past the automaton ({n} bytes)"
+        );
+        if let Some(target) = fsa.target(arc) {
+            ensure!(
+                target < n,
+                "arc at {arc} points to {target}, outside the automaton ({n} bytes)"
+            );
+            match state[target] {
+                OPEN => bail!("arc at {arc} loops back to node {target}"),
+                UNSEEN => {
+                    ensure!(
+                        stack.len() < MAX_DEPTH,
+                        "a path is longer than {MAX_DEPTH} arcs"
+                    );
+                    state[target] = OPEN;
+                    stack.push((target, target, 0));
+                    continue;
+                }
+                done => tallest = tallest.max(done - 1),
+            }
+        }
+        if fsa.is_last(arc) {
+            stack.pop();
+            let height = node_height(tallest);
+            ensure!(
+                usize::from(height) <= MAX_DEPTH,
+                "a path is longer than {MAX_DEPTH} arcs"
+            );
+            state[node] = height + 1;
+            if stack.is_empty() {
+                return Ok(height);
+            }
+            // The parent's current arc is examined again on the next turn and finds this node done.
+        } else {
+            let next = fsa.next_arc(arc);
+            ensure!(
+                next > arc && next < n,
+                "arc at {arc} has no next arc inside the automaton"
+            );
+            if let Some(top) = stack.last_mut() {
+                *top = (node, next, tallest);
+            }
+        }
+    }
+    bail!("the walk ended without closing the root")
+}
+
+/// A node's height: one arc more than its tallest child (a leaf's arcs count one).
+fn node_height(tallest_child: u16) -> u16 {
+    tallest_child.saturating_add(1)
+}
+
+/// Arcs one [`Dictionary::lookup`] may visit below its key. An automaton built to have
+/// exponentially many paths below one key would otherwise make a lookup run for good. Measured by
+/// `lookup_work_on_the_real_dictionaries` (2026-11-23): at most 19 arcs over a sample of German
+/// synthesis keys; the test keeps this at least 16 times the measured maximum.
+const LOOKUP_BUDGET: usize = 1 << 16;
+
+/// Depth-first walk yielding every accepted byte sequence (one per dictionary entry), visiting at
+/// most `budget` arcs (it is decremented; the walk stops when it reaches 0).
+fn visit(
+    fsa: &impl Fsa,
+    node: usize,
+    seq: &mut Vec<u8>,
+    emit: &mut impl FnMut(&[u8]),
+    budget: &mut usize,
+) {
     let mut arc = node; // getFirstArc(node) == node for LT dicts (no node-data prefix)
     loop {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
         seq.push(fsa.label(arc));
         if fsa.is_final(arc) {
             emit(seq);
         }
         if let Some(dest) = fsa.target(arc) {
-            visit(fsa, dest, seq, emit);
+            visit(fsa, dest, seq, emit, budget);
         }
         seq.pop();
         if fsa.is_last(arc) {
@@ -375,32 +505,44 @@ impl<'a> Cfsa2<'a> {
         Ok(fsa)
     }
 
+    /// The flag byte of `arc`; past the end, a last, non-final arc with no target, so any walk
+    /// stops there.
     fn flags(&self, arc: usize) -> u8 {
-        self.arcs[arc]
+        self.arcs
+            .get(arc)
+            .copied()
+            .unwrap_or(BIT_LAST_ARC | BIT_TARGET_NEXT)
     }
 
     /// Advance past the v-int starting at `offset`; returns the offset just after it.
-    fn skip_vint(&self, mut offset: usize) -> usize {
-        while self.arcs[offset] & 0x80 != 0 {
-            offset += 1;
-        }
-        offset + 1
+    fn skip_vint(&self, offset: usize) -> usize {
+        self.vint_end(offset).unwrap_or(self.arcs.len() + 1)
     }
 
-    /// Read the LEB128 v-int at `offset` (7 bits/byte, little-endian, high bit = continuation).
-    fn read_vint(&self, mut offset: usize) -> usize {
-        let mut value = 0usize;
-        let mut shift = 0u32;
-        loop {
-            let byte = self.arcs[offset];
-            offset += 1;
-            value |= usize::from(byte & 0x7f) << shift;
-            if byte & 0x80 == 0 {
-                break;
-            }
-            shift += 7;
-        }
-        value
+    /// The offset just after the v-int at `offset`, if it ends inside the arcs and within the bytes a
+    /// `usize` can hold.
+    fn vint_end(&self, offset: usize) -> Option<usize> {
+        let max_bytes = (usize::BITS as usize).div_ceil(7);
+        let tail = self.arcs.get(offset..)?;
+        let len = tail.iter().take(max_bytes).position(|b| b & 0x80 == 0)?;
+        Some(offset + len + 1)
+    }
+
+    /// Read the LEB128 v-int at `offset` (7 bits/byte, little-endian, high bit = continuation);
+    /// 0 (no target) where it does not fit.
+    fn read_vint(&self, offset: usize) -> usize {
+        let Some(end) = self.vint_end(offset) else {
+            return 0;
+        };
+        self.arcs[offset..end]
+            .iter()
+            .enumerate()
+            .fold(0usize, |value, (i, b)| {
+                value
+                    | usize::from(b & 0x7f)
+                        .checked_shl(7 * u32::try_from(i).unwrap_or(u32::MAX))
+                        .unwrap_or(0)
+            })
     }
 
     /// Offset of the arc after `arc` within the same node.
@@ -426,9 +568,9 @@ impl Fsa for Cfsa2<'_> {
     fn label(&self, arc: usize) -> u8 {
         let index = (self.flags(arc) & LABEL_INDEX_MASK) as usize;
         if index > 0 {
-            self.labels[index]
+            self.labels.get(index).copied().unwrap_or(0)
         } else {
-            self.arcs[arc + 1]
+            self.arcs.get(arc + 1).copied().unwrap_or(0)
         }
     }
 
@@ -448,15 +590,35 @@ impl Fsa for Cfsa2<'_> {
         }
     }
 
+    fn len(&self) -> usize {
+        self.arcs.len()
+    }
+
+    fn arc_fits(&self, arc: usize) -> bool {
+        let Some(&flags) = self.arcs.get(arc) else {
+            return false;
+        };
+        let index = usize::from(flags & LABEL_INDEX_MASK);
+        let label_ok = if index > 0 {
+            index < self.labels.len()
+        } else {
+            arc + 1 < self.arcs.len()
+        };
+        let after_label = arc + if index == 0 { 2 } else { 1 };
+        label_ok && (flags & BIT_TARGET_NEXT != 0 || self.vint_end(after_label).is_some())
+    }
+
     fn target(&self, arc: usize) -> Option<usize> {
         let flags = self.flags(arc);
         if flags & BIT_TARGET_NEXT != 0 {
-            // The destination node immediately follows this node's last arc.
+            // The destination node immediately follows this node's last arc. `skip_arc` always moves
+            // forward, and past the end `flags` reads as a last arc, so this ends.
             let mut a = arc;
             while !self.is_last(a) {
                 a = self.skip_arc(a);
             }
-            Some(self.skip_arc(a))
+            let next = self.skip_arc(a);
+            (next < self.arcs.len()).then_some(next)
         } else {
             let offset = arc + if flags & LABEL_INDEX_MASK == 0 { 2 } else { 1 };
             match self.read_vint(offset) {
@@ -523,7 +685,11 @@ impl<'a> Fsa5<'a> {
 
     /// The flag byte (first goto byte) of `arc`.
     fn flag_byte(&self, arc: usize) -> u8 {
-        self.arcs[arc + 1]
+        // Past the end: a last, non-final arc whose target is "next", which `target` then rejects.
+        self.arcs
+            .get(arc + 1)
+            .copied()
+            .unwrap_or(FSA5_BIT_LAST | FSA5_BIT_NEXT)
     }
 
     fn is_next(&self, arc: usize) -> bool {
@@ -539,9 +705,11 @@ impl<'a> Fsa5<'a> {
     /// The destination address packed into the `gtl` goto bytes (little-endian), with the low 3 flag
     /// bits dropped.
     fn address(&self, arc: usize) -> usize {
+        // A goto field wider than a usize cannot hold a real address; the high bytes are dropped
+        // and `validate` rejects the out-of-range result.
         let mut value = 0usize;
         for i in (0..self.gtl).rev() {
-            value = (value << 8) | usize::from(self.arcs[arc + 1 + i]);
+            value = (value << 8) | usize::from(self.arcs.get(arc + 1 + i).copied().unwrap_or(0));
         }
         value >> 3
     }
@@ -553,7 +721,7 @@ impl Fsa for Fsa5<'_> {
     }
 
     fn label(&self, arc: usize) -> u8 {
-        self.arcs[arc]
+        self.arcs.get(arc).copied().unwrap_or(0)
     }
 
     fn is_final(&self, arc: usize) -> bool {
@@ -572,10 +740,20 @@ impl Fsa for Fsa5<'_> {
         }
     }
 
+    fn len(&self) -> usize {
+        self.arcs.len()
+    }
+
+    fn arc_fits(&self, arc: usize) -> bool {
+        // The label byte and the flag byte must exist; a non-next arc also needs its whole goto field.
+        arc + 1 < self.arcs.len() && (self.is_next(arc) || arc + self.gtl < self.arcs.len())
+    }
+
     fn target(&self, arc: usize) -> Option<usize> {
         if self.is_next(arc) {
             // The destination node immediately follows this arc.
-            Some(self.skip_arc(arc))
+            let next = self.skip_arc(arc);
+            (next < self.arcs.len()).then_some(next)
         } else {
             match self.address(arc) {
                 0 => None,
@@ -1252,5 +1430,157 @@ mod tests {
             [] as [String; 0],
             "a prefix of a key is not a key"
         );
+    }
+
+    /// The deepest path and the validation time of every real dictionary at hand. Sets
+    /// [`super::MAX_DEPTH`] (with headroom) and shows the pass is cheap enough to run at load.
+    #[test]
+    fn real_dictionaries_validate() {
+        let mut files: Vec<PathBuf> = ["de", "en", "fr", "es", "ru", "ar", "it"]
+            .iter()
+            .flat_map(|l| {
+                ["pos.dict", "synth.dict"].map(|f| repo_path("resources").join(l).join(f))
+            })
+            .chain([
+                repo_path(rlt_lang::lt_resource_path!("ru")).join("russian.dict"),
+                repo_path(rlt_lang::lt_resource_path!("ar")).join("arabic.dict"),
+                repo_path(rlt_lang::lt_resource_path!("it")).join("italian.dict"),
+            ])
+            .filter(|p| p.is_file())
+            .collect();
+        files.dedup();
+        let mut deepest = 0;
+        for f in &files {
+            let bytes = std::fs::read(f).expect("read");
+            let started = std::time::Instant::now();
+            let height = match bytes.get(4) {
+                Some(&super::CFSA2_VERSION) => {
+                    super::validate(&super::Cfsa2::parse(&bytes).expect("parses"))
+                }
+                Some(&super::FSA5_VERSION) => {
+                    super::validate(&super::Fsa5::parse(&bytes).expect("parses"))
+                }
+                _ => continue,
+            }
+            .unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            eprintln!(
+                "{}: {} bytes, deepest path {height} arcs, validated in {} ms",
+                f.display(),
+                bytes.len(),
+                started.elapsed().as_millis()
+            );
+            deepest = deepest.max(usize::from(height));
+        }
+        assert!(deepest <= super::MAX_DEPTH);
+    }
+
+    /// Arcs a lookup visits on real German synthesis keys. Sets [`super::LOOKUP_BUDGET`].
+    #[test]
+    fn lookup_work_on_the_real_dictionaries() {
+        let path = repo_path("resources/de/synth.dict");
+        let info = repo_path("resources/de/synth.info");
+        let (Ok(bytes), Ok(info)) = (std::fs::read(&path), std::fs::read_to_string(&info)) else {
+            eprintln!("skip: {} or its .info not present", path.display());
+            return;
+        };
+        let meta = super::parse_info(&info).expect("info");
+        let fsa = super::Cfsa2::parse(&bytes).expect("parses");
+        let triples = super::read_triples(&bytes, &meta).expect("reads");
+        let mut most = 0;
+        for (key, _, _) in triples.iter().step_by(97) {
+            let mut budget = super::LOOKUP_BUDGET;
+            let mut sink = |_: &[u8]| {};
+            super::lookup_entries_with(
+                &fsa,
+                key.as_bytes(),
+                meta.separator,
+                &mut sink,
+                &mut budget,
+            );
+            most = most.max(super::LOOKUP_BUDGET - budget);
+        }
+        eprintln!(
+            "{} keys sampled of {}; most arcs one lookup visited: {most}",
+            triples.len() / 97,
+            triples.len()
+        );
+        assert!(most * 16 <= super::LOOKUP_BUDGET);
+    }
+
+    /// A minimal CFSA2 file: header, an empty label table, then `arcs`.
+    fn cfsa2(arcs: &[u8]) -> Vec<u8> {
+        [&b"\\fsa\xc6\x00\x00\x00"[..], arcs].concat()
+    }
+
+    fn meta() -> super::DictMeta {
+        super::parse_info("fsa.dict.separator=+\nfsa.dict.encoder=NONE\n").expect("info")
+    }
+
+    #[test]
+    fn crafted_automata_are_rejected_instead_of_panicking() {
+        use super::{BIT_FINAL_ARC, BIT_LAST_ARC};
+        // Each arc: flags (label index 0), an explicit label byte, then a v-int target.
+        let last_final = BIT_LAST_ARC | BIT_FINAL_ARC;
+        let cases: [(&str, Vec<u8>); 5] = [
+            ("header only", cfsa2(&[])),
+            ("root target past the end", cfsa2(&[BIT_LAST_ARC, 0, 0x7f])),
+            (
+                "arc cut off before its label",
+                cfsa2(&[BIT_LAST_ARC, 0, 3, BIT_LAST_ARC]),
+            ),
+            (
+                "v-int that never ends",
+                cfsa2(&[BIT_LAST_ARC, 0, 3, last_final, b'a', 0x80, 0x80]),
+            ),
+            // Root at 3: one arc labelled 'a' whose target is node 3 itself.
+            ("a cycle", cfsa2(&[BIT_LAST_ARC, 0, 3, last_final, b'a', 3])),
+        ];
+        for (name, bytes) in cases {
+            assert!(super::Dictionary::new(bytes, meta()).is_err(), "{name}");
+        }
+    }
+
+    /// A chain of `nodes` nodes, each one arc labelled 'a', the last one final. Targets are
+    /// three-byte v-ints (non-minimal encodings decode the same), so offsets can grow past 127.
+    fn chain(nodes: usize) -> Vec<u8> {
+        use super::{BIT_FINAL_ARC, BIT_LAST_ARC};
+        let vint3 = |v: usize| {
+            let b = |shift: u32, more: bool| {
+                u8::try_from((v >> shift) & 0x7f).expect("7 bits") | if more { 0x80 } else { 0 }
+            };
+            [b(0, true), b(7, true), b(14, false)]
+        };
+        // The epsilon arc at 0 points at node 0, which starts at offset 5.
+        let mut arcs = vec![BIT_LAST_ARC, 0];
+        arcs.extend(vint3(5));
+        for k in 0..nodes {
+            let last = k + 1 == nodes;
+            arcs.extend([BIT_LAST_ARC | if last { BIT_FINAL_ARC } else { 0 }, b'a']);
+            arcs.extend(vint3(if last { 0 } else { 5 + 5 * (k + 1) }));
+        }
+        cfsa2(&arcs)
+    }
+
+    #[test]
+    fn a_chain_deeper_than_the_bound_is_rejected() {
+        let max = super::MAX_DEPTH;
+        assert!(
+            super::Dictionary::new(chain(max - 10), meta()).is_ok(),
+            "a chain under the bound loads"
+        );
+        let err = super::Dictionary::new(chain(max + 10), meta()).expect_err("too deep");
+        assert!(err.to_string().contains("longer than"), "{err}");
+    }
+
+    proptest::proptest! {
+        /// Whatever follows a valid header, loading and looking up never panics.
+        #[test]
+        fn arbitrary_automata_never_panic(arcs in proptest::collection::vec(proptest::num::u8::ANY, 0..96), key in "[a-z]{0,4}") {
+            for bytes in [cfsa2(&arcs), [&b"\\fsa\x05\x00\x2b\x01"[..], &arcs].concat()] {
+                if let Ok(dict) = super::Dictionary::new(bytes, meta()) {
+                    let _ = dict.lookup(&key);
+                }
+            }
+        }
     }
 }

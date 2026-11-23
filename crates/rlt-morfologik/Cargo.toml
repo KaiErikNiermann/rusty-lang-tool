@@ -16,6 +16,7 @@ encoding_rs = "0.8.35"
 [dev-dependencies]
 # `lt_resource_path!`: the real-dictionary tests locate LT's repo-shipped dicts through it.
 rlt-lang.workspace = true
+proptest = "1.12"
 
 [lints]
 workspace = true
