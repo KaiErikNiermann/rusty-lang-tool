@@ -35,7 +35,8 @@
     "test": "vitest run",
     "fixtures": "vite build -c test/browser/vite.config.mjs && webpack -c test/browser/webpack.config.mjs",
     "test:browser": "pnpm run build && pnpm run fixtures && playwright test",
-    "test:browser:docker": "pnpm run build && pnpm run fixtures && scripts/test-browser-docker.sh"
+    "test:browser:docker": "pnpm run build && pnpm run fixtures && scripts/test-browser-docker.sh",
+    "leak": "pnpm run build && node --expose-gc scripts/leak.ts"
   },
   "dependencies": {
     "valibot": "^1.5.0"

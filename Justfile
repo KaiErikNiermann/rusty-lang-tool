@@ -126,6 +126,10 @@ web-test-browser:
 web-test-browser-docker:
     cd web/packages/rusty-lang-tool && pnpm run test:browser:docker
 
+# Package memory-leak test: load/dispose cycles and 20k checks, wasm memory must stay flat (~4 min)
+web-leak:
+    cd web/packages/rusty-lang-tool && pnpm run leak
+
 # Static production build into web/build
 web-build:
     cd web && pnpm install && pnpm run build
