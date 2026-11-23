@@ -552,7 +552,7 @@ fn summarise(code: &str, checker: &str, result: &mut Value, texts: &[(String, us
                 "texts": rows.len(),
                 "chars": chars,
                 "matches": rows.iter().map(|(v, _)| v["matches"].as_u64().unwrap_or(0)).sum::<u64>(),
-                "latency_ms": {"p50": percentile(&lat, 50), "p90": percentile(&lat, 90), "p99": percentile(&lat, 99), "max": lat.last().copied().unwrap_or(0.0)},
+                "latency_ms": {"p25": percentile(&lat, 25), "p50": percentile(&lat, 50), "p75": percentile(&lat, 75), "p90": percentile(&lat, 90), "p99": percentile(&lat, 99), "max": lat.last().copied().unwrap_or(0.0)},
                 "chars_per_s": {"median": percentile(&tput, 50), "min": tput.first().copied().unwrap_or(0.0), "max": tput.last().copied().unwrap_or(0.0)},
             }),
         );
