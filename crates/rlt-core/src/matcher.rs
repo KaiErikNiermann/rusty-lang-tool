@@ -1457,8 +1457,13 @@ fn antipatterns_suppress(
 ) -> bool {
     let mut scratch = MatchScratch::default();
     antipatterns.iter().any(|ap| {
-        // Overlap requires the antipattern to start before the rule match ends.
-        (0..end).any(|from| {
+        // Overlap requires the antipattern to start before the rule match ends, and to end after
+        // it starts. A match from `from` ends by `from + reach` (every element at its longest run
+        // and skip, the bound `MatchScratch::reset` uses), so it must start after
+        // `start - reach`. Trying every position from the text's start instead made long texts
+        // quadratic (64 000 characters took 4.5 s, 2026-11-24).
+        let reach: usize = ap.iter().map(|e| e.max + e.skip).sum();
+        (start.saturating_sub(reach)..end).any(|from| {
             scratch.reset(ap, tokens, from);
             matches!(
                 match_elements(ap, 0, tokens, from, &mut scratch, synth),
@@ -3145,6 +3150,41 @@ mod tests {
             matcher.grammar_diagnostics("run", &verb).len(),
             1,
             "VB is not excepted"
+        );
+    }
+
+    #[test]
+    fn an_antipattern_starting_before_the_match_suppresses_it_deep_into_a_text() {
+        // "lead" fires unless "the lead" covers it; the antipattern starts one token before the
+        // match, 300 tokens into the text, so the window of start positions must reach back to it.
+        let rule = Rule {
+            id: "LEAD".to_owned(),
+            pattern: vec![lit("lead")],
+            antipatterns: vec![vec![lit("the"), lit("lead")]],
+            message: String::new(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![SugPart::Text("led".to_owned())],
+            }],
+        };
+        let matcher = IrMatcher::new(&[rule]);
+        let filler = vec![("x", &["NN"][..], &["x"][..]); 300];
+        let check = |tail: &[(&str, &[&str], &[&str])]| {
+            let words: Vec<(&str, &[&str], &[&str])> =
+                filler.iter().copied().chain(tail.iter().copied()).collect();
+            let text = words.iter().map(|w| w.0).collect::<Vec<_>>().join(" ");
+            matcher
+                .grammar_diagnostics(&text, &analyze(&text, &words))
+                .len()
+        };
+        let the = ("the", &["DT"][..], &["the"][..]);
+        let lead = ("lead", &["NN"][..], &["lead"][..]);
+        let other = ("role", &["NN"][..], &["role"][..]);
+        assert_eq!(check(&[the, lead]), 0, "the antipattern covers the match");
+        // An antipattern that ends before the match does not suppress it.
+        assert_eq!(
+            check(&[the, lead, other, lead]),
+            1,
+            "only the second lead fires"
         );
     }
 
