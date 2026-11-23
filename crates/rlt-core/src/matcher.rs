@@ -182,32 +182,17 @@ impl IrMatcher {
 
     fn diagnostics(&self, text: &str, tokens: &[Token]) -> Vec<Diagnostic> {
         let mut out: Vec<Diagnostic> = Vec::new();
-        // Lower-case each surface once for the first-literal index probe, not once per start.
-        let lower: Vec<String> = tokens
-            .iter()
-            .map(|t| crate::fold_case(&t.text).collect())
-            .collect();
         // A rule can only match a text that contains every word it requires (LT skips such rules
         // per sentence the same way, `PatternRule.canBeIgnoredFor`). The rules tried at every
         // position are narrowed to those once per text, in index order as before, so the output
         // does not change.
-        // A case-insensitive regex also matches `ſ` (long s) where its word has `s`, which
-        // lower-casing does not give, so a token with one counts under both spellings.
-        let long_s: Vec<String> = lower
+        let words = TextWords::new(tokens);
+        let lower = &words.lower;
+        let possible = |ri: &usize| words.allows(&self.rules[*ri].required);
+        let mut general: Vec<usize> = words
+            .present
             .iter()
-            .filter(|w| w.contains('ſ'))
-            .map(|w| w.replace('ſ', "s"))
-            .collect();
-        let present: HashSet<&str> = lower.iter().chain(&long_s).map(String::as_str).collect();
-        let possible = |ri: &usize| {
-            self.rules[*ri]
-                .required
-                .iter()
-                .all(|clause| clause.iter().any(|w| present.contains(w.as_str())))
-        };
-        let mut general: Vec<usize> = present
-            .iter()
-            .filter_map(|w| self.general_by_word.get(*w))
+            .filter_map(|w| self.general_by_word.get(w.as_str()))
             .flatten()
             .copied()
             .filter(possible)
@@ -317,6 +302,43 @@ struct CompiledRule {
     adjust_case: bool,
     /// The rule's `<filter>`, run on each match after the antipatterns.
     filter: Option<CompiledFilter>,
+}
+
+/// The case-folded surfaces of a text's tokens, as the required-word prefilter reads them.
+struct TextWords {
+    /// Each token's surface, case-folded ([`crate::fold_case`]), in token order.
+    lower: Vec<String>,
+    /// Every folded surface, plus a spelling with `s` for each that has `ſ` (long s): a
+    /// case-insensitive regex matches `ſ` where its word has `s`, which lower-casing does not give.
+    present: HashSet<String>,
+}
+
+impl TextWords {
+    fn new(tokens: &[Token]) -> Self {
+        let lower: Vec<String> = tokens
+            .iter()
+            .map(|t| crate::fold_case(&t.text).collect())
+            .collect();
+        let present = lower
+            .iter()
+            .cloned()
+            .chain(
+                lower
+                    .iter()
+                    .filter(|w| w.contains('ſ'))
+                    .map(|w| w.replace('ſ', "s")),
+            )
+            .collect();
+        Self { lower, present }
+    }
+
+    /// Whether a rule with these required clauses ([`CompiledRule::required_words`]) can match:
+    /// each clause has a word among the text's tokens.
+    fn allows(&self, required: &[Vec<String>]) -> bool {
+        required
+            .iter()
+            .all(|clause| clause.iter().any(|w| self.present.contains(w)))
+    }
 }
 
 /// A key equal for rules whose first element is the same token test, if that test decides whether
@@ -1873,6 +1895,9 @@ pub struct Disambiguator {
 /// tokens the action mutates), the antipatterns that suppress it, and the action.
 struct CompiledDisambig {
     elements: Vec<Elem>,
+    /// Words a text needs for the rule to match ([`CompiledRule::required_words`]). Actions change
+    /// only tags and lemmas, never a token's text, so this holds throughout disambiguation.
+    required: Vec<Vec<String>>,
     marker: Option<(usize, usize)>,
     antipatterns: Vec<Vec<Elem>>,
     action: CompiledAction,
@@ -1925,7 +1950,8 @@ impl Disambiguator {
     /// Apply every rule in order, mutating `tokens`' tags/lemmas. Rules run sequentially, so a later
     /// rule sees earlier rules' edits — matching LanguageTool's pipeline.
     pub fn disambiguate(&self, tokens: &mut [Token]) {
-        for rule in &self.rules {
+        let words = TextWords::new(tokens);
+        for rule in self.rules.iter().filter(|r| words.allows(&r.required)) {
             apply_disambig_rule(rule, tokens);
         }
     }
@@ -2042,6 +2068,7 @@ fn compile_disambig(r: &DisambigRule) -> Option<CompiledDisambig> {
         .filter_map(|ap| compile_elements(ap))
         .collect();
     (!elements.is_empty()).then_some(CompiledDisambig {
+        required: CompiledRule::required_words(&elements),
         elements,
         marker,
         antipatterns,
