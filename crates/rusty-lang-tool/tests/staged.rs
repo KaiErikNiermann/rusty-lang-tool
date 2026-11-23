@@ -409,7 +409,10 @@ fn random_text_gives_ranges_on_character_boundaries_in_every_staged_language() {
             .unwrap_or_else(|e| panic!("{code}: {e}"));
         let with_fixes = with_fixes.get();
         eprintln!("{code}: {with_fixes} of 200 random texts had fixes to apply");
-        assert!(with_fixes > 0, "{code}: the generator never produced a fixable text");
+        assert!(
+            with_fixes > 0,
+            "{code}: the generator never produced a fixable text"
+        );
     }
 }
 

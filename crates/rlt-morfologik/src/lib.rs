@@ -1469,16 +1469,16 @@ mod tests {
     fn real_dictionaries_validate() {
         let mut files: Vec<PathBuf> = ["de", "en", "fr", "es", "ru", "ar", "it"]
             .iter()
-            .flat_map(|l| {
-                ["pos.dict", "synth.dict"].map(|f| repo_path("resources").join(l).join(f))
+            .filter_map(|l| rlt_lang::config(l))
+            .flat_map(|c| {
+                [
+                    repo_path(&c.pos_dict_local()),
+                    repo_path(&c.synth_dict_local()),
+                ]
             })
-            .chain([
-                repo_path(rlt_lang::lt_resource_path!("ru")).join("russian.dict"),
-                repo_path(rlt_lang::lt_resource_path!("ar")).join("arabic.dict"),
-                repo_path(rlt_lang::lt_resource_path!("it")).join("italian.dict"),
-            ])
             .filter(|p| p.is_file())
             .collect();
+        files.sort();
         files.dedup();
         let mut deepest = 0;
         for f in &files {
@@ -1508,8 +1508,9 @@ mod tests {
     /// Arcs a lookup visits on real German synthesis keys. Sets [`super::LOOKUP_BUDGET`].
     #[test]
     fn lookup_work_on_the_real_dictionaries() {
-        let path = repo_path("resources/de/synth.dict");
-        let info = repo_path("resources/de/synth.info");
+        let de = rlt_lang::config("de").expect("de");
+        let path = repo_path(&de.synth_dict_local());
+        let info = repo_path(&de.synth_info_local());
         let (Ok(bytes), Ok(info)) = (std::fs::read(&path), std::fs::read_to_string(&info)) else {
             eprintln!("skip: {} or its .info not present", path.display());
             return;
