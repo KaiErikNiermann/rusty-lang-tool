@@ -74,7 +74,7 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str) -> Result<()> {
 }
 
 /// The Maven runtime for `version`/`module`, resolved with Gradle on first use.
-fn ensure_runtime(version: &str, module: &str) -> Result<PathBuf> {
+pub(crate) fn ensure_runtime(version: &str, module: &str) -> Result<PathBuf> {
     let dir = PathBuf::from(format!("{RUNTIME_DIR}/{version}/{module}"));
     let done = dir.join(".complete");
     if done.exists() {

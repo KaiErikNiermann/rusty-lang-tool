@@ -16,6 +16,7 @@
 //! - `adapt-sweep` — run the codegen + converter + oracle across past LT releases (adaptability gauge).
 //! - `fuzz` — run a libFuzzer target via `cargo-fuzz` (thin passthrough; lists targets with no arg).
 
+mod bench;
 mod coverage;
 mod fuzz_seeds;
 
@@ -142,6 +143,13 @@ enum Task {
     /// Run the criterion benchmark comparing the native engine to the nlprule baseline (analyze,
     /// is_known, load time). Needs `build-tagger` + `fetch-engine` for the head-to-head.
     Bench,
+    /// Time rusty-lang-tool and LanguageTool (full, and restricted to the rules we compile) on the
+    /// same texts; writes raw results and the machine setup to `bench/results/<date>-<commit>/`.
+    /// Needs java (21+), gradle, `fetch-lt` and the languages' built artifacts; run it idle.
+    BenchLt(bench::Options),
+    /// The measuring step of `bench-lt`, run by it on the measuring machine (`--remote`).
+    #[command(hide = true)]
+    BenchLtRun(bench::RunOptions),
     /// Download Norvig's n-gram subsets for the L3 confusion model (resumable).
     FetchNgrams,
     /// Build the L3 confusion model from LT's confusion sets + the n-gram subsets.
@@ -301,6 +309,8 @@ fn main() -> Result<()> {
             build_blob(cfg)
         }
         Task::Bench => run("cargo", &["bench", "-p", "rlt-native", "--bench", "engine"]),
+        Task::BenchLt(opts) => bench::run(&opts, &lt_version()),
+        Task::BenchLtRun(opts) => bench::measure(&opts),
         Task::FetchNgrams => fetch_ngrams(),
         Task::BuildConfusion { lang, .. } if lang == "en" => {
             run("cargo", &["run", "-p", "rlt-cli", "--", "build-confusion"])
@@ -334,15 +344,7 @@ fn main() -> Result<()> {
         Task::LangStatus { lang } => lang_status(lang.as_deref()),
         Task::LangManifest { lang } => lang_manifest(lang_cfg(&lang)?),
         Task::LangCoherence => lang_coherence(),
-        Task::LangCodes { json } => {
-            let codes: Vec<&str> = rlt_lang::LANGUAGES.iter().map(|c| c.code).collect();
-            if json {
-                println!("{}", serde_json::to_string(&codes)?);
-            } else {
-                println!("{}", codes.join(" "));
-            }
-            Ok(())
-        }
+        Task::LangCodes { json } => lang_codes(json),
         Task::WebManifest { out, langs } => web_manifest(&out, &langs),
         Task::AuditRules { lang } => audit_rules(lang_cfg(&lang)?),
         Task::Coverage { lang } => coverage::run(lang_cfg(&lang)?, &lt_version()),
@@ -757,6 +759,17 @@ fn salient(note: &str) -> &str {
 }
 
 /// The LT release to operate on: `$RLT_LT_VERSION` if set, else the pinned [`LT_VERSION`].
+/// Print every configured language code, space-separated or as a JSON array.
+fn lang_codes(json: bool) -> Result<()> {
+    let codes: Vec<&str> = rlt_lang::LANGUAGES.iter().map(|c| c.code).collect();
+    if json {
+        println!("{}", serde_json::to_string(&codes)?);
+    } else {
+        println!("{}", codes.join(" "));
+    }
+    Ok(())
+}
+
 fn lt_version() -> String {
     std::env::var("RLT_LT_VERSION").unwrap_or_else(|_| LT_VERSION.to_owned())
 }
@@ -2565,7 +2578,7 @@ fn split_triple(line: &str) -> Option<(String, String, String)> {
 }
 
 /// Run an external command, inheriting stdio, failing loudly on non-zero exit.
-fn run(program: &str, args: &[&str]) -> Result<()> {
+pub(crate) fn run(program: &str, args: &[&str]) -> Result<()> {
     println!("$ {program} {}", args.join(" "));
     let status = Command::new(program)
         .args(args)
