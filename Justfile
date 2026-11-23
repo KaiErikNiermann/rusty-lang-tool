@@ -119,7 +119,9 @@ fuzz secs="60" *targets: fuzz-seeds
     [ -n "$targets" ] || targets=$(cargo +nightly fuzz list)
     for t in $targets; do
         echo "=== $t"
-        cargo +nightly fuzz run "$t" -- -max_total_time={{ secs }} -rss_limit_mb=8192
+        # Per-target libFuzzer flags, when a target has them (fuzz/README.md says why).
+        extra=$(cat "args/$t" 2>/dev/null || true)
+        cargo +nightly fuzz run "$t" -- -max_total_time={{ secs }} -rss_limit_mb=8192 $extra
     done
 
 # Write the artifact targets' seed corpora into fuzz/corpus/, cut from the built artifacts

@@ -85,7 +85,10 @@ jobs:
           cargo run -p xtask -- build-lang --lang en
           cargo run -p xtask -- fuzz-seeds
       - name: Fuzz ${{ matrix.target }}
-        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ github.event.inputs.fuzz-seconds || '120' }} -rss_limit_mb=5120
+        # fuzz/args/<target> holds per-target libFuzzer flags (see fuzz/README.md).
+        run: |
+          extra=$(cat fuzz/args/${{ matrix.target }} 2>/dev/null || true)
+          cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ github.event.inputs.fuzz-seconds || '120' }} -rss_limit_mb=5120 $extra
       - name: Upload crash artifacts (if any)
         if: failure()
         uses: actions/upload-artifact@v7

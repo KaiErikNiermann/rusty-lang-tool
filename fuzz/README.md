@@ -69,6 +69,15 @@ Measured on 2026-11-23 (libFuzzer's `cov:` after loading a corpus, unseeded corp
 `ir_rkyv` 11549 vs 19575, `disambig_rkyv` 8915 vs 15570, `confusion_rkyv` 69 vs 15201,
 `tagger_load` 124 vs 366, `morfologik_dict` 164 vs 704, `synth_load` 135 vs 165.
 
+## Per-target flags
+
+`args/<target>` holds extra libFuzzer flags for a target; `just fuzz` and the nightly workflow pass
+them. `tagger_load` runs with `-use_cmp=0`: with comparison tracing on, libFuzzer forges the fst's
+CRC32 within minutes and then hits panics inside the `fst` crate, which decodes nodes without
+bounds checks (fst 0.4.7; its `Fst::new` comment says a malformed fst "will probably panic").
+The tagger rejects an fst that fails its checksum, and a crafted fst with a forged one is
+kept out by the manifest's SHA-256, so those panics are outside what this target tests.
+
 ## Status
 
 Last sweep: all eight targets ran clean — no crashes, panics, or OOMs. The original four
