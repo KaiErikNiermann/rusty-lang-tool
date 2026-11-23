@@ -7,7 +7,7 @@ import type { DiagnosticSource } from "rusty-lang-tool";
 
 let monacoPromise: Promise<typeof Monaco> | null = null;
 
-/** Per-source squiggle/overview colors — kept in sync with tailwind.config.ts tokens. */
+/** Per-source squiggle/overview colors — kept in sync with the source palette in styles/tokens.css. */
 const SOURCE_COLOR: Record<DiagnosticSource, string> = {
   Spelling: "#f14c4c", // VS Code error red — brighter, so it reads on the gray editor background
   Grammar: "#3b9eff",

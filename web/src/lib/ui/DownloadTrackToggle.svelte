@@ -26,7 +26,7 @@
         type="button"
         title={track.hint}
         aria-pressed={current === track.id}
-        class="flex items-center gap-1 rounded px-2.5 py-1 transition
+        class="flex items-center gap-1 rounded-sm px-2.5 py-1 transition
           {current === track.id
           ? 'bg-grammar/15 text-white'
           : 'text-zinc-400 hover:text-zinc-200'}"
@@ -36,7 +36,7 @@
         {track.label}
         {#if track.id === "fast"}
           <span
-            class="rounded-sm bg-statistical/20 px-1 text-[9px] font-semibold uppercase tracking-wide text-statistical"
+            class="rounded-xs bg-statistical/20 px-1 text-[9px] font-semibold uppercase tracking-wide text-statistical"
           >
             beta
           </span>

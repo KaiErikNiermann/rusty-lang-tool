@@ -74,7 +74,7 @@
     type="button"
     class="fixed right-0 top-1/2 z-20 flex -translate-y-1/2 items-center gap-1 rounded-l-md border
       border-r-0 border-white/15 bg-zinc-900/95 py-3 pr-1.5 pl-2 text-xs font-medium text-zinc-200
-      shadow-lg backdrop-blur md:hidden"
+      shadow-lg backdrop-blur-sm md:hidden"
     aria-label="Show findings"
     onclick={() => (open = true)}
   >
@@ -89,7 +89,7 @@
   bind:this={panelEl}
   tabindex="-1"
   aria-label="Findings"
-  class="z-30 flex flex-col overflow-hidden bg-zinc-900/95 backdrop-blur outline-none
+  class="z-30 flex flex-col overflow-hidden bg-zinc-900/95 backdrop-blur-sm outline-hidden
     fixed inset-y-0 right-0 w-[85%] max-w-sm border-l border-white/10 shadow-2xl
     transition-transform duration-300 {open ? 'translate-x-0' : 'translate-x-full'}
     md:static md:h-[60vh] md:max-w-none md:translate-x-0 md:rounded-lg md:border md:border-white/10

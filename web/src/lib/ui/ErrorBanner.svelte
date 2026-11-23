@@ -10,7 +10,7 @@
   <span class="text-spelling">⚠ {message}</span>
   <button
     type="button"
-    class="rounded border border-spelling/50 px-2 py-0.5 text-xs text-spelling hover:bg-spelling/20"
+    class="rounded-sm border border-spelling/50 px-2 py-0.5 text-xs text-spelling hover:bg-spelling/20"
     onclick={onretry}
   >
     Retry

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { sveltekit } from "@sveltejs/kit/vite";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Connect, type Plugin } from "vite";
 
 const ARTIFACTS_DIR = fileURLToPath(new URL("static/artifacts", import.meta.url));
@@ -48,6 +49,7 @@ const base: "" | `/${string}` = process.env.BASE_PATH
 export default defineConfig({
   plugins: [
     rawArtifacts(),
+    tailwindcss(),
     sveltekit({
       preprocess: vitePreprocess(),
       // Fully static (no server). 404 fallback so the SPA route resolves under any path.

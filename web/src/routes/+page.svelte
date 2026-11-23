@@ -215,7 +215,7 @@
       {#if busy}
         <div class="pointer-events-none absolute inset-0 flex items-center justify-center">
           <span
-            class="flex items-center gap-2 rounded-md bg-black/60 px-3 py-1.5 text-xs text-zinc-200 backdrop-blur-sm"
+            class="flex items-center gap-2 rounded-md bg-black/60 px-3 py-1.5 text-xs text-zinc-200 backdrop-blur-xs"
           >
             <span
               class="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white/90"
@@ -241,7 +241,7 @@
       {#if ready}
         {findingCount}
         {findingCount === 1 ? "issue" : "issues"} · open the findings panel, or press
-        <kbd class="rounded bg-white/10 px-1">Ctrl</kbd>+<kbd class="rounded bg-white/10 px-1">.</kbd>
+        <kbd class="rounded-sm bg-white/10 px-1">Ctrl</kbd>+<kbd class="rounded-sm bg-white/10 px-1">.</kbd>
         in the editor
       {:else if !errorMessage}
         Loading the engine…

@@ -1,0 +1,15 @@
+/* The only stylesheet the app imports. Layer order is declared here, so precedence is stated rather
+   than won by selector weight (PC-5). */
+@layer theme, base, components, utilities, overrides;
+
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/400-italic.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "./tokens.css";
+@import "./base.css";
+@import "./demo.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));

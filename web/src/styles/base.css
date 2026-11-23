@@ -1,0 +1,8 @@
+@layer base {
+  /* Tailwind 4's preflight leaves buttons with the default cursor; the demo (written on 3) has them
+     as pointers. */
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
