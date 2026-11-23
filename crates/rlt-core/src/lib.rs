@@ -15,6 +15,8 @@
 
 #![forbid(unsafe_code)]
 
+mod clock;
+mod date_filter;
 mod disambig;
 mod java_regex;
 mod lookaround;
@@ -25,6 +27,9 @@ mod synth;
 #[doc(hidden)]
 pub use spell::fuzz_edits1;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use clock::SystemClock;
+pub use clock::{Clock, Date, FixedClock, Weekday};
 pub use disambig::ConfusionChecker;
 pub use matcher::{Disambiguator, IrMatcher};
 pub use synth::Synthesizer;

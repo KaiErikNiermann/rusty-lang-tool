@@ -23,6 +23,8 @@ use rlt_ir::{
     Suggestion as IrSuggestion, TagAction, TokenPat,
 };
 
+use crate::clock::Clock;
+use crate::date_filter::{CompiledFilter, Matched, Verdict};
 use crate::lookaround::{Groups, TextRegex};
 use crate::synth::CompiledSynth;
 use crate::{Analysis, Diagnostic, GrammarChecker, Source, Span, Suggestion, Synthesizer, Token};
@@ -44,6 +46,8 @@ pub struct IrMatcher {
     regexp_rules: Vec<CompiledRegexpRule>,
     /// The language's word-form generator, if its artifact is present.
     synthesizer: Option<Arc<dyn Synthesizer>>,
+    /// Today's date, for the rules whose filter compares with it (see [`crate::clock`]).
+    clock: Option<Arc<dyn Clock>>,
 }
 
 impl IrMatcher {
@@ -91,7 +95,29 @@ impl IrMatcher {
             general,
             regexp_rules,
             synthesizer,
+            // The operating system's clock where it can be read; wasm has none until the caller
+            // supplies one (`SystemTime::now()` panics there).
+            #[cfg(not(target_arch = "wasm32"))]
+            clock: Some(Arc::new(crate::clock::SystemClock)),
+            #[cfg(target_arch = "wasm32")]
+            clock: None,
         }
+    }
+
+    /// Run without a date: rules whose filter needs it are skipped (what a wasm build does until it
+    /// is given a clock).
+    #[must_use]
+    pub fn without_clock(mut self) -> Self {
+        self.clock = None;
+        self
+    }
+
+    /// Use `clock` for today's date instead of the default (the system clock on native targets, none
+    /// on wasm). A rule whose filter needs the date is skipped while there is no date to read.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = Some(clock);
+        self
     }
 
     /// Compile a rule set from the converter's rkyv artifact bytes.
@@ -147,6 +173,17 @@ impl IrMatcher {
                     if suppressed(rule, tokens, start, end, synth) {
                         continue;
                     }
+                    let verdict = match &rule.filter {
+                        None => Verdict::Keep(Vec::new()),
+                        Some(f) => f.evaluate(&Matched {
+                            tokens,
+                            lasts: last_tokens(&scratch.captures),
+                            today: self.clock.as_ref().and_then(|c| c.today()),
+                        }),
+                    };
+                    if matches!(verdict, Verdict::Reject) {
+                        continue;
+                    }
                     if let Some(d) = render(
                         rule,
                         text,
@@ -155,6 +192,7 @@ impl IrMatcher {
                         end,
                         &scratch.captures,
                         self.synthesizer.as_deref(),
+                        verdict,
                     ) {
                         out.push(d);
                     }
@@ -192,6 +230,8 @@ struct CompiledRule {
     antipatterns: Vec<Vec<Elem>>,
     /// Whether suggestions follow the matched text's case (see [`CaseAdjust`]).
     adjust_case: bool,
+    /// The rule's `<filter>`, run on each match after the antipatterns.
+    filter: Option<CompiledFilter>,
 }
 
 /// A correction template with any `regexp_replace` transforms pre-compiled.
@@ -390,9 +430,24 @@ impl TagMatch {
 /// Compile a rule, or `None` if it cannot be matched faithfully (unsupported construct, no
 /// suggestions, empty pattern, or an uncompilable main regex).
 fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
+    // A `<filter>` we implement runs on the match; any other one makes the rule unmatchable.
+    let mut filter = None;
+    for c in &r.pattern {
+        if let Construct::Opaque { class, args } = c {
+            filter = Some(CompiledFilter::compile(class, args)?);
+        }
+    }
     // Compile suggestions up front (pre-compiling regex transforms); a rule with no renderable
-    // suggestion cannot produce a correction, so skip it.
-    let suggestions = compile_suggestions(&r.suggestions, synthesis)?;
+    // suggestion cannot produce a correction, so skip it, unless its filter makes the suggestions.
+    let suggestions = if r.suggestions.is_empty()
+        && filter
+            .as_ref()
+            .is_some_and(CompiledFilter::supplies_suggestions)
+    {
+        Vec::new()
+    } else {
+        compile_suggestions(&r.suggestions, synthesis)?
+    };
     let mut elements = Vec::new();
     let mut marker_start = None;
     let mut marker = None;
@@ -403,7 +458,8 @@ fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
             Construct::Token(_) | Construct::RefToken(_) | Construct::Or(_) | Construct::And(_) => {
                 elements.push(compile_construct(c)?);
             }
-            // Unsupported/Opaque (and any future construct) can't be matched faithfully — skip.
+            Construct::Opaque { .. } => {} // compiled above
+            // Unsupported (and any future construct) can't be matched faithfully — skip.
             _ => return None,
         }
     }
@@ -425,6 +481,7 @@ fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
         suggestions,
         antipatterns,
         adjust_case: preserves_case(&r.suggestions),
+        filter,
     })
 }
 
@@ -517,6 +574,8 @@ struct CompiledRegexpRule {
     id: String,
     message: String,
     regex: TextRegex,
+    /// `RegexAntiPatternFilter`: matches here that overlap a match of one of these are dropped.
+    anti: Vec<TextRegex>,
     mark: Option<usize>,
     /// Indexed like the IR rule's suggestions; `None` where a template cannot render.
     suggestions: Vec<Option<CompiledSuggestion>>,
@@ -525,6 +584,13 @@ struct CompiledRegexpRule {
 impl CompiledRegexpRule {
     /// Append a diagnostic for each regex match over `text`.
     fn diagnostics(&self, text: &str, out: &mut Vec<Diagnostic>) {
+        // LT's filter drops a match that touches (even at one end) a match of an antipattern.
+        let anti: Vec<(usize, usize)> = self
+            .anti
+            .iter()
+            .flat_map(|re| re.all_captures(text))
+            .filter_map(|g| g.span(0))
+            .collect();
         for caps in self.regex.all_captures(text) {
             let Some((m_start, m_end)) = self
                 .mark
@@ -533,6 +599,10 @@ impl CompiledRegexpRule {
             else {
                 continue;
             };
+            let touches = |at: usize| anti.iter().any(|&(s, e)| s <= at && e >= at);
+            if touches(m_end) || touches(m_start) {
+                continue;
+            }
             let rendered: Vec<Vec<String>> = self
                 .suggestions
                 .iter()
@@ -586,15 +656,40 @@ fn compile_regexp_rule(r: &Rule) -> Option<CompiledRegexpRule> {
         format!("(?i){pattern}")
     };
     let regex = crate::lookaround::compile(&crate::java_regex::translate(&src))?;
+    let anti = regexp_anti_patterns(&r.pattern)?;
     // Capture groups carry no tags, so there is nothing to synthesize from.
     let suggestions = compile_suggestions(&r.suggestions, false)?;
     Some(CompiledRegexpRule {
         id: r.id.clone(),
         message: r.message.clone(),
         regex,
+        anti,
         mark,
         suggestions,
     })
+}
+
+/// The antipatterns of a regexp rule's `RegexAntiPatternFilter` (LT v6.8,
+/// `RegexAntiPatternFilter.java`: `args="antipatterns:p1|p2"`, each a Java regex with no spaces),
+/// empty for a rule without a filter; `None` for a filter this matcher does not implement or a
+/// pattern it cannot compile, which makes the rule unmatchable.
+fn regexp_anti_patterns(pattern: &[Construct]) -> Option<Vec<TextRegex>> {
+    let mut anti = Vec::new();
+    for c in pattern {
+        let Construct::Opaque { class, args } = c else {
+            continue;
+        };
+        if class != "org.languagetool.rules.patterns.RegexAntiPatternFilter" {
+            return None;
+        }
+        let list = args.trim().strip_prefix("antipatterns:")?;
+        for p in list.split('|') {
+            anti.push(crate::lookaround::compile(&crate::java_regex::translate(
+                p,
+            ))?);
+        }
+    }
+    Some(anti)
 }
 
 /// Render a suggestion against regex capture groups (`<match no="N">` / `\N` → group N).
@@ -1236,6 +1331,32 @@ fn is_mixed_case(s: &str) -> bool {
     s.chars().any(char::is_lowercase) && !capitalized && s.chars().any(char::is_uppercase)
 }
 
+/// For a filter: the index of the last token each element matched, running over the elements (see
+/// [`Matched::lasts`]).
+fn last_tokens(captures: &[Option<(usize, usize)>]) -> Vec<Option<usize>> {
+    let mut last = None;
+    captures
+        .iter()
+        .map(|c| {
+            if let Some((_, end)) = c {
+                last = Some(end - 1);
+            }
+            last
+        })
+        .collect()
+}
+
+/// Replace each `(placeholder, value)` of a filter in `text`.
+fn substitute(text: &str, subst: &[(&str, String)]) -> String {
+    subst
+        .iter()
+        .fold(text.to_owned(), |t, (from, to)| t.replace(from, to))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the match, its analysis and the filter's verdict all feed one diagnostic"
+)]
 fn render(
     rule: &CompiledRule,
     text: &str,
@@ -1244,6 +1365,7 @@ fn render(
     end: usize,
     captures: &[Option<(usize, usize)>],
     synthesizer: Option<&dyn Synthesizer>,
+    verdict: Verdict,
 ) -> Option<Diagnostic> {
     let (mtok_start, mtok_end) = marker_token_range(rule.marker, captures, start, end)?;
     let span = Span {
@@ -1258,6 +1380,12 @@ fn render(
         end,
         text.get(span.start..span.end).unwrap_or_default(),
     );
+    // A filter that keeps the match may fill placeholders (`{realYear}`) in its message and
+    // suggestions; one that replaces it brings its own span, suggestions and maybe message.
+    let subst: &[(&str, String)] = match &verdict {
+        Verdict::Keep(subst) => subst,
+        Verdict::Reject | Verdict::Replace(_) => &[],
+    };
     let rendered: Vec<Vec<String>> = rule
         .suggestions
         .iter()
@@ -1265,11 +1393,32 @@ fn render(
             s.as_ref().map_or_else(Vec::new, |s| {
                 render_suggestion(s, text, tokens, captures, synthesizer)
                     .into_iter()
-                    .map(|r| case.apply(r))
+                    .map(|r| case.apply(substitute(&r, subst)))
                     .collect()
             })
         })
         .collect();
+    let message = |subst: &[(&str, String)]| {
+        substitute(
+            &render_message(&rule.message, &rendered, |n| {
+                captured_surface(n, text, tokens, captures)
+            }),
+            subst,
+        )
+    };
+    if let Verdict::Replace(rep) = verdict {
+        if rep.suggestions.is_empty() {
+            return None;
+        }
+        let suggestions = dedup_suggestions(std::iter::once((rep.suggestions.as_slice(), false)));
+        return Some(Diagnostic {
+            span: rep.span,
+            code: rule.id.clone(),
+            message: rep.message.unwrap_or_else(|| message(&rep.subst)),
+            suggestions,
+            source: Source::Grammar,
+        });
+    }
     let suggestions = dedup_suggestions(rendered.iter().zip(&rule.suggestions).map(|(r, t)| {
         (
             r.as_slice(),
@@ -1282,9 +1431,7 @@ fn render(
     Some(Diagnostic {
         span,
         code: rule.id.clone(),
-        message: render_message(&rule.message, &rendered, |n| {
-            captured_surface(n, text, tokens, captures)
-        }),
+        message: message(subst),
         suggestions,
         source: Source::Grammar,
     })
@@ -1746,6 +1893,7 @@ mod tests {
     use rlt_ir::TokenPat;
 
     use super::*;
+    use crate::clock::{Date, FixedClock};
 
     /// Build an analysis by splitting on spaces, with given per-token (tags, lemmas).
     fn analyze(text: &str, tagged: &[(&str, &[&str], &[&str])]) -> Analysis {
@@ -3194,5 +3342,284 @@ mod tests {
         assert_eq!(fixed("Er wiegt 70kg."), ["70 kg"]);
         assert_eq!(fixed("Er wiegt A70kg."), [] as [String; 0]);
         assert_eq!(fixed("Er wiegt 70kgx."), [] as [String; 0]);
+    }
+
+    /// An analysis whose tokens are `pieces`, found in `text` in order (so the gaps are the spaces).
+    fn pieces(text: &str, pieces: &[&str]) -> Analysis {
+        let mut at = 0;
+        let tokens = pieces
+            .iter()
+            .map(|p| {
+                let start = at + text[at..].find(p).expect("piece in text");
+                at = start + p.len();
+                Token {
+                    text: (*p).to_owned(),
+                    span: Span { start, end: at },
+                    tags: vec![],
+                    lemmas: vec![],
+                }
+            })
+            .collect();
+        Analysis { tokens }
+    }
+
+    fn re_token(pattern: &str) -> Construct {
+        Construct::Token(TokenPat {
+            text: Some(pattern.to_owned()),
+            regexp: true,
+            case_sensitive: true,
+            ..Default::default()
+        })
+    }
+
+    fn filtered(
+        class: &str,
+        args: &str,
+        pattern: Vec<Construct>,
+        message: &str,
+        parts: Vec<SugPart>,
+    ) -> Rule {
+        let mut pattern = pattern;
+        pattern.push(Construct::Opaque {
+            class: format!("org.languagetool.rules.de.{class}"),
+            args: args.to_owned(),
+        });
+        Rule {
+            id: class.to_owned(),
+            pattern,
+            antipatterns: vec![],
+            message: message.to_owned(),
+            suggestions: if parts.is_empty() {
+                vec![]
+            } else {
+                vec![IrSuggestion { parts }]
+            },
+        }
+    }
+
+    fn on(y: i32, m: u8, d: u8) -> Arc<dyn Clock> {
+        Arc::new(FixedClock(Date::new(y, m, d).expect("a date")))
+    }
+
+    /// `d.m.yyyy` as the five tokens the German date rules match.
+    fn numeric_date(text: &str) -> Analysis {
+        let parts: Vec<&str> = text.split_inclusive('.').collect();
+        let mut pieces_vec = Vec::new();
+        for part in parts {
+            match part.strip_suffix('.') {
+                Some(n) => {
+                    pieces_vec.push(n);
+                    pieces_vec.push(".");
+                }
+                None => pieces_vec.push(part),
+            }
+        }
+        pieces(text, &pieces_vec)
+    }
+
+    fn date_pattern() -> Vec<Construct> {
+        vec![
+            re_token(r"\d\d?"),
+            lit("."),
+            re_token(r"\d\d?"),
+            lit("."),
+            re_token(r"\d\d\d\d"),
+        ]
+    }
+
+    fn token_part(no: usize) -> SugPart {
+        SugPart::Token {
+            no,
+            case: Case::Keep,
+            transform: None,
+        }
+    }
+
+    #[test]
+    fn future_date_filter_keeps_only_dates_after_today() {
+        let rule = filtered(
+            "FutureDateFilter",
+            r"year:\5 month:\3 day:\1",
+            date_pattern(),
+            "future",
+            vec![SugPart::Text("x".to_owned())],
+        );
+        let matcher = IrMatcher::new(&[rule]).with_clock(on(2026, 11, 23));
+        let hits = |text: &str| matcher.grammar_diagnostics(text, &numeric_date(text)).len();
+        assert_eq!(hits("7.8.2027"), 1);
+        assert_eq!(hits("24.11.2026"), 1);
+        assert_eq!(hits("23.11.2026"), 0, "today is not ahead");
+        assert_eq!(hits("7.8.2025"), 0);
+        assert_eq!(hits("31.2.2030"), 0, "no such date");
+        // With no date to read, the rule does not run.
+        let rule = filtered(
+            "FutureDateFilter",
+            r"year:\5 month:\3 day:\1",
+            date_pattern(),
+            "m",
+            vec![SugPart::Text("x".to_owned())],
+        );
+        let none = IrMatcher::new(&[rule]).without_clock();
+        assert_eq!(
+            none.grammar_diagnostics("7.8.2027", &numeric_date("7.8.2027")),
+            []
+        );
+    }
+
+    #[test]
+    fn new_year_filter_fills_the_real_year_in_january_only() {
+        let parts = vec![
+            token_part(1),
+            SugPart::Text(".".to_owned()),
+            token_part(3),
+            SugPart::Text(".".to_owned()),
+            SugPart::Text("{realYear}".to_owned()),
+        ];
+        let rule = filtered(
+            "NewYearDateFilter",
+            r"year:\5 month:\3 day:\1",
+            date_pattern(),
+            "Meinten Sie {year}?",
+            parts,
+        );
+        let january = IrMatcher::new(std::slice::from_ref(&rule)).with_clock(on(2026, 1, 15));
+        let text = "23.08.2025";
+        let found = january.grammar_diagnostics(text, &numeric_date(text));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].suggestions[0].replacement, "23.08.2026");
+        assert_eq!(found[0].message, "Meinten Sie 2025?");
+        // December of last year is left alone, and so is any other month or year.
+        let december = "23.12.2025";
+        assert_eq!(
+            january.grammar_diagnostics(december, &numeric_date(december)),
+            []
+        );
+        let later = "23.08.2024";
+        assert_eq!(january.grammar_diagnostics(later, &numeric_date(later)), []);
+        let november = IrMatcher::new(&[rule]).with_clock(on(2026, 11, 23));
+        assert_eq!(november.grammar_diagnostics(text, &numeric_date(text)), []);
+    }
+
+    fn weekday_rule() -> Rule {
+        filtered(
+            "DateCheckFilter",
+            "year:7 month:5 day:3 weekDay:1",
+            vec![
+                re_token("Sonntag|So|Samstag|Sa"),
+                lit(","),
+                re_token(r"\d\d?"),
+                lit("."),
+                re_token(r"\d\d?"),
+                lit("."),
+                re_token(r"\d\d\d\d"),
+            ],
+            r"Das Datum \3.\5.\7 fällt nicht auf einen {day}, sondern auf einen {realDay}.",
+            vec![],
+        )
+    }
+
+    /// The diagnostics for `text` cut into words and single punctuation marks.
+    fn weekday_hits(matcher: &IrMatcher, text: &str) -> Vec<Diagnostic> {
+        let mut words: Vec<&str> = Vec::new();
+        let mut from = None;
+        for (i, c) in text.char_indices() {
+            if c.is_alphanumeric() {
+                from.get_or_insert(i);
+                continue;
+            }
+            if let Some(f) = from.take() {
+                words.push(&text[f..i]);
+            }
+            if !c.is_whitespace() {
+                words.push(&text[i..i + c.len_utf8()]);
+            }
+        }
+        if let Some(f) = from {
+            words.push(&text[f..]);
+        }
+        matcher.grammar_diagnostics(text, &pieces(text, &words))
+    }
+
+    #[test]
+    fn date_check_filter_suggests_the_weekday_or_the_day() {
+        // LT's own examples are written for 2014 (its tests run with that year): 23.08.2014 was a
+        // Saturday.
+        let matcher = IrMatcher::new(&[weekday_rule()]).with_clock(on(2014, 6, 1));
+        let found = weekday_hits(&matcher, "Termin: Sonntag, 23.08.2014");
+        assert_eq!(found.len(), 1, "{found:?}");
+        let d = &found[0];
+        assert_eq!(
+            &"Termin: Sonntag, 23.08.2014"[d.span.start..d.span.end],
+            "Sonntag, 23"
+        );
+        assert_eq!(
+            d.message,
+            "Das Datum 23.08.2014 fällt nicht auf einen Sonntag, sondern auf einen Samstag."
+        );
+        let replacements: Vec<&str> = d
+            .suggestions
+            .iter()
+            .map(|s| s.replacement.as_str())
+            .collect();
+        assert_eq!(replacements, ["Samstag, 23", "Sonntag, 24"]);
+        // An abbreviation keeps its form, and gets the dot after it that LT's `adjustSuggestion` adds.
+        let found = weekday_hits(&matcher, "Termin: So, 23.08.2014");
+        let replacements: Vec<&str> = found[0]
+            .suggestions
+            .iter()
+            .map(|s| s.replacement.as_str())
+            .collect();
+        assert_eq!(replacements, ["Samstag, 23", "So., 24"]);
+        // The right weekday, and a date that does not exist, are left alone.
+        assert_eq!(weekday_hits(&matcher, "Termin: Samstag, 23.08.2014"), []);
+        assert_eq!(weekday_hits(&matcher, "Termin: Sa, 33.08.2014"), []);
+    }
+
+    #[test]
+    fn date_check_filter_suggests_the_current_year_when_the_weekday_fits_it() {
+        // 23 August 2026 is a Sunday, so "Sonntag, 23.08.2014" is probably last decade's year.
+        let matcher = IrMatcher::new(&[weekday_rule()]).with_clock(on(2026, 11, 23));
+        let text = "Termin: Sonntag, 23.08.2014";
+        let found = weekday_hits(&matcher, text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(&text[found[0].span.start..found[0].span.end], "2014");
+        assert_eq!(
+            found[0].message,
+            "Dieses Datum stimmt nicht mit dem Tag überein. Meinten Sie \"2026\"?"
+        );
+        assert_eq!(found[0].suggestions[0].replacement, "2026");
+    }
+
+    #[test]
+    fn date_check_filter_without_a_date_to_read_does_not_run() {
+        let matcher = IrMatcher::new(&[weekday_rule()]).without_clock();
+        assert_eq!(weekday_hits(&matcher, "Termin: Sonntag, 23.08.2014"), []);
+    }
+
+    #[test]
+    fn regex_anti_pattern_filter_drops_matches_touching_an_antipattern() {
+        // en CURRENCY: "5-10$" is a range, not a price written wrong.
+        let rule = Rule {
+            id: "CURRENCY".to_owned(),
+            pattern: vec![
+                Construct::Regexp {
+                    pattern: r"([0-9]+)\$".to_owned(),
+                    mark: None,
+                    case_sensitive: true,
+                },
+                Construct::Opaque {
+                    class: "org.languagetool.rules.patterns.RegexAntiPatternFilter".to_owned(),
+                    args: r"antipatterns:[0-9][-–][0-9]{1,10}\$|zzz".to_owned(),
+                },
+            ],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![SugPart::Text("x".to_owned())],
+            }],
+        };
+        let matcher = IrMatcher::new(&[rule]);
+        assert_eq!(hits(&matcher, "I have 5$ for you"), 1);
+        assert_eq!(hits(&matcher, "I have 5-10$ for you"), 0);
     }
 }
