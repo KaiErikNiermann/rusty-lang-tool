@@ -26,6 +26,9 @@ use rlt_ir::{
 use crate::synth::CompiledSynth;
 use crate::{Analysis, Diagnostic, GrammarChecker, Source, Span, Suggestion, Synthesizer, Token};
 
+/// Most failure marks one match attempt may keep (16 MB of `u32`).
+const MAX_MEMO_SLOTS: usize = 1 << 22;
+
 /// Cap for unbounded (`skip="-1"` / `max="-1"`) quantifiers, to bound backtracking.
 const UNBOUNDED_CAP: usize = 64;
 
@@ -933,11 +936,18 @@ fn eq(a: &str, b: &str, case_sensitive: bool) -> bool {
 #[derive(Default)]
 struct MatchScratch {
     captures: Vec<Option<(usize, usize)>>,
-    /// `failed[ei * width + (ti - start)] == stamp` marks a known failure for this attempt.
+    /// `failed[(ei * width + (ti - start)) * first_dim + first_slot] == stamp` marks a known
+    /// failure for this attempt.
     failed: Vec<u32>,
-    /// Whether failures may be remembered: not when a back-reference can see a different first
-    /// token on another path (the first element is optional).
+    /// Whether failures are remembered at all (not when the table would be unreasonably large).
     memoize: bool,
+    /// 1, or `width + 1` when the outcome also depends on the first captured token: a
+    /// back-reference whose first element is optional can see a different first token on another
+    /// path, so the failure is keyed by it too (slot 0: nothing captured yet).
+    first_dim: usize,
+    /// Test hook: remember nothing, to show what the memoization saves.
+    #[cfg(test)]
+    no_memo: bool,
     stamp: u32,
     start: usize,
     width: usize,
@@ -951,14 +961,22 @@ impl MatchScratch {
     fn reset(&mut self, elements: &[Elem], tokens: &[Token], start: usize) {
         self.captures.clear();
         self.captures.resize(elements.len(), None);
-        self.memoize =
-            !(elements.iter().any(|e| e.has_ref) && elements.first().is_some_and(|e| e.min == 0));
         // The furthest token a match can reach: every element at its longest run and skip.
         let reach: usize = elements.iter().map(|e| e.max + e.skip).sum();
         self.start = start;
         self.width = reach.min(tokens.len().saturating_sub(start)) + 1;
-        let needed = elements.len() * self.width;
-        if self.failed.len() < needed {
+        let keyed =
+            elements.iter().any(|e| e.has_ref) && elements.first().is_some_and(|e| e.min == 0);
+        self.first_dim = if keyed { self.width + 1 } else { 1 };
+        let needed = elements.len() * self.width * self.first_dim;
+        // A pattern this wide (never seen in LT's grammars) is matched without memoization
+        // rather than with a table of tens of megabytes.
+        self.memoize = needed <= MAX_MEMO_SLOTS;
+        #[cfg(test)]
+        {
+            self.memoize &= !self.no_memo;
+        }
+        if self.memoize && self.failed.len() < needed {
             self.failed.resize(needed, 0);
         }
         // A new stamp invalidates every earlier mark without clearing the buffer.
@@ -969,9 +987,20 @@ impl MatchScratch {
         }
     }
 
+    /// The failure slot for element `ei` at token `ti`, given what the elements before it captured.
     fn slot(&self, ei: usize, ti: usize) -> Option<usize> {
+        if !self.memoize {
+            return None;
+        }
         let rel = ti.checked_sub(self.start)?;
-        (rel < self.width).then_some(ei * self.width + rel)
+        let first = if self.first_dim == 1 {
+            0
+        } else {
+            let first = self.captures[..ei].iter().flatten().next().map(|c| c.0);
+            first.map_or(0, |f| f - self.start + 1)
+        };
+        (rel < self.width && first < self.first_dim)
+            .then_some((ei * self.width + rel) * self.first_dim + first)
     }
 
     fn known_failure(&self, ei: usize, ti: usize) -> bool {
@@ -980,9 +1009,6 @@ impl MatchScratch {
     }
 
     fn mark_failure(&mut self, ei: usize, ti: usize) {
-        if !self.memoize {
-            return;
-        }
         if let Some(i) = self.slot(ei, ti) {
             self.failed[i] = self.stamp;
         }
@@ -2942,5 +2968,67 @@ mod tests {
             ],
         );
         assert_eq!(matcher.grammar_diagnostics("isst isse", &other), []);
+    }
+
+    /// A back-reference behind an optional first element still gets the bounded work of
+    /// `skip_patterns_do_bounded_work`: failures are remembered per first captured token.
+    #[test]
+    fn back_reference_after_optional_first_element_does_bounded_work() {
+        let skipping = |text: &str| {
+            Construct::Token(TokenPat {
+                text: Some(text.to_owned()),
+                skip: Some(-1),
+                ..Default::default()
+            })
+        };
+        let pattern = vec![
+            Construct::Token(TokenPat {
+                text: Some("a".to_owned()),
+                min: Some(0),
+                ..Default::default()
+            }),
+            skipping("a"),
+            skipping("a"),
+            Construct::RefToken(Box::new(RefToken {
+                token: TokenPat {
+                    text: Some("\\0".to_owned()),
+                    skip: Some(-1),
+                    ..Default::default()
+                },
+                back_ref: BackRef {
+                    no: 0,
+                    case: Case::Keep,
+                    transform: None,
+                    synth: None,
+                },
+            })),
+            lit("z"),
+        ];
+        let elements = compile_elements(&pattern).expect("compiles");
+        let n = 60;
+        let tokens = plain(&vec!["a"; n].join(" ")).tokens;
+        let steps = |no_memo: bool| {
+            let mut scratch = MatchScratch {
+                no_memo,
+                ..Default::default()
+            };
+            for start in 0..n {
+                scratch.reset(&elements, &tokens, start);
+                assert_eq!(
+                    match_elements(&elements, 0, &tokens, start, &mut scratch, None),
+                    None
+                );
+            }
+            scratch.steps
+        };
+        let reach: usize = elements.iter().map(|e| e.max + e.skip).sum();
+        let bound = n * (elements.len() + 1) * (reach + 1) * (UNBOUNDED_CAP + 2) * (n + 1);
+        let (memoized, plain_steps) = (steps(false), steps(true));
+        assert!(memoized <= bound as u64, "{memoized} calls, bound {bound}");
+        // Without remembering failures the work grows with the n^4 ways to place the skips.
+        assert!(
+            plain_steps > 10 * memoized,
+            "{plain_steps} unmemoized vs {memoized} memoized calls"
+        );
     }
 }
