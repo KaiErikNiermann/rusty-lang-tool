@@ -1,0 +1,7 @@
+{
+  // The published build: library sources only, and no Node types, so a Node API used by mistake in
+  // library code fails here rather than in a browser.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": [] },
+  "exclude": ["src/**/*.test.ts", "src/test-support/**"]
+}

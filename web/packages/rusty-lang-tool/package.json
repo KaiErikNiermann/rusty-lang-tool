@@ -1,0 +1,51 @@
+{
+  "name": "rusty-lang-tool",
+  "version": "0.1.0",
+  "description": "LanguageTool's spelling and grammar rules compiled to WebAssembly, checked in a Web Worker",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KaiErikNiermann/rusty-lang-tool.git",
+    "directory": "web/packages/rusty-lang-tool"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./monaco": {
+      "types": "./dist/monaco/index.d.ts",
+      "default": "./dist/monaco/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "wasm": "node scripts/copy-wasm.mjs",
+    "build": "node scripts/copy-wasm.mjs && tsc -p tsconfig.build.json && node scripts/copy-wasm.mjs --dist",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "valibot": "^1.5.0"
+  },
+  "peerDependencies": {
+    "monaco-editor": ">=0.50.0"
+  },
+  "peerDependenciesMeta": {
+    "monaco-editor": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "fast-check": "^4.11.0",
+    "monaco-editor": "^0.57.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  }
+}
