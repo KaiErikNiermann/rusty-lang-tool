@@ -17,6 +17,7 @@
 //! - `fuzz` — run a libFuzzer target via `cargo-fuzz` (thin passthrough; lists targets with no arg).
 
 mod coverage;
+mod fuzz_seeds;
 
 use std::path::Path;
 use std::process::Command;
@@ -190,6 +191,13 @@ enum Task {
         /// Extra arguments forwarded to libFuzzer (after `--`).
         #[arg(last = true)]
         args: Vec<String>,
+    },
+    /// Write seed corpora for the artifact fuzz targets into `fuzz/corpus/`, cut from the built
+    /// artifacts of every language (small real rule, tagger and confusion slices plus matching text).
+    FuzzSeeds {
+        /// Corpus directory (one subdirectory per fuzz target).
+        #[arg(long, default_value = "fuzz/corpus")]
+        out: std::path::PathBuf,
     },
     /// Read-only: dump everything needed to author a `LangConfig` + structural tagset for a language
     /// from the fetched LT checkout (FSA version, .info, dict tag stats, vocalized verdict, candidate
@@ -372,6 +380,7 @@ fn main() -> Result<()> {
             report_only,
         } => adapt_sweep(from.as_deref(), to.as_deref(), force, report_only),
         Task::Fuzz { target, args } => run_fuzz(target.as_deref(), &args),
+        Task::FuzzSeeds { out } => fuzz_seeds::run(&out),
     }
 }
 

@@ -1,19 +1,19 @@
 #![no_main]
 
-use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
-use rlt_core::Analysis;
 
-// The native engine loads its disambiguation artifact (`disambig.rkyv`) from a potentially untrusted
-// source (a URL in the browser). `from_rkyv_bytes` runs rkyv's validated deserialize and then compiles
-// the rules (regex building), so this fuzzes both rejection of malformed archives and rule compilation
-// over hostile-but-structurally-valid ones.
-// A blob that loads is also used, on an arbitrary token analysis read from the front of the input:
-// a target that only loads misses what goes wrong later (the tagger's out-of-range indices, e7b22cd).
+// The disambiguation rules (disambig.rkyv), a downloaded artifact: rejected or loaded, and a loaded
+// set is applied to the real engine's analysis of the text.
+// Input: `[language] text NUL artifact` (rlt_fuzz::split_seeded); `cargo xtask fuzz-seeds` writes
+// seeds that pair small slices of the real artifacts with text that uses them, so mutations start
+// from archives that validate instead of from random bytes rkyv rejects.
 fuzz_target!(|data: &[u8]| {
-    let mut u = Unstructured::new(data);
-    let Ok(mut analysis) = Analysis::arbitrary(&mut u) else { return };
-    if let Ok(disambiguator) = rlt_core::Disambiguator::from_rkyv_bytes(u.take_rest()) {
+    let Some(s) = rlt_fuzz::split_seeded(data) else {
+        return;
+    };
+    if let Ok(disambiguator) = rlt_core::Disambiguator::from_rkyv_bytes(s.blob)
+        && let Some(mut analysis) = rlt_fuzz::analysis(s.lang, &s.text)
+    {
         disambiguator.disambiguate(&mut analysis.tokens);
     }
 });

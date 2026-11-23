@@ -51,19 +51,29 @@ fn engine(idx: usize) -> Option<&'static NativeEngine> {
 pub fn fuzz_analyze(selector: u8, text: &str) {
     static PINNED: OnceLock<Option<usize>> = OnceLock::new();
     let pinned = PINNED.get_or_init(|| {
-        std::env::var("RLT_FUZZ_LANG").ok().and_then(|c| codes().iter().position(|x| *x == c))
+        std::env::var("RLT_FUZZ_LANG")
+            .ok()
+            .and_then(|c| codes().iter().position(|x| *x == c))
     });
     let idx = pinned.unwrap_or((selector as usize) % codes().len());
     let Some(engine) = engine(idx) else { return };
     for token in engine.analyze(text).tokens {
         let (start, end) = (token.span.start, token.span.end);
-        assert!(start <= end && end <= text.len(), "span {start}..{end} OOB (len {})", text.len());
+        assert!(
+            start <= end && end <= text.len(),
+            "span {start}..{end} OOB (len {})",
+            text.len()
+        );
         assert!(
             text.is_char_boundary(start) && text.is_char_boundary(end),
             "span {start}..{end} not on a char boundary",
         );
         // Tagging / normalization / disambiguation never alter a token's surface text.
-        assert_eq!(token.text, text[start..end], "token surface must equal its source span");
+        assert_eq!(
+            token.text,
+            text[start..end],
+            "token surface must equal its source span"
+        );
     }
 }
 
@@ -88,24 +98,75 @@ fn checker(idx: usize) -> Option<&'static rusty_lang_tool::Checker> {
 pub fn fuzz_check(selector: u8, text: &str) {
     static PINNED: OnceLock<Option<usize>> = OnceLock::new();
     let pinned = PINNED.get_or_init(|| {
-        std::env::var("RLT_FUZZ_LANG").ok().and_then(|c| codes().iter().position(|x| *x == c))
+        std::env::var("RLT_FUZZ_LANG")
+            .ok()
+            .and_then(|c| codes().iter().position(|x| *x == c))
     });
     let idx = pinned.unwrap_or((selector as usize) % codes().len());
     let Some(checker) = checker(idx) else { return };
-    let Ok(result) = checker.check(text) else { return };
+    let Ok(result) = checker.check(text) else {
+        return;
+    };
     for d in &result.diagnostics {
         let r = &d.range;
-        assert!(r.start <= r.end && r.end <= text.len(), "range {r:?} outside a text of {}", text.len());
-        assert!(text.is_char_boundary(r.start) && text.is_char_boundary(r.end), "range {r:?} splits a character");
+        assert!(
+            r.start <= r.end && r.end <= text.len(),
+            "range {r:?} outside a text of {}",
+            text.len()
+        );
+        assert!(
+            text.is_char_boundary(r.start) && text.is_char_boundary(r.end),
+            "range {r:?} splits a character"
+        );
     }
     let plan = rusty_lang_tool::plan_fixes(&result.diagnostics);
     for pair in plan.windows(2) {
-        assert!(pair[0].range.end <= pair[1].range.start, "overlapping fixes {pair:?}");
+        assert!(
+            pair[0].range.end <= pair[1].range.start,
+            "overlapping fixes {pair:?}"
+        );
     }
     let fixed = rusty_lang_tool::apply_edits(text, &plan);
-    let (first, last) = (plan.first().map_or(text.len(), |e| e.range.start), plan.last().map_or(0, |e| e.range.end));
-    assert!(fixed.starts_with(&text[..first.min(text.len())]), "text before the first fix changed");
+    let (first, last) = (
+        plan.first().map_or(text.len(), |e| e.range.start),
+        plan.last().map_or(0, |e| e.range.end),
+    );
+    assert!(
+        fixed.starts_with(&text[..first.min(text.len())]),
+        "text before the first fix changed"
+    );
     if last <= text.len() {
-        assert!(fixed.ends_with(&text[last..]), "text after the last fix changed");
+        assert!(
+            fixed.ends_with(&text[last..]),
+            "text after the last fix changed"
+        );
     }
+}
+
+/// One input of an artifact target: `[language byte] text NUL artifact`. The layout `cargo xtask
+/// fuzz-seeds` writes its seeds in, so a seed pairs a small real artifact with text that uses it.
+pub struct Seeded<'a> {
+    /// Index into [`codes`] (the first byte, wrapped).
+    pub lang: usize,
+    /// The text before the first NUL (lossily decoded).
+    pub text: String,
+    /// Everything after the first NUL: the artifact bytes.
+    pub blob: &'a [u8],
+}
+
+/// Split an input into its [`Seeded`] parts; an input with no NUL is all text and no artifact.
+pub fn split_seeded(data: &[u8]) -> Option<Seeded<'_>> {
+    let (&first, rest) = data.split_first()?;
+    let nul = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+    Some(Seeded {
+        lang: usize::from(first) % codes().len(),
+        text: String::from_utf8_lossy(&rest[..nul]).into_owned(),
+        blob: rest.get(nul + 1..).unwrap_or(&[]),
+    })
+}
+
+/// The real engine's analysis of `text` for language `lang` (`None` when it is not built), as input
+/// for a fuzzed grammar, confusion or disambiguation artifact.
+pub fn analysis(lang: usize, text: &str) -> Option<rlt_core::Analysis> {
+    engine(lang).map(|e| e.analyze(text))
 }
