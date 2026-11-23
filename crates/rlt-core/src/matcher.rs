@@ -47,6 +47,11 @@ pub struct IrMatcher {
     /// they require ([`CompiledRule::required`]) → tried at every position, but only in texts
     /// that contain all their required words.
     general_by_word: HashMap<String, Vec<usize>>,
+    /// Per compiled rule, the group of its first-element test (see [`first_test_key`]): rules
+    /// whose first token test is the same share one evaluation per start position.
+    first_group: Vec<Option<usize>>,
+    /// For each first-element group, a rule whose first element is that test.
+    first_reps: Vec<usize>,
     /// Rule-level `<regexp>` rules, matched as a regex over the sentence text.
     regexp_rules: Vec<CompiledRegexpRule>,
     /// The language's word-form generator, if its artifact is present.
@@ -76,6 +81,9 @@ impl IrMatcher {
         let mut by_first_literal: HashMap<String, Vec<usize>> = HashMap::new();
         let mut general = Vec::new();
         let mut general_by_word: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut first_group = Vec::new();
+        let mut first_reps = Vec::new();
+        let mut first_keys: HashMap<String, usize> = HashMap::new();
         let mut regexp_rules = Vec::new();
         for r in rules {
             if r.pattern
@@ -89,6 +97,14 @@ impl IrMatcher {
                 continue;
             };
             let idx = compiled.len();
+            first_group.push(first_test_key(r, &rule).map(|key| {
+                let next = first_reps.len();
+                let g = *first_keys.entry(key).or_insert(next);
+                if g == next {
+                    first_reps.push(idx);
+                }
+                g
+            }));
             match rule.first_literal() {
                 Some(word) => by_first_literal.entry(word).or_default().push(idx),
                 None => match rule.index_clause() {
@@ -107,6 +123,8 @@ impl IrMatcher {
             by_first_literal,
             general,
             general_by_word,
+            first_group,
+            first_reps,
             regexp_rules,
             synthesizer,
             // The operating system's clock where it can be read; wasm has none until the caller
@@ -200,7 +218,11 @@ impl IrMatcher {
         // Reused across every (start, rule) pair so the capture slots and failure marks are not
         // reallocated for each of the thousands of rule attempts per token.
         let mut scratch = MatchScratch::default();
+        let synth = self.synthesizer.as_deref();
+        // Per start position, each first-element test's outcome: 0 not run yet, 1 holds, 2 fails.
+        let mut first_ok = vec![0u8; self.first_reps.len()];
         for (start, key) in lower.iter().enumerate() {
+            first_ok.fill(0);
             let literal = self
                 .by_first_literal
                 .get(key)
@@ -210,8 +232,23 @@ impl IrMatcher {
                 .chain(literal.iter().filter(|ri| possible(ri)))
             {
                 let rule = &self.rules[ri];
+                // A rule whose first element must match here cannot start where its test fails;
+                // the test is run once per start for all rules that share it.
+                if let Some(g) = self.first_group[ri] {
+                    if first_ok[g] == 0 {
+                        let rep = &self.rules[self.first_reps[g]].elements[0];
+                        let ctx = RefCtx { first: None, synth };
+                        first_ok[g] = if rep.matcher.matches(tokens, start, &ctx) {
+                            1
+                        } else {
+                            2
+                        };
+                    }
+                    if first_ok[g] == 2 {
+                        continue;
+                    }
+                }
                 scratch.reset(&rule.elements, tokens, start);
-                let synth = self.synthesizer.as_deref();
                 if let Some(end) =
                     match_elements(&rule.elements, 0, tokens, start, &mut scratch, synth)
                 {
@@ -280,6 +317,29 @@ struct CompiledRule {
     adjust_case: bool,
     /// The rule's `<filter>`, run on each match after the antipatterns.
     filter: Option<CompiledFilter>,
+}
+
+/// A key equal for rules whose first element is the same token test, if that test decides whether
+/// the rule can start at a position: the element must match at least once (`min >= 1`), so a
+/// match starting at `k` needs `tokens[k]` to pass it, and it holds no back-reference, so the
+/// outcome depends on the token alone. The key is the IR construct the element was compiled from
+/// (elements map one to one onto the pattern's `Token`/`RefToken`/`Or`/`And` constructs), which
+/// includes its quantifiers and exceptions.
+fn first_test_key(ir: &Rule, rule: &CompiledRule) -> Option<String> {
+    let first = rule.elements.first()?;
+    if first.min == 0 || first.has_ref {
+        return None;
+    }
+    let construct = ir.pattern.iter().find(|c| {
+        matches!(
+            c,
+            Construct::Token(_) | Construct::RefToken(_) | Construct::Or(_) | Construct::And(_)
+        )
+    })?;
+    match construct {
+        Construct::RefToken(_) => None,
+        c => Some(format!("{c:?}")),
+    }
 }
 
 /// A correction template with any `regexp_replace` transforms pre-compiled.
