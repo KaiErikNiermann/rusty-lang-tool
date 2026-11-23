@@ -23,6 +23,7 @@ use rlt_ir::{
     Suggestion as IrSuggestion, TagAction, TokenPat,
 };
 
+use crate::lookaround::{Groups, TextRegex};
 use crate::synth::CompiledSynth;
 use crate::{Analysis, Diagnostic, GrammarChecker, Source, Span, Suggestion, Synthesizer, Token};
 
@@ -280,7 +281,7 @@ enum TextMatch {
         value: String,
         case_sensitive: bool,
     },
-    Regex(Arc<Regex>),
+    Regex(TextRegex),
     /// The text of another matched token (`<match no>` in a token), known only while matching.
     BackRef(Box<CompiledBackRef>),
 }
@@ -515,7 +516,7 @@ fn compile_token_part(
 struct CompiledRegexpRule {
     id: String,
     message: String,
-    regex: Arc<Regex>,
+    regex: TextRegex,
     mark: Option<usize>,
     /// Indexed like the IR rule's suggestions; `None` where a template cannot render.
     suggestions: Vec<Option<CompiledSuggestion>>,
@@ -524,8 +525,12 @@ struct CompiledRegexpRule {
 impl CompiledRegexpRule {
     /// Append a diagnostic for each regex match over `text`.
     fn diagnostics(&self, text: &str, out: &mut Vec<Diagnostic>) {
-        for caps in self.regex.captures_iter(text) {
-            let Some(m) = self.mark.and_then(|g| caps.get(g)).or_else(|| caps.get(0)) else {
+        for caps in self.regex.all_captures(text) {
+            let Some((m_start, m_end)) = self
+                .mark
+                .and_then(|g| caps.span(g))
+                .or_else(|| caps.span(0))
+            else {
                 continue;
             };
             let rendered: Vec<Vec<String>> = self
@@ -550,12 +555,12 @@ impl CompiledRegexpRule {
             }
             out.push(Diagnostic {
                 span: Span {
-                    start: m.start(),
-                    end: m.end(),
+                    start: m_start,
+                    end: m_end,
                 },
                 code: self.id.clone(),
                 message: render_message(&self.message, &rendered, |n| {
-                    caps.get(n).map(|g| g.as_str().to_owned())
+                    caps.get(n).map(str::to_owned)
                 }),
                 suggestions,
                 source: Source::Grammar,
@@ -580,7 +585,7 @@ fn compile_regexp_rule(r: &Rule) -> Option<CompiledRegexpRule> {
     } else {
         format!("(?i){pattern}")
     };
-    let regex = crate::regex_cache::compile(&crate::java_regex::translate(&src))?;
+    let regex = crate::lookaround::compile(&crate::java_regex::translate(&src))?;
     // Capture groups carry no tags, so there is nothing to synthesize from.
     let suggestions = compile_suggestions(&r.suggestions, false)?;
     Some(CompiledRegexpRule {
@@ -593,13 +598,13 @@ fn compile_regexp_rule(r: &Rule) -> Option<CompiledRegexpRule> {
 }
 
 /// Render a suggestion against regex capture groups (`<match no="N">` / `\N` → group N).
-fn render_regexp_suggestion(sug: &CompiledSuggestion, caps: &regex::Captures) -> Option<String> {
+fn render_regexp_suggestion(sug: &CompiledSuggestion, caps: &Groups<'_>) -> Option<String> {
     let mut out = String::new();
     for part in &sug.parts {
         match part {
             CompiledPart::Text(t) => out.push_str(t),
             CompiledPart::Token { no, case, regex } => {
-                let surface = caps.get(*no)?.as_str();
+                let surface = caps.get(*no)?;
                 let transformed = match regex {
                     Some((re, rep)) => re.replace_all(surface, rep.as_str()).into_owned(),
                     None => surface.to_owned(),
@@ -801,7 +806,7 @@ fn compile_constraint(
     case_sensitive: bool,
 ) -> Option<(Option<TextMatch>, Option<TagMatch>)> {
     let text = match text {
-        Some(s) if regexp => Some(TextMatch::Regex(anchored(s, !case_sensitive)?)),
+        Some(s) if regexp => Some(TextMatch::Regex(anchored_text(s, !case_sensitive)?)),
         Some(s) => Some(TextMatch::Literal {
             value: s.to_owned(),
             case_sensitive,
@@ -821,6 +826,13 @@ fn anchored(pattern: &str, case_insensitive: bool) -> Option<Arc<Regex>> {
     let prefix = if case_insensitive { "(?i)" } else { "" };
     let pattern = crate::java_regex::translate(pattern);
     crate::regex_cache::compile(&format!("{prefix}^(?:{pattern})$"))
+}
+
+/// [`anchored`] for a token's text, which may use look-around (see [`crate::lookaround`]).
+fn anchored_text(pattern: &str, case_insensitive: bool) -> Option<TextRegex> {
+    let prefix = if case_insensitive { "(?i)" } else { "" };
+    let pattern = crate::java_regex::translate(pattern);
+    crate::lookaround::compile(&format!("{prefix}^(?:{pattern})$"))
 }
 
 /// Whether whitespace precedes `tokens[k]` — i.e. there is a gap between this token's start and the
@@ -3126,5 +3138,61 @@ mod tests {
             vec![],
         )]);
         assert_eq!(hits(&middle, "a c"), 1);
+    }
+
+    #[test]
+    fn an_exception_with_look_ahead_is_kept() {
+        // en `<exception postag="JJ.*" regexp="yes">(?!just$).+</exception>`: every word but "just".
+        let token = TokenPat {
+            text: Some("really".to_owned()),
+            exceptions: vec![ExceptionPat {
+                text: Some("(?!just$).+".to_owned()),
+                regexp: true,
+                scope: ExceptionScope::Next,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let rule = ref_rule(vec![Construct::Token(token)], vec![]);
+        let matcher = IrMatcher::new(&[rule]);
+        // The exception holds for any next word except "just", so only "really just" fires.
+        assert_eq!(hits(&matcher, "really just"), 1);
+        assert_eq!(hits(&matcher, "really fine"), 0);
+    }
+
+    #[test]
+    fn a_regexp_rule_may_use_look_behind_and_look_ahead() {
+        // de EINHEIT_LEERZEICHEN in miniature: a number glued to its unit, but not after a letter.
+        let rule = Rule {
+            id: "UNIT".to_owned(),
+            pattern: vec![Construct::Regexp {
+                pattern: "(?<![A-Za-z0-9])([0-9]+)(kg)(?![a-z])".to_owned(),
+                mark: None,
+                case_sensitive: true,
+            }],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![
+                    SugPart::Token {
+                        no: 1,
+                        case: Case::Keep,
+                        transform: None,
+                    },
+                    SugPart::Text(" ".to_owned()),
+                    SugPart::Token {
+                        no: 2,
+                        case: Case::Keep,
+                        transform: None,
+                    },
+                ],
+            }],
+        };
+        let matcher = IrMatcher::new(&[rule]);
+        let analysis = |text: &str| plain(text);
+        let fixed = |text: &str| replacements(&matcher, text, &analysis(text));
+        assert_eq!(fixed("Er wiegt 70kg."), ["70 kg"]);
+        assert_eq!(fixed("Er wiegt A70kg."), [] as [String; 0]);
+        assert_eq!(fixed("Er wiegt 70kgx."), [] as [String; 0]);
     }
 }

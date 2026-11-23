@@ -16,9 +16,16 @@ use std::sync::Arc;
 
 use regex::Regex;
 
+/// The regexes built so far in a [`scoped`] build, by source.
+#[derive(Default)]
+struct Cache {
+    plain: HashMap<String, Option<Arc<Regex>>>,
+    backtracking: HashMap<String, Option<Arc<fancy_regex::Regex>>>,
+}
+
 thread_local! {
     /// Present only while a [`scoped`] build runs on this thread.
-    static CACHE: RefCell<Option<HashMap<String, Option<Arc<Regex>>>>> = const { RefCell::new(None) };
+    static CACHE: RefCell<Option<Cache>> = const { RefCell::new(None) };
 }
 
 /// Empties the cache when dropped, so a build that panics leaves none behind.
@@ -37,7 +44,7 @@ pub(crate) fn scoped<T>(build: impl FnOnce() -> T) -> T {
     if CACHE.with(|c| c.borrow().is_some()) {
         return build();
     }
-    CACHE.with(|c| *c.borrow_mut() = Some(HashMap::new()));
+    CACHE.with(|c| *c.borrow_mut() = Some(Cache::default()));
     let _clear = ClearOnDrop;
     build()
 }
@@ -46,14 +53,37 @@ pub(crate) fn scoped<T>(build: impl FnOnce() -> T) -> T {
 pub(crate) fn compile(src: &str) -> Option<Arc<Regex>> {
     CACHE.with(|c| {
         let mut cache = c.borrow_mut();
-        let Some(map) = cache.as_mut() else {
+        let Some(cache) = cache.as_mut() else {
             return Regex::new(src).ok().map(Arc::new);
         };
-        if let Some(hit) = map.get(src) {
+        if let Some(hit) = cache.plain.get(src) {
             return hit.clone();
         }
         let re = Regex::new(src).ok().map(Arc::new);
-        map.insert(src.to_owned(), re.clone());
+        cache.plain.insert(src.to_owned(), re.clone());
+        re
+    })
+}
+
+/// The look-around engine's regex for `src`, shared with earlier calls inside [`scoped`].
+pub(crate) fn compile_backtracking(src: &str) -> Option<Arc<fancy_regex::Regex>> {
+    let build = || {
+        fancy_regex::RegexBuilder::new(src)
+            .backtrack_limit(crate::lookaround::BACKTRACK_LIMIT)
+            .build()
+            .ok()
+            .map(Arc::new)
+    };
+    CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        let Some(cache) = cache.as_mut() else {
+            return build();
+        };
+        if let Some(hit) = cache.backtracking.get(src) {
+            return hit.clone();
+        }
+        let re = build();
+        cache.backtracking.insert(src.to_owned(), re.clone());
         re
     })
 }

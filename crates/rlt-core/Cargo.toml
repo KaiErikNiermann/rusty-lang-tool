@@ -14,6 +14,8 @@ serde.workspace = true
 thiserror.workspace = true
 # L2 matcher: token text/postag regexes (LT patterns). Pure-Rust, compiles to wasm32.
 regex.workspace = true
+# Look-around (and nothing else) in LT regexes, for the few patterns the `regex` crate cannot read.
+fancy-regex.workspace = true
 # Loading the converter's rkyv rule artifact (error type surfaced by from_rkyv_bytes).
 rkyv.workspace = true
 # Optional: `Arbitrary` impls for Span/Token/Analysis, enabled only by the fuzz crate.

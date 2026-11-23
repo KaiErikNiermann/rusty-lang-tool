@@ -801,6 +801,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fancy-regex"
+version = "0.20.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a2e16b9a584b602f1e0e5e22c30ca0906786088c27500653e432d086def8b53"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1742,6 +1753,7 @@ name = "rlt-core"
 version = "0.0.0"
 dependencies = [
  "arbitrary",
+ "fancy-regex 0.20.2",
  "regex",
  "rkyv",
  "rlt-ir",

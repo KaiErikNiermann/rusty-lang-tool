@@ -17,6 +17,7 @@
 
 mod disambig;
 mod java_regex;
+mod lookaround;
 mod matcher;
 mod regex_cache;
 mod spell;

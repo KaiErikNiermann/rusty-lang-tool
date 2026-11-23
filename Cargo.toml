@@ -39,7 +39,7 @@ serde = { version = "1", features = ["derive"] }
 nlprule = { version = "0.6.4", default-features = false, features = ["regex-fancy"] }
 # Pattern matching (engine)
 regex-automata = "0.4"
-fancy-regex = "0.18"
+fancy-regex = "0.20"
 aho-corasick = "1.1"
 # Dictionaries / FSA
 fst = "0.4"
