@@ -50,8 +50,8 @@ jobs:
       - name: wasm32 compile gate (the Node smoke runs in the engine job, which has artifacts)
         run: cargo build -p rlt-wasm --target wasm32-unknown-unknown
 
-  # Web demo: strict svelte-check + the spanmap unit vectors. Builds the wasm pkg first so the `$wasm`
-  # types resolve; full browser/build + deploy coverage lives in deploy-pages.yml.
+  # Web demo and the rusty-lang-tool package: strict svelte-check, ESLint, the package's unit tests
+  # and a production build. Builds the wasm pkg first, since the package ships it.
   web:
     runs-on: ubuntu-latest
     steps:
@@ -68,9 +68,11 @@ jobs:
       - run: pnpm --prefix web install --frozen-lockfile
       - name: Build the wasm pkg (web target) so `$wasm` types resolve
         run: pnpm --prefix web run wasm
-      - name: svelte-check (strict TS)
+      - name: svelte-check (strict TS; builds the rusty-lang-tool package first)
         run: pnpm --prefix web run check
-      - name: Unit tests (spanmap vectors)
+      - name: ESLint (demo + package; sonarjs, unicorn, security)
+        run: pnpm --prefix web run lint
+      - name: Package tests (the wasm integration tests skip without staged artifacts)
         run: pnpm --prefix web test
       # `vite build` directly (not `pnpm run build`, which would stage artifacts) — a compile-only gate
       # that catches build-time breaks the type-check misses, e.g. a Tailwind/PostCSS major bump.
