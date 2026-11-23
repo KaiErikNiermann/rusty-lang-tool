@@ -297,10 +297,39 @@ trait Fsa {
 /// it) was 111 arcs (German), so this leaves about 4.6 times that.
 pub const MAX_DEPTH: usize = 512;
 
+/// Most arcs a node may have. A deterministic automaton over bytes has at most one arc per byte
+/// value; the bound also caps the sibling walk `target` makes for a target-is-next arc, so a lookup
+/// step costs at most this many reads.
+const MAX_NODE_ARCS: usize = 256;
+
+/// Check that `node`'s arcs fit inside the automaton and number at most [`MAX_NODE_ARCS`]. Done
+/// before anything walks the node, so no walk of it (here or in `target`) is longer than that.
+fn check_node(fsa: &impl Fsa, node: usize) -> Result<()> {
+    let n = fsa.len();
+    let mut arc = node;
+    for _ in 0..MAX_NODE_ARCS {
+        ensure!(
+            fsa.arc_fits(arc),
+            "arc at {arc} runs past the automaton ({n} bytes)"
+        );
+        if fsa.is_last(arc) {
+            return Ok(());
+        }
+        let next = fsa.next_arc(arc);
+        ensure!(
+            next > arc && next < n,
+            "arc at {arc} has no next arc inside the automaton"
+        );
+        arc = next;
+    }
+    bail!("node at {node} has more than {MAX_NODE_ARCS} arcs")
+}
+
 /// Check an automaton before trusting it at run time: every arc reachable from the root lies inside
 /// the bytes, every target is an offset inside them, no path loops back on itself, and no path is
-/// longer than [`MAX_DEPTH`] arcs. After this, a lookup cannot read outside the automaton, loop, or
-/// recurse without bound. One iterative pass; each node is expanded once, using two bytes of memory
+/// longer than [`MAX_DEPTH`] arcs, and no node has more than [`MAX_NODE_ARCS`] arcs. After this, a
+/// lookup cannot read outside the automaton, loop, recurse without bound, or spend more than
+/// `MAX_NODE_ARCS` reads on one step. One iterative pass; each node is expanded once, using two bytes of memory
 /// per automaton byte while it runs.
 ///
 /// Returns the root's height: the longest path, in arcs.
@@ -320,6 +349,7 @@ fn validate(fsa: &impl Fsa) -> Result<u16> {
         root < n,
         "root node {root} lies outside the automaton ({n} bytes)"
     );
+    check_node(fsa, root)?;
     state[root] = OPEN;
     stack.push((root, root, 0));
     while let Some(&(node, arc, mut tallest)) = stack.last() {
@@ -339,6 +369,7 @@ fn validate(fsa: &impl Fsa) -> Result<u16> {
                         stack.len() < MAX_DEPTH,
                         "a path is longer than {MAX_DEPTH} arcs"
                     );
+                    check_node(fsa, target)?;
                     state[target] = OPEN;
                     stack.push((target, target, 0));
                     continue;
@@ -1559,6 +1590,23 @@ mod tests {
             arcs.extend(vint3(if last { 0 } else { 5 + 5 * (k + 1) }));
         }
         cfsa2(&arcs)
+    }
+
+    #[test]
+    fn a_node_with_more_arcs_than_byte_values_is_rejected() {
+        use super::{BIT_FINAL_ARC, BIT_LAST_ARC};
+        // Root at 3 with 300 final arcs (explicit labels, no targets), the last one marked last.
+        let mut arcs = vec![BIT_LAST_ARC, 0, 3];
+        for i in 0..300u16 {
+            let flags = if i == 299 {
+                BIT_LAST_ARC | BIT_FINAL_ARC
+            } else {
+                BIT_FINAL_ARC
+            };
+            arcs.extend([flags, u8::try_from(i % 256).expect("byte"), 0]);
+        }
+        let err = super::Dictionary::new(cfsa2(&arcs), meta()).expect_err("too wide");
+        assert!(err.to_string().contains("more than"), "{err}");
     }
 
     #[test]
