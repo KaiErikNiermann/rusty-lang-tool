@@ -1,0 +1,1 @@
+This page will cover how LanguageTool's XML rules are converted to the intermediate representation, which parts of the rule language the conversion handles, and how a rule is reported when it is not supported.

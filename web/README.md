@@ -1,4 +1,4 @@
-# rlt web demo
+# rlt web demo and docs site
 
 A fully client-side grammar + spell checker: pick a language, the page fetches that language's compiled
 artifacts once (verified + cached locally), and the WASM engine checks your text in a Monaco editor with
@@ -22,6 +22,17 @@ are described in `../docs/web-library.md`.
 - **Root of trust** — `web-artifacts.json` (emitted by `cargo xtask web-manifest`) records the
   SHA-256 and sizes of every compressed artifact. It is baked into the deployed site, next to the
   artifacts copied from the GitHub Release.
+
+## The docs site
+
+The app is also the documentation site: the docs pages are mdsvex Markdown under `src/routes/docs/`,
+the demo is the page at `/demo`, and the landing page is the docs introduction. Every page is listed
+once in `src/lib/nav.ts`, which feeds the sidebar, the previous/next links and the search palette (a
+ninja-keys palette over `/search.json`, built at build time from the nav and the pages' headings). A page's
+title comes from the nav, so a page's Markdown starts with its body; a nav entry with a `task` is a
+stub and shows an under-construction notice naming that task. Styles are Tailwind 4 with the tokens in
+`src/styles/tokens.css`; `pnpm run lint` runs ESLint (with `@eslint/css` over `src/styles/`) and
+stylelint, and `just web-semgrep` runs the principled-CSS semgrep rules over the docs' own markup.
 
 ## Run it locally
 
@@ -71,7 +82,7 @@ the existing manifest is kept.
 | `pnpm run check` | `svelte-check` (strict TS) |
 | `pnpm test` | the package's vitest suite (unit tests; wasm integration tests when artifacts are staged) |
 | `pnpm run lib` | build the package (`tsc` plus the wasm-pack output) |
-| `pnpm run lint` | ESLint over the app and the package |
+| `pnpm run lint` | ESLint over the app, the package and `src/styles/`, then stylelint's token check |
 
 ## CI
 

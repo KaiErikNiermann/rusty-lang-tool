@@ -1,0 +1,1 @@
+This page will cover the oracle and the coverage tool: how each LanguageTool rule example is run through both engines, how the outcomes are classified, and how to read the per-example differences. Related notes are in [docs/adaptability.md](https://github.com/KaiErikNiermann/rusty-lang-tool/blob/master/docs/adaptability.md).

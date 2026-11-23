@@ -1,0 +1,1 @@
+This page will cover the per-language artifact files (grammar blob, tagger, disambiguation, synthesis and others), their formats, how they are compressed and verified, and why a format change re-cuts the release.

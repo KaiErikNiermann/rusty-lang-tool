@@ -5,7 +5,13 @@ import { fileURLToPath } from "node:url";
 
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
+import type { Root } from "hast";
+import { escapeSvelte, mdsvex, type MdsvexOptions } from "mdsvex";
+import rehypeSlug from "rehype-slug";
+import { visit } from "unist-util-visit";
 import { defineConfig, type Connect, type Plugin } from "vite";
+
+import { highlight } from "./highlight.ts";
 
 const ARTIFACTS_DIR = fileURLToPath(new URL("static/artifacts", import.meta.url));
 
@@ -46,17 +52,57 @@ const base: "" | `/${string}` = process.env.BASE_PATH
   ? `/${process.env.BASE_PATH.replace(/^\/+/, "")}`
   : "";
 
+/**
+ * Markdown links are written from the site root (`/docs/using/installing`); this puts the base path in
+ * front, so they work under `/<repo>/` on Pages. The prerender crawl fails the build on any that break.
+ */
+function prefixLinks(tree: Root): void {
+  visit(tree, "element", (node) => {
+    const href = node.properties["href"];
+    if (typeof href === "string" && /^\/(?!\/)/.test(href)) {
+      node.properties["href"] = `${base}${href}`;
+    }
+  });
+}
+
+/**
+ * Puts each table in a box that scrolls sideways on its own, so a table wider than a phone does not
+ * make the whole page scroll. The table keeps `display: table` (and its semantics).
+ */
+function wrapTables(tree: Root): void {
+  visit(tree, "element", (node, index, parent) => {
+    if (!parent || index === undefined || node.tagName !== "table") return;
+    parent.children[index] = {
+      type: "element",
+      tagName: "div",
+      properties: { className: ["table-scroll"] },
+      children: [node],
+    };
+    return "skip";
+  });
+}
+
+const mdsvexOptions: MdsvexOptions = {
+  extensions: [".md"],
+  highlight: {
+    highlighter: async (code, lang) => `{@html \`${escapeSvelte(await highlight(code, lang))}\`}`,
+  },
+  rehypePlugins: [rehypeSlug, () => prefixLinks, () => wrapTables],
+};
+
 export default defineConfig({
   plugins: [
     rawArtifacts(),
     tailwindcss(),
     sveltekit({
-      preprocess: vitePreprocess(),
+      extensions: [".svelte", ".md"],
+      preprocess: [vitePreprocess(), mdsvex(mdsvexOptions)],
       // Fully static (no server). 404 fallback so the SPA route resolves under any path.
-      adapter: adapter({ fallback: "404.html" }),
+      adapter: adapter({ fallback: "404.html", strict: true }),
       paths: { base },
-      // The whole app is client-only (WASM + Monaco are browser-only); see +layout.ts.
-      prerender: { entries: ["*"] },
+      // The docs are prerendered to real HTML and the crawl fails the build on a broken link or
+      // #fragment; the demo route alone is client-only (WASM + Monaco), see routes/demo/+page.ts.
+      prerender: { entries: ["*"], handleHttpError: "fail", handleMissingId: "fail" },
     }),
   ],
   // `rusty-lang-tool` is a workspace package, so Vite serves it as source rather than pre-bundling

@@ -10,6 +10,7 @@
 @import "@fontsource/ibm-plex-mono/400.css";
 @import "./tokens.css";
 @import "./base.css";
+@import "./layout.css";
 @import "./demo.css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));

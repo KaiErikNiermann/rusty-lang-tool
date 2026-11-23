@@ -1,0 +1,1 @@
+This page will cover the `rusty-lang-tool` npm package: `createChecker`, the Monaco binding, hosting the artifacts and the error codes. Until it is written, the package's design is described in [docs/web-library.md](https://github.com/KaiErikNiermann/rusty-lang-tool/blob/master/docs/web-library.md).

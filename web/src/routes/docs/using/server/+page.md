@@ -1,0 +1,1 @@
+This page will cover a network entry point for other languages and LanguageTool clients, if the project adds one, for example an HTTP check endpoint compatible with LanguageTool's, with request limits and input validation. Whether and in what shape is still to be decided.

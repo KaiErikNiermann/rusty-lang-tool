@@ -1,5 +1,5 @@
 /* The demo's own rules: Monaco's body-level overflow container and the per-source squiggle colours.
-   The colours are the source palette in tokens.css, kept in step with SOURCE_COLOR in
+   The colours are the squiggle palette in tokens.css, kept in step with SOURCE_COLOR in
    lib/editor/monaco.ts. */
 
 @layer components {
@@ -9,25 +9,25 @@
     position: absolute;
     inset-block-start: 0;
     inset-inline-start: 0;
-    z-index: 40;
+    z-index: var(--z-editor-widgets);
   }
 
   /* Diagnostic squiggle underlines keyed by source (Monaco draws markers; these tint the inline class
      decorations the editor layer adds for precise per-source color). */
   .rlt-squiggle-spelling {
-    text-decoration: underline wavy var(--rlt-spelling, #f14c4c) 1px;
+    text-decoration: underline wavy var(--color-squiggle-spelling) 1px;
   }
 
   .rlt-squiggle-grammar {
-    text-decoration: underline wavy var(--rlt-grammar, #3b9eff) 1px;
+    text-decoration: underline wavy var(--color-squiggle-grammar) 1px;
   }
 
   .rlt-squiggle-statistical {
-    text-decoration: underline wavy var(--rlt-statistical, #c586c0) 1px;
+    text-decoration: underline wavy var(--color-squiggle-statistical) 1px;
   }
 
   .rlt-squiggle-neural {
-    text-decoration: underline wavy var(--rlt-neural, #4ec9b0) 1px;
+    text-decoration: underline wavy var(--color-squiggle-neural) 1px;
   }
 
   /* The demo is a dark tool whatever the site's theme: a fixed dark stage around it. */

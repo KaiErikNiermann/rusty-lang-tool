@@ -13,6 +13,12 @@
   --color-statistical: #a855f7;
   --color-neural: #10b981;
 
+  /* The editor's squiggle colours, also in SOURCE_COLOR (lib/editor/monaco.ts). */
+  --color-squiggle-spelling: #f14c4c;
+  --color-squiggle-grammar: #3b9eff;
+  --color-squiggle-statistical: #c586c0;
+  --color-squiggle-neural: #4ec9b0;
+
   /* The demo's dark stage, and the Tailwind 3 zinc steps its markup uses (v4's default zinc is a
      different, oklch scale). */
   --color-stage: #0f1115;
@@ -69,6 +75,14 @@
     --code-pad-inline: 0.35em;
     --underline-offset: 0.2em;
 
+    /* One named scale for stacking: the sticky header, the demo's own panels (z-20 and z-30 in its
+       markup), the editor's overflow widgets, the nav drawer, then the search palette on top. */
+    --z-header: 10;
+    --z-editor-widgets: 40;
+    --z-drawer: 45;
+    --z-palette: 50;
+
+    --leading-prose: 1.65;
     --measure: 72ch;
     --header-height: 3.5rem;
     --sidebar-width: 15rem;

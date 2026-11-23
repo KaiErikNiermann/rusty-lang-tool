@@ -1,0 +1,1 @@
+This page will cover the Rust API for native programs: loading a language from a directory or over HTTP and checking text. Today the entry points are the command-line tool and the workspace crates; a stable API is planned. See [docs/native-library.md](https://github.com/KaiErikNiermann/rusty-lang-tool/blob/master/docs/native-library.md) for the current library.
