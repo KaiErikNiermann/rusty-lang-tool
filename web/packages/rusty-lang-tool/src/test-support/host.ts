@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
-import type { Artifact, Manifest } from "../manifest";
+import type { Artifact, Manifest } from "../manifest.js";
 
 export interface FakeFile {
   asset: string;

@@ -3,11 +3,11 @@
 
 import type * as Monaco from "monaco-editor";
 
-import type { Checker } from "../client";
-import { toRltError, type RltError } from "../errors";
-import { planFixes, type TextEdit } from "../fixes";
-import { Store, type Readable } from "../observable";
-import type { CheckResult, Diagnostic, Range } from "../types";
+import type { Checker } from "../client.js";
+import { toRltError, type RltError } from "../errors.js";
+import { planFixes, type TextEdit } from "../fixes.js";
+import { Store, type Readable } from "../observable.js";
+import type { CheckResult, Diagnostic, Range } from "../types.js";
 
 type MonacoApi = typeof Monaco;
 type Model = Monaco.editor.ITextModel;

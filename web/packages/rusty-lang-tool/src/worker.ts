@@ -2,9 +2,9 @@
 // verification, the artifact deserialisation in `with_native*` and every check run here, so a page
 // never freezes on a 100 MB language or a long text.
 
-import { RltError, toRltError } from "./errors";
-import { Engine } from "./engine";
-import type { FromWorker, ToWorker } from "./protocol";
+import { RltError, toRltError } from "./errors.js";
+import { Engine } from "./engine.js";
+import type { FromWorker, ToWorker } from "./protocol.js";
 
 /** The parts of `DedicatedWorkerGlobalScope` used here (the WebWorker lib conflicts with DOM's). */
 interface WorkerScope {

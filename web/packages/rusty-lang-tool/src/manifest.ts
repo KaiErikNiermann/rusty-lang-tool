@@ -3,7 +3,7 @@
 
 import * as v from "valibot";
 
-import { RltError } from "./errors";
+import { RltError } from "./errors.js";
 
 /** Lower-case hex SHA-256. */
 const Sha256 = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/, "expected a hex SHA-256"));

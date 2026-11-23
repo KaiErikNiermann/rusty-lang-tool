@@ -1,10 +1,10 @@
 // Downloads, verifies, decompresses and caches the artifacts one language needs.
 
-import { RltError, isAbort, messageOf, throwIfAborted, toRltError } from "./errors";
-import type { Artifact, LanguageEntry, Manifest, Variant } from "./manifest";
-import type { Emitter, Store } from "./observable";
-import { assetUrl, type ArtifactSource } from "./sources";
-import type { CheckerEvent, LoadState } from "./types";
+import { RltError, isAbort, messageOf, throwIfAborted, toRltError } from "./errors.js";
+import type { Artifact, LanguageEntry, Manifest, Variant } from "./manifest.js";
+import type { Emitter, Store } from "./observable.js";
+import { assetUrl, type ArtifactSource } from "./sources.js";
+import type { CheckerEvent, LoadState } from "./types.js";
 
 /** Which compressed encoding to download. */
 export type Codec = "gzip" | "brotli";

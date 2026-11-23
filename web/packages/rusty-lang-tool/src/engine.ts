@@ -1,14 +1,14 @@
 // The checker itself, on whichever thread runs it: owns the wasm module, the artifact store and a
 // small pool of built checkers. The worker wraps one of these; `worker: false` uses one directly.
 
-import { assertCheckable, RltError, messageOf, throwIfAborted, toRltError } from "./errors";
-import type { LanguageEntry, Manifest } from "./manifest";
-import { Emitter, Store } from "./observable";
-import { toDiagnostics, type EngineDiagnostic } from "./spans";
-import { ArtifactStore, type LanguageBytes } from "./store";
-import type { ArtifactSource } from "./sources";
-import type { CheckResult, CheckerEvent, LayerEvent, LoadPlan, LoadState } from "./types";
-import { loadWasm, type WasmInput, type WasmModule } from "./wasm";
+import { assertCheckable, RltError, messageOf, throwIfAborted, toRltError } from "./errors.js";
+import type { LanguageEntry, Manifest } from "./manifest.js";
+import { Emitter, Store } from "./observable.js";
+import { toDiagnostics, type EngineDiagnostic } from "./spans.js";
+import { ArtifactStore, type LanguageBytes } from "./store.js";
+import type { ArtifactSource } from "./sources.js";
+import type { CheckResult, CheckerEvent, LayerEvent, LoadPlan, LoadState } from "./types.js";
+import { loadWasm, type WasmInput, type WasmModule } from "./wasm.js";
 
 import type { RltChecker } from "./wasm/rlt_wasm.js";
 

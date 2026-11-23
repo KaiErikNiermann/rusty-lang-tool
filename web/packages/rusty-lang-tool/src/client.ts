@@ -1,15 +1,15 @@
 // `createChecker`: the package's entry point. Validates options, fetches the manifest, and starts the
 // engine in a worker (or on this thread), behind one `Checker` interface.
 
-import type { Engine, EngineConfig } from "./engine";
-import { assertCheckable, RltError, isAbort, messageOf, throwIfAborted, toRltError } from "./errors";
-import { languagesOf, parseManifest, type LanguageInfo, type Manifest } from "./manifest";
-import { Emitter, Store, type EventSource, type Readable } from "./observable";
-import type { FromWorker, ToWorker, WorkerConfig } from "./protocol";
-import { absolute, normalizeSources, type ArtifactSource } from "./sources";
-import { detectSupport } from "./support";
-import { TRACKS, type CheckResult, type CheckerEvent, type LayerEvent, type LoadPlan, type LoadState, type Track } from "./types";
-import type { WasmInput } from "./wasm";
+import type { Engine, EngineConfig } from "./engine.js";
+import { assertCheckable, RltError, isAbort, messageOf, throwIfAborted, toRltError } from "./errors.js";
+import { languagesOf, parseManifest, type LanguageInfo, type Manifest } from "./manifest.js";
+import { Emitter, Store, type EventSource, type Readable } from "./observable.js";
+import type { FromWorker, ToWorker, WorkerConfig } from "./protocol.js";
+import { absolute, normalizeSources, type ArtifactSource } from "./sources.js";
+import { detectSupport } from "./support.js";
+import { TRACKS, type CheckResult, type CheckerEvent, type LayerEvent, type LoadPlan, type LoadState, type Track } from "./types.js";
+import type { WasmInput } from "./wasm.js";
 
 /** Options of {@link createChecker}. `docs/web-library.md` has the full table. */
 export interface CheckerOptions {
@@ -152,7 +152,7 @@ class InlineTransport implements Transport {
   async init(): Promise<void> {
     // Loaded on demand, so a page that runs the checker in a worker keeps the engine (and the wasm
     // asset it references) out of its main bundle.
-    const { Engine } = await import("./engine");
+    const { Engine } = await import("./engine.js");
     this.engine = await Engine.create(this.config);
     this.engine.state.subscribe((s) => this.state.set(s));
     this.engine.events.subscribe((e) => this.events.emit(e));

@@ -1,20 +1,20 @@
 // Public surface of `rusty-lang-tool`. Editor-specific bindings live in subpath entries
 // (`rusty-lang-tool/monaco`), so this entry never imports an editor.
 
-export { createChecker } from "./client";
-export type { Checker, CheckerOptions, CheckOptions, LoadOptions } from "./client";
-export { ERROR_CODES, RltError } from "./errors";
-export type { ErrorCode } from "./errors";
-export { applyEdits, planFixes } from "./fixes";
-export type { TextEdit } from "./fixes";
-export { languagesOf, parseManifest } from "./manifest";
-export type { Artifact, LanguageEntry, LanguageInfo, Layer, Manifest, Variant } from "./manifest";
-export type { EventSource, Readable } from "./observable";
-export type { ArtifactSource } from "./sources";
-export { byteRangeToUtf16, byteToUtf16 } from "./spans";
-export { detectSupport } from "./support";
-export type { Feature, SupportReport } from "./support";
-export { TRACKS } from "./types";
+export { createChecker } from "./client.js";
+export type { Checker, CheckerOptions, CheckOptions, LoadOptions } from "./client.js";
+export { ERROR_CODES, RltError } from "./errors.js";
+export type { ErrorCode } from "./errors.js";
+export { applyEdits, planFixes } from "./fixes.js";
+export type { TextEdit } from "./fixes.js";
+export { languagesOf, parseManifest } from "./manifest.js";
+export type { Artifact, LanguageEntry, LanguageInfo, Layer, Manifest, Variant } from "./manifest.js";
+export type { EventSource, Readable } from "./observable.js";
+export type { ArtifactSource } from "./sources.js";
+export { byteRangeToUtf16, byteToUtf16 } from "./spans.js";
+export { detectSupport } from "./support.js";
+export type { Feature, SupportReport } from "./support.js";
+export { TRACKS } from "./types.js";
 export type {
   CheckerEvent,
   CheckResult,
@@ -26,5 +26,5 @@ export type {
   Range,
   Suggestion,
   Track,
-} from "./types";
-export type { WasmInput } from "./wasm";
+} from "./types.js";
+export type { WasmInput } from "./wasm.js";

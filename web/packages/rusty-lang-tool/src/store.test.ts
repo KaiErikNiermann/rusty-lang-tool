@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { RltError } from "./errors";
-import { Emitter, Store } from "./observable";
-import { ArtifactStore } from "./store";
-import { fakeFetch, fakeManifest, type Behaviour } from "./test-support/host";
-import type { CheckerEvent, LoadState } from "./types";
+import { RltError } from "./errors.js";
+import { Emitter, Store } from "./observable.js";
+import { ArtifactStore } from "./store.js";
+import { fakeFetch, fakeManifest, type Behaviour } from "./test-support/host.js";
+import type { CheckerEvent, LoadState } from "./types.js";
 
 function makeStore(pick: (url: URL) => Behaviour) {
   const sources = ["https://a.test/", "https://b.test/"];

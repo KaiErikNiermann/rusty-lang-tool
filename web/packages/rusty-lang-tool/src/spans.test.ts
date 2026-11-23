@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { byteRangeToUtf16, byteToUtf16, toDiagnostics } from "./spans";
+import { byteRangeToUtf16, byteToUtf16, toDiagnostics } from "./spans.js";
 
 const enc = new TextEncoder();
 const bytes = (s: string) => enc.encode(s).length;

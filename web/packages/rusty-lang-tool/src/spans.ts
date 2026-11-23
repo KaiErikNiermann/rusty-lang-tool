@@ -3,7 +3,7 @@
 // non-ASCII input, which for a German, Russian or Arabic checker is the normal case. Every engine span
 // goes through this module once, in `toDiagnostics`.
 
-import type { Diagnostic, DiagnosticSource, Range, Suggestion } from "./types";
+import type { Diagnostic, DiagnosticSource, Range, Suggestion } from "./types.js";
 
 /** Bytes a Unicode scalar takes in UTF-8. */
 function utf8Len(codePoint: number): number {

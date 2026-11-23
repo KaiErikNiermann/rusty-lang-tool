@@ -1,5 +1,5 @@
-import type { ErrorCode } from "./errors";
-import type { Layer } from "./manifest";
+import type { ErrorCode } from "./errors.js";
+import type { Layer } from "./manifest.js";
 
 /** Half-open `[start, end)` range. */
 export interface Range {

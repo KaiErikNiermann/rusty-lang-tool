@@ -1,4 +1,4 @@
-import type { Diagnostic } from "./types";
+import type { Diagnostic } from "./types.js";
 
 /** Replace UTF-16 `[start, end)` of a text with `text`. */
 export interface TextEdit {

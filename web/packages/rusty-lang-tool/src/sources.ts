@@ -1,7 +1,7 @@
 // Where artifacts are downloaded from. A source is a string so that it can be sent to the worker:
 // either a base URL the asset name is appended to, or a template with an `{asset}` placeholder.
 
-import { RltError } from "./errors";
+import { RltError } from "./errors.js";
 
 /** A base URL (`https://host/rlt/`) or a URL template containing `{asset}`. */
 // A named alias on purpose: it is exported and documents what the strings mean in the public API.

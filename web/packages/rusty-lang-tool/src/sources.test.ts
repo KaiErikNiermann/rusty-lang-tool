@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { assetUrl, normalizeSources } from "./sources";
+import { assetUrl, normalizeSources } from "./sources.js";
 
 describe("assetUrl", () => {
   it("appends to a base URL with or without a trailing slash", () => {

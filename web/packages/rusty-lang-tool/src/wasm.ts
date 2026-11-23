@@ -1,4 +1,4 @@
-import { RltError, messageOf } from "./errors";
+import { RltError, messageOf } from "./errors.js";
 import type * as Glue from "./wasm/rlt_wasm.js";
 
 /** Where to load `rlt_wasm_bg.wasm` from: a URL, or its bytes / compiled module. */

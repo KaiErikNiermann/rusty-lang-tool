@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { RltError } from "./errors";
-import { languagesOf, parseManifest } from "./manifest";
+import { RltError } from "./errors.js";
+import { languagesOf, parseManifest } from "./manifest.js";
 
 const sha = (c: string) => c.repeat(64);
 

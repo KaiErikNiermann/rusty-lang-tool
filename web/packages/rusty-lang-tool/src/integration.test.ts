@@ -7,10 +7,10 @@ import { fileURLToPath } from "node:url";
 import fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { createChecker, type Checker } from "./client";
-import { RltError } from "./errors";
-import type { Manifest } from "./manifest";
-import type { CheckerEvent, LayerEvent } from "./types";
+import { createChecker, type Checker } from "./client.js";
+import { RltError } from "./errors.js";
+import type { Manifest } from "./manifest.js";
+import type { CheckerEvent, LayerEvent } from "./types.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const staticDir = path.resolve(here, "../../../static");

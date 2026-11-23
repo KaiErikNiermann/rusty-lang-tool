@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { applyEdits, planFixes } from "./fixes";
-import type { Diagnostic } from "./types";
+import { applyEdits, planFixes } from "./fixes.js";
+import type { Diagnostic } from "./types.js";
 
 const diag = (start: number, end: number, ...replacements: string[]): Diagnostic => ({
   range: { start, end },

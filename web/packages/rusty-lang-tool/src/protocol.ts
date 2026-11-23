@@ -1,6 +1,6 @@
-import type { SerializedError } from "./errors";
-import type { EngineConfig } from "./engine";
-import type { CheckResult, CheckerEvent, LayerEvent, LoadPlan, LoadState } from "./types";
+import type { SerializedError } from "./errors.js";
+import type { EngineConfig } from "./engine.js";
+import type { CheckResult, CheckerEvent, LayerEvent, LoadPlan, LoadState } from "./types.js";
 
 /** The engine configuration as sent to the worker: without the callbacks a worker cannot receive. */
 export type WorkerConfig = Omit<EngineConfig, "fetch" | "backoffMs">;
