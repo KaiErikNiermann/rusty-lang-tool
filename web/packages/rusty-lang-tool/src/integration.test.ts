@@ -2,7 +2,6 @@
 // the demo (`web/static/`, written by `pnpm --prefix web run stage`). Skipped when they are absent.
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -12,26 +11,14 @@ import { inline } from "./inline.js";
 import { RltError } from "./errors.js";
 import type { Manifest } from "./manifest.js";
 import type { CheckerEvent, LayerEvent } from "./types.js";
+import { HOST, STATIC_DIR, stagedFetch, WASM_PATH } from "./test-support/staged.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const staticDir = path.resolve(here, "../../../static");
+const staticDir = STATIC_DIR;
 const manifestPath = path.join(staticDir, "web-artifacts.json");
-const wasmPath = path.join(here, "wasm/rlt_wasm_bg.wasm");
+const wasmPath = WASM_PATH;
 const staged = existsSync(manifestPath) && existsSync(path.join(staticDir, "artifacts/en-tagger.rkyv.gz")) && existsSync(wasmPath);
 
-const HOST = "https://artifacts.test/";
-
-/** Serves `web/static/artifacts/` for HOST, with optional per-asset overrides. */
-function fileFetch(override: (asset: string, body: Uint8Array) => Uint8Array | null = (_a, b) => b): typeof fetch {
-  return (async (input: RequestInfo | URL) => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    const asset = url.pathname.split("/").pop() ?? "";
-    const file = path.join(staticDir, "artifacts", asset);
-    if (!url.href.startsWith(HOST) || !existsSync(file)) return new Response("missing", { status: 404 });
-    const body = override(asset, new Uint8Array(readFileSync(file)));
-    return body ? new Response(new Uint8Array(body)) : new Response("gone", { status: 503 });
-  }) as typeof fetch;
-}
+const fileFetch = (override?: (asset: string, body: Uint8Array) => Uint8Array | null) => stagedFetch(HOST, override);
 
 const manifest = (): Manifest => JSON.parse(readFileSync(manifestPath, "utf8")) as Manifest;
 
@@ -174,4 +161,151 @@ describe.skipIf(!staged)("failures on the staged English artifacts", () => {
   it("rejects a custom fetch with a worker", async () => {
     expect(await failureCode(start({ worker: "auto" }))).toBe("invalid-options");
   });
+});
+
+/** Languages whose artifacts are all staged, so they can be loaded here. */
+function stagedLanguages(): string[] {
+  if (!staged) return [];
+  const m = manifest();
+  return Object.entries(m.languages)
+    .filter(([, l]) =>
+      Object.values(l.files).every((f) => existsSync(path.join(staticDir, "artifacts", f.gzip.asset))),
+    )
+    .map(([code]) => code);
+}
+
+describe.skipIf(!staged).each(stagedLanguages())("random text in %s", (code) => {
+  it("checks every input without throwing and returns ranges valid for it", async () => {
+    const c = await start({ languages: [code] });
+    await c.load(code);
+    const enc = new TextEncoder();
+    await fc.assert(
+      fc.asyncProperty(fc.string({ unit: "grapheme", maxLength: 120 }), async (text) => {
+        // Any throw here is a bug: valid text under the limit must always check.
+        const result = await c.check(text);
+        for (const d of result.diagnostics) {
+          expect(d.range.start).toBeGreaterThanOrEqual(0);
+          expect(d.range.start).toBeLessThanOrEqual(d.range.end);
+          expect(d.range.end).toBeLessThanOrEqual(text.length);
+          const before = enc.encode(text.slice(0, d.range.start)).length;
+          const inside = enc.encode(text.slice(d.range.start, d.range.end)).length;
+          expect(d.byteRange).toEqual({ start: before, end: before + inside });
+        }
+      }),
+      { numRuns: 200 },
+    );
+    c.dispose();
+  }, 120_000);
+});
+
+describe.skipIf(!staged)("input validation", () => {
+  it.each([
+    ["an empty source list", { sources: [] }],
+    ["a zero maxLiveCheckers", { maxLiveCheckers: 0 }],
+    ["a fractional attempts", { attempts: 1.5 }],
+    ["a negative maxTextLength", { maxTextLength: -1 }],
+    ["an unknown track", { track: "slow" as "fast" }],
+    ["an unparseable source", { sources: ["http://[bad"] }],
+    ["a custom fetch with a worker", { worker: "auto" as const }],
+    ["an empty manifest URL list", { manifest: [] }],
+  ])("rejects %s with invalid-options", async (_name, extra) => {
+    expect(await failureCode(start(extra))).toBe("invalid-options");
+  });
+
+  it("rejects an allow-list naming a language the manifest lacks", async () => {
+    expect(await failureCode(start({ languages: ["en", "xx"] }))).toBe("unknown-language");
+  });
+
+  it("rejects a non-string text", async () => {
+    const c = await start();
+    expect(await failureCode(c.check(42 as unknown as string))).toBe("check-failed");
+    c.dispose();
+  });
+});
+
+/** A file fetch that waits `ms` per request, honouring the request's abort signal, and logs requests. */
+function slowFetch(ms: number, log: string[]): typeof fetch {
+  const inner = fileFetch();
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    log.push(String(input instanceof Request ? input.url : input));
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(resolve, ms);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(t);
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+    return inner(input, init);
+  }) as typeof fetch;
+}
+
+describe.skipIf(!staged)("cancellation and lifecycle", () => {
+  it("rejects an aborted load with aborted and stops requesting files", async () => {
+    const log: string[] = [];
+    const c = await start({ fetch: slowFetch(200, log) });
+    const ctl = new AbortController();
+    const load = c.load("en", { signal: ctl.signal });
+    setTimeout(() => ctl.abort(), 50);
+    expect(await failureCode(load)).toBe("aborted");
+    const seen = log.length;
+    await new Promise((r) => setTimeout(r, 500));
+    expect(log).toHaveLength(seen);
+    expect(c.state.get().kind).not.toBe("error");
+    c.dispose();
+  });
+
+  it("lets a newer load replace an older one", async () => {
+    const log: string[] = [];
+    const c = await start({ fetch: slowFetch(100, log) });
+    const first = c.load("en");
+    const second = c.load("en");
+    expect(await failureCode(first)).toBe("aborted");
+    await second;
+    expect(c.language).toBe("en");
+    c.dispose();
+  }, 60_000);
+
+  it("does not reuse a staged load that stopped partway as a finished one", async () => {
+    const c = await start({ track: "fast" });
+    const ctl = new AbortController();
+    const layers: string[] = [];
+    const partial = c.load("en", {
+      signal: ctl.signal,
+      onLayer: (l) => {
+        layers.push(l);
+        if (l === "spelling") ctl.abort();
+      },
+    });
+    expect(await failureCode(partial)).toBe("aborted");
+    expect(layers).toEqual(["spelling"]);
+    const again: string[] = [];
+    await c.load("en", { onLayer: (l) => void again.push(l) });
+    expect(again).toEqual(["spelling", "grammar", "confusion"]);
+    // Now complete, so a third load comes from the pool.
+    const pooled: string[] = [];
+    await c.load("en", { onLayer: (l) => void pooled.push(l) });
+    expect(pooled).toEqual(["all"]);
+    c.dispose();
+  }, 60_000);
+
+  it("rejects a load in progress with disposed, and later calls too", async () => {
+    const c = await start({ fetch: slowFetch(100, []) });
+    const load = c.load("en");
+    c.dispose();
+    expect(await failureCode(load)).toBe("disposed");
+    expect(await failureCode(c.load("en"))).toBe("disposed");
+  });
+
+  it("evicts and downloads again once before giving up on an artifact the engine rejects", async () => {
+    const m = manifest();
+    const en = m.languages.en;
+    if (!en) throw new Error("staged manifest has no en");
+    en.files["grammar.rkyv"] = en.files["tagger.rkyv"];
+    const log: string[] = [];
+    const c = await start({ manifest: m, fetch: slowFetch(0, log) });
+    expect(await failureCode(c.load("en"))).toBe("artifact-invalid");
+    // segment.srx is fetched once per build: the first build and the one retry.
+    expect(log.filter((u) => u.endsWith("/segment.srx.gz"))).toHaveLength(2);
+    c.dispose();
+  }, 60_000);
 });
