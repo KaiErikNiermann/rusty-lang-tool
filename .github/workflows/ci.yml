@@ -129,6 +129,8 @@ jobs:
           pnpm --prefix web run stage en
       - name: Web package — Node tests, including the wasm integration tests
         run: pnpm --prefix web test
+      - name: Native library — tests on the same staged artifacts (directory, HTTP, brotli, property tests)
+        run: cargo test -p rusty-lang-tool
       - name: Web package — browser tests (Chromium, Firefox, WebKit; Vite and webpack builds)
         run: |
           pnpm --prefix web/packages/rusty-lang-tool exec playwright install --with-deps chromium firefox webkit
