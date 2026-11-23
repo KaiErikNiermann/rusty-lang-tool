@@ -20,6 +20,13 @@ else
     echo "  skipped: no poetry env — run \`just semgrep-setup\` to enable this gate"
 fi
 
+echo "[pre-push] jscpd (duplication threshold in .jscpd.json)"
+if command -v jscpd >/dev/null 2>&1; then
+    jscpd --config .jscpd.json --silent
+else
+    echo "  skipped: jscpd not installed (pnpm add -g jscpd)"
+fi
+
 echo "[pre-push] cargo test"
 cargo test --workspace
 

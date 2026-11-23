@@ -57,8 +57,12 @@ semgrep-setup:
 web-lint:
     cd web && pnpm install --frozen-lockfile && pnpm run lint
 
-# The blocking gate mirrored from CI / pre-push (clippy + semgrep + coherence + tests)
-check: clippy semgrep semgrep-test coherence test
+# Duplicated code past the threshold in .jscpd.json (1.59% on 2026-11-23; the gate fails above 2%)
+dup:
+    jscpd --config .jscpd.json --silent
+
+# The blocking gate mirrored from CI / pre-push (clippy + semgrep + duplication + coherence + tests)
+check: clippy semgrep semgrep-test dup coherence test
 
 # --- LanguageTool data & artifacts ---
 

@@ -1,0 +1,16 @@
+{
+  "path": ["crates", "xtask/src", "web/src", "web/packages/rusty-lang-tool/src", "examples/xilem-checker/src"],
+  "format": ["rust", "typescript", "javascript"],
+  "minTokens": 60,
+  "threshold": 2,
+  "ignore": [
+    "**/target/**",
+    "**/node_modules/**",
+    "**/dist/**",
+    "web/packages/rusty-lang-tool/src/wasm/**",
+    "crates/rlt-convert/src/lt_schema.rs"
+  ],
+  "reporters": ["console"],
+  "absolute": false,
+  "gitignore": true
+}
