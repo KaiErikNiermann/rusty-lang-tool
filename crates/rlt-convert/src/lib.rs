@@ -23,11 +23,15 @@ pub use disambig::{
 };
 pub use rlt_morfologik::{DictMeta, Encoder, parse_info, read_triples};
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
-use rlt_ir::{Case, Construct, ExceptionPat, ExceptionScope, Rule, SugPart, Suggestion, TokenPat};
+use rlt_ir::{
+    BackRef, BackRefSynth, Case, Construct, ExceptionPat, ExceptionScope, RefToken, Rule, SugPart,
+    Suggestion, TokenPat,
+};
 use xsd_parser_types::quick_xml::{DeserializeSync, SliceReader, XmlReader};
 
 use lt_schema::{pattern, rules};
@@ -929,23 +933,52 @@ fn push_phraseref(idref: &str, out: &mut Vec<Construct>, phrases: &Phrases) {
 }
 
 /// Push a `<token>` as a construct. A token containing a `<match>` child is a back-reference
-/// matcher (its value depends on another captured token) we can't faithfully match, so it becomes
-/// `Unsupported` — which makes the enclosing rule skip rather than match too loosely.
+/// matcher (its text depends on another matched token, see [`BackRef`]); one this lowering cannot
+/// express (several `<match>`es, `setpos`) becomes `Unsupported`, which makes the enclosing rule
+/// skip rather than match too loosely.
 fn push_token(t: &pattern::TokenElementType, out: &mut Vec<Construct>, case_sensitive: bool) {
-    if token_has_match(t) {
-        out.push(Construct::Unsupported {
+    let token = lower_token(t, case_sensitive);
+    out.push(match (token_has_match(t), token_back_ref(t)) {
+        (false, _) => Construct::Token(token),
+        (true, Some(back_ref)) => Construct::RefToken(Box::new(RefToken { token, back_ref })),
+        (true, None) => Construct::Unsupported {
             kind: "token-match".to_owned(),
-        });
-    } else {
-        out.push(Construct::Token(lower_token(t, case_sensitive)));
-    }
+        },
+    });
 }
 
-/// Whether a `<token>` carries a `<match>` back-reference child (which we cannot match faithfully).
+/// Whether a `<token>` carries a `<match>` back-reference child.
 fn token_has_match(t: &pattern::TokenElementType) -> bool {
     t.content
         .iter()
         .any(|c| matches!(c, pattern::TokenElementTypeContent::Match(_)))
+}
+
+/// The back-reference of a `<token>`'s single `<match no="N"/>` child, or `None` if it has none or
+/// one we cannot lower: more than one (LT keeps only the last, `XMLRuleHandler.tokenReference`) or
+/// `setpos="yes"` (it replaces the token's POS test, `PatternToken.doCompile`).
+fn token_back_ref(t: &pattern::TokenElementType) -> Option<BackRef> {
+    let mut matches = t.content.iter().filter_map(|c| match c {
+        pattern::TokenElementTypeContent::Match(m) => Some(&m.value),
+        pattern::TokenElementTypeContent::Exception(_) => None,
+    });
+    let m = matches.next().filter(|_| matches.next().is_none())?;
+    if is_yes(&m.setpos) {
+        return None;
+    }
+    Some(BackRef {
+        no: m.no,
+        case: map_case(m.case_conversion.as_ref()),
+        transform: match (m.regexp_match.as_ref(), m.regexp_replace.as_ref()) {
+            (Some(rm), Some(rr)) => Some((rm.clone(), rr.clone())),
+            _ => None,
+        },
+        synth: m.postag.as_ref().map(|postag| BackRefSynth {
+            postag: postag.clone(),
+            postag_regexp: is_yes(&m.postag_regexp),
+            postag_replace: m.postag_replace.clone(),
+        }),
+    })
 }
 
 /// Push an `<or>` as `Construct::Or` (alternatives), or `Unsupported` if any alternative is not a
@@ -1051,6 +1084,9 @@ fn space_before(s: &pattern::TokenSpacebeforeType) -> Option<bool> {
 /// `<exception>`/`<match>` (`<token><exception …>…</exception>hell</token>`) — the latter lands in the
 /// child's `Mixed::text_after`, not `text_before`. Missing it silently turns the token into a wildcard
 /// (it then matches any word), so gather every text fragment of the element, ignoring child contents.
+///
+/// A `<match no="N"/>` child stands for the text `\N`, in document order, as LT builds the token's
+/// string (`XMLRuleHandler.setMatchElement` appends `\` and the number to `elements`).
 fn token_literal(t: &pattern::TokenElementType) -> Option<String> {
     let mut text = t
         .text_before
@@ -1060,7 +1096,10 @@ fn token_literal(t: &pattern::TokenElementType) -> Option<String> {
     for c in &t.content {
         let tail = match c {
             pattern::TokenElementTypeContent::Exception(e) => e.text_after.as_ref(),
-            pattern::TokenElementTypeContent::Match(m) => m.text_after.as_ref(),
+            pattern::TokenElementTypeContent::Match(m) => {
+                let _ = write!(text, "\\{}", m.value.no);
+                m.text_after.as_ref()
+            }
         };
         if let Some(tail) = tail {
             text.push_str(&tail.0);
@@ -1453,6 +1492,44 @@ mod tests {
         let rules = super::lower_document(&doc);
         std::fs::remove_dir_all(&dir).ok();
         rules
+    }
+
+    /// A `<match no>` inside a token lowers to a back-reference whose text holds the `\N` placeholder
+    /// at the place the element stood, in the pattern and in an antipattern; two of them, or
+    /// `setpos`, still make the construct unsupported.
+    #[test]
+    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
+    fn token_match_lowers_to_a_back_reference() {
+        let rules = lower_rules(
+            "tokmatch",
+            r#"<rule id="R"><antipattern><token/><token><match no="0"/>s</token></antipattern>
+               <pattern><token postag="VER"/><token><match no="1" case_conversion="alllower"
+               postag="VER:.+" postag_regexp="yes"/></token>
+               <token>x<match no="0" setpos="yes"/></token>
+               <token><match no="0"/><match no="1"/></token></pattern>
+               <message>m <suggestion>s</suggestion></message></rule>"#,
+        );
+        let rule = &rules[0];
+        let tok = |c: &super::Construct| match c {
+            super::Construct::RefToken(t) => (**t).clone(),
+            other => panic!("expected a back-reference token, got {other:?}"),
+        };
+        let anti = tok(&rule.antipatterns[0][1]);
+        assert_eq!(anti.token.text.as_deref(), Some("\\0s"));
+        assert_eq!(anti.back_ref.no, 0);
+        let reference = tok(&rule.pattern[1]);
+        assert_eq!(reference.token.text.as_deref(), Some("\\1"));
+        let b = reference.back_ref;
+        assert!(matches!(b.case, super::Case::Lower));
+        let synth = b.synth.expect("postag lowers to synthesis");
+        assert_eq!(
+            (synth.postag.as_str(), synth.postag_regexp),
+            ("VER:.+", true)
+        );
+        // `setpos` and two `<match>`es in one token are not lowered.
+        for c in &rule.pattern[2..] {
+            assert!(matches!(c, super::Construct::Unsupported { kind } if kind == "token-match"));
+        }
     }
 
     /// `<match postag=…>` lowers to a synthesis part carrying every attribute the matcher needs;

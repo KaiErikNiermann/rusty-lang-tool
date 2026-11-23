@@ -1,0 +1,479 @@
+//! LanguageTool's German date filters: `FutureDateFilter`, `DateCheckFilter` and `NewYearDateFilter`.
+//!
+//! A rule's `<filter class="…" args="…"/>` runs after its pattern matched and may reject the match
+//! or rewrite it. Ported from LT v6.8 (`languagetool-core/.../rules/AbstractFutureDateFilter.java`,
+//! `AbstractNewYearDateFilter.java`, `AbstractDateCheckWithSuggestionsFilter.java`, and
+//! `languagetool-language-modules/de/.../rules/de/{FutureDateFilter,NewYearDateFilter,DateCheckFilter,DateFilterHelper}.java`).
+//!
+//! The date they compare with comes from a [`Clock`](crate::Clock); see [`crate::clock`]. LT's
+//! test-only shortcut (`TestHackHelper.isJUnitTest`, a fixed 2014 date) is not reproduced.
+//!
+//! `DateCheckFilter` and the other classes of other languages (English, French, Spanish, Russian,
+//! Italian, Arabic have their own month and weekday tables) are not ported: a rule with such a
+//! filter is skipped, as before.
+
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
+use crate::clock::{Date, Weekday};
+use crate::{Span, Token};
+
+/// The filter classes this matcher implements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    FutureDate,
+    DateCheck,
+    NewYear,
+}
+
+/// A rule's filter: its class and its `args`, as written.
+#[derive(Debug, Clone)]
+pub(crate) struct CompiledFilter {
+    kind: Kind,
+    /// `key:value` pairs in order; a value `\N` refers to the Nth pattern element.
+    args: Vec<(String, String)>,
+}
+
+/// What a filter decided about a match.
+#[derive(Debug)]
+pub(crate) enum Verdict {
+    /// The match is dropped.
+    Reject,
+    /// The match stands; each `(placeholder, value)` is replaced in its message and suggestions.
+    Keep(Vec<(&'static str, String)>),
+    /// The match is replaced by this one.
+    Replace(Replacement),
+}
+
+/// A match a filter built in place of the original.
+#[derive(Debug)]
+pub(crate) struct Replacement {
+    /// The text range of the new match.
+    pub(crate) span: Span,
+    /// The new message; `None` keeps the rule's rendered message.
+    pub(crate) message: Option<String>,
+    /// `(placeholder, value)` replaced in the message.
+    pub(crate) subst: Vec<(&'static str, String)>,
+    /// The suggestions, which replace the rule's own.
+    pub(crate) suggestions: Vec<String>,
+}
+
+/// The matched tokens a filter reads (LT's `patternTokens` and `tokenPositions`).
+pub(crate) struct Matched<'a> {
+    pub(crate) tokens: &'a [Token],
+    /// The index of the last token each pattern element matched, running over the elements before
+    /// it (an element that matched nothing repeats the one before, none yet is `None`), so
+    /// `lasts[n - 1]` is what LT's `getSkipCorrectedReference(tokenPositions, n)` reads.
+    pub(crate) lasts: Vec<Option<usize>>,
+    pub(crate) today: Option<Date>,
+}
+
+impl Matched<'_> {
+    /// The token the pattern element `n` (1-based) matched last.
+    fn element(&self, n: usize) -> Option<&Token> {
+        self.tokens.get(self.element_index(i64::try_from(n).ok()?)?)
+    }
+
+    /// The index of that token, for `n >= 1`; `None` for LT's "no such argument" (a negative one).
+    fn element_index(&self, n: i64) -> Option<usize> {
+        self.lasts
+            .get(usize::try_from(n).ok()?.checked_sub(1)?)
+            .copied()
+            .flatten()
+    }
+}
+
+impl CompiledFilter {
+    /// The filter for a rule's `class` and `args`, or `None` if this matcher does not implement it.
+    pub(crate) fn compile(class: &str, args: &str) -> Option<Self> {
+        let kind = match class {
+            "org.languagetool.rules.de.FutureDateFilter" => Kind::FutureDate,
+            "org.languagetool.rules.de.DateCheckFilter" => Kind::DateCheck,
+            "org.languagetool.rules.de.NewYearDateFilter" => Kind::NewYear,
+            _ => return None,
+        };
+        let args = args
+            .split_whitespace()
+            .map(|a| a.split_once(':').map(|(k, v)| (k.to_owned(), v.to_owned())))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { kind, args })
+    }
+
+    /// Whether the filter builds the suggestions itself, so that a rule without any can run.
+    pub(crate) fn supplies_suggestions(&self) -> bool {
+        self.kind == Kind::DateCheck
+    }
+
+    /// Run the filter on a match.
+    pub(crate) fn evaluate(&self, m: &Matched<'_>) -> Verdict {
+        let result = match self.kind {
+            Kind::FutureDate => self.future_date(m),
+            Kind::NewYear => self.new_year(m),
+            Kind::DateCheck => self.date_check(m),
+        };
+        // LT lets a malformed date crash only where it says so; elsewhere "another rule is
+        // responsible". Either way no match is reported here.
+        result.unwrap_or(Verdict::Reject)
+    }
+
+    /// An argument with `\N` resolved to the text of pattern element `N` (LT
+    /// `RuleFilterEvaluator.getResolvedArguments`).
+    fn resolved(&self, key: &str, m: &Matched<'_>) -> Option<String> {
+        let (_, value) = self.args.iter().find(|(k, _)| k == key)?;
+        match value.strip_prefix('\\') {
+            Some(n) => Some(m.element(n.replace('\\', "").parse().ok()?)?.text.clone()),
+            None => Some(value.clone()),
+        }
+    }
+
+    fn raw(&self, key: &str) -> Option<&str> {
+        self.args
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The date `year`, `month` and `day` arguments name: `None` if one is missing or unreadable.
+    /// `NewYearDateFilter` drops soft hyphens from the day and month first, the others do not.
+    fn date(&self, m: &Matched<'_>, soft_hyphens: bool) -> Option<(i32, u8, u8)> {
+        let text = |key| {
+            let value = self.resolved(key, m)?;
+            Some(if soft_hyphens {
+                value.replace('\u{AD}', "")
+            } else {
+                value
+            })
+        };
+        let year = text("year")?.parse().ok()?;
+        let month = month_number(&text("month")?)?;
+        let day = u8::try_from(day_number(&text("day")?)?).ok()?;
+        Some((year, month, day))
+    }
+
+    /// `AbstractFutureDateFilter.acceptRuleMatch`: keep a match whose date lies after today.
+    fn future_date(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let (year, month, day) = self.date(m, false)?;
+        let date = Date::new(year, month, day)?;
+        // LT compares midnight of that date with the current instant, so today itself is not ahead.
+        Some(if date > m.today? {
+            Verdict::Keep(Vec::new())
+        } else {
+            Verdict::Reject
+        })
+    }
+
+    /// `AbstractNewYearDateFilter.acceptRuleMatch`: in January, a date of last year that is not in
+    /// December is probably meant for this year.
+    fn new_year(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let (year, month, day) = self.date(m, true)?;
+        Date::new(year, month, day)?;
+        let today = m.today?;
+        Some(
+            if today.month == 1 && month != 12 && year + 1 == today.year {
+                Verdict::Keep(vec![
+                    ("{year}", year.to_string()),
+                    ("{realYear}", today.year.to_string()),
+                ])
+            } else {
+                Verdict::Reject
+            },
+        )
+    }
+
+    /// The token a pattern-element argument (`weekDay:1`) points at: `Some(None)` where the argument
+    /// is absent or negative, `None` where it is not a number.
+    #[allow(
+        clippy::option_option,
+        reason = "the two kinds of absence differ: a missing optional argument is fine, a broken one is not"
+    )]
+    fn element(&self, m: &Matched<'_>, key: &str, default: &str) -> Option<Option<usize>> {
+        let n = self.raw(key).unwrap_or(default).parse::<i64>().ok()?;
+        Some(m.element_index(n))
+    }
+
+    /// The tokens and strings a weekday check reads, from its `weekDay`, `date` or `day`, `month`
+    /// and `year` arguments.
+    fn operands(&self, m: &Matched<'_>) -> Option<Operands> {
+        let week_pos = self.element(m, "weekDay", "")??;
+        let week_text = m.tokens[week_pos].text.replace('\u{AD}', "");
+        if let Some(at) = self.element(m, "date", "-1")? {
+            // `yyyy-mm-dd` in one token.
+            let mut parts = m.tokens[at].text.split('-');
+            let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
+            return Some(Operands {
+                week_pos,
+                week_text,
+                day_pos: at,
+                year_pos: Some(at),
+                day_text: day.to_owned(),
+                month_text: month.to_owned(),
+                year_text: Some(year.to_owned()),
+                full_date: true,
+            });
+        }
+        let day_pos = self.element(m, "day", "")??;
+        let month_pos = self.element(m, "month", "")??;
+        let year_pos = self.element(m, "year", "-1")?;
+        Some(Operands {
+            week_pos,
+            week_text,
+            day_pos,
+            year_pos,
+            day_text: m.tokens[day_pos].text.clone(),
+            month_text: m.tokens[month_pos].text.clone(),
+            year_text: year_pos.map(|at| m.tokens[at].text.clone()),
+            full_date: false,
+        })
+    }
+
+    /// `AbstractDateCheckWithSuggestionsFilter.acceptRuleMatch`: a weekday that does not belong to
+    /// the date written next to it, with suggestions that change the weekday, the day or the year.
+    fn date_check(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let o = self.operands(m)?;
+        let claimed = german_weekday(&o.week_text)?;
+        let day = u8::try_from(day_number(&o.day_text)?).ok()?;
+        let month = month_number(&o.month_text)?;
+        let year: i32 = match &o.year_text {
+            Some(y) => y.parse().ok()?,
+            None => m.today?.year,
+        };
+        let weekday_in = |year| Date { year, month, day }.weekday();
+        let real = weekday_in(year)?;
+        if real == claimed {
+            return Some(Verdict::Reject);
+        }
+        let this_year = m.today?.year;
+        // The weekday would fit this year's date: suggest the year.
+        if weekday_in(this_year) == Some(claimed) {
+            let at = o.year_pos?;
+            let suggestion = if o.full_date {
+                format!("{this_year}-{}-{}", o.month_text, o.day_text)
+            } else {
+                this_year.to_string()
+            };
+            return Some(Verdict::Replace(Replacement {
+                span: token_span(m, at, at),
+                message: Some(format!(
+                    "Dieses Datum stimmt nicht mit dem Tag überein. Meinten Sie \"{this_year}\"?"
+                )),
+                subst: Vec::new(),
+                suggestions: vec![suggestion],
+            }));
+        }
+        let (start, end) = (o.week_pos.min(o.day_pos), o.week_pos.max(o.day_pos));
+        // The tokens from `start` to `end`, with the one at `replace_at` written as `with`.
+        let rebuild = |replace_at: usize, with: &str| {
+            let mut out = String::new();
+            for j in start..=end {
+                if j > start && has_space_before(m.tokens, j) {
+                    out.push(' ');
+                }
+                out.push_str(if j == replace_at {
+                    with
+                } else {
+                    &m.tokens[j].text
+                });
+            }
+            adjust_suggestion(&out)
+        };
+        // Change the weekday...
+        let mut suggestions = vec![rebuild(
+            o.week_pos,
+            &preserve_case(german_name(real), &o.week_text),
+        )];
+        // ...or the day of the month, to the nearest one that fits the weekday.
+        if let Some(new_day) = new_day_of_month(i64::from(day), month, year, claimed) {
+            let written = if o.full_date {
+                format!(
+                    "{}-{}-{new_day}",
+                    o.year_text.as_deref().unwrap_or_default(),
+                    o.month_text
+                )
+            } else {
+                new_day.to_string()
+            };
+            suggestions.push(rebuild(o.day_pos, &written));
+        }
+        Some(Verdict::Replace(Replacement {
+            span: token_span(m, start, end),
+            message: None,
+            subst: vec![
+                ("{realDay}", german_name(real).to_owned()),
+                ("{day}", german_name(claimed).to_owned()),
+                ("{currentYear}", this_year.to_string()),
+            ],
+            suggestions,
+        }))
+    }
+}
+
+/// What a weekday check reads from the match.
+struct Operands {
+    week_pos: usize,
+    week_text: String,
+    day_pos: usize,
+    /// The token holding the year, if the pattern has one.
+    year_pos: Option<usize>,
+    day_text: String,
+    month_text: String,
+    year_text: Option<String>,
+    /// The date is one `yyyy-mm-dd` token.
+    full_date: bool,
+}
+
+/// The text range of tokens `from..=to`.
+fn token_span(m: &Matched<'_>, from: usize, to: usize) -> Span {
+    Span {
+        start: m.tokens[from].span.start,
+        end: m.tokens[to].span.end,
+    }
+}
+
+/// Whether whitespace precedes `tokens[k]` (LT `isWhitespaceBefore`).
+fn has_space_before(tokens: &[Token], k: usize) -> bool {
+    k > 0 && tokens[k].span.start > tokens[k - 1].span.end
+}
+
+/// `findNewDayOfMonth`: the nearest other day, up to six away and below the 32nd, that falls on
+/// `claimed`; the earlier one wins at equal distance.
+fn new_day_of_month(day: i64, month: u8, year: i32, claimed: Weekday) -> Option<i64> {
+    let on = |d: i64| {
+        let day = u8::try_from(d).ok()?;
+        Date { year, month, day }
+            .weekday()
+            .filter(|w| *w == claimed)
+    };
+    (1..7).find_map(|difference| {
+        let lower = day - difference;
+        let upper = day + difference;
+        if lower > 0 && on(lower).is_some() {
+            return Some(lower);
+        }
+        (upper < 32 && on(upper).is_some()).then_some(upper)
+    })
+}
+
+/// The day of the month at the start of `text` (`(\d+).*`), 0 where there is none (the German
+/// filter has no spelled-out days).
+fn day_number(text: &str) -> Option<i64> {
+    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        return Some(0);
+    }
+    digits.parse().ok()
+}
+
+/// A month given as a number (`StringUtils.isNumeric`) or by its German name or abbreviation.
+fn month_number(text: &str) -> Option<u8> {
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) {
+        return text.parse().ok();
+    }
+    german_month(&trim_special(text))
+}
+
+/// `StringTools.trimSpecialCharacters`: drop everything but letters, digits, punctuation and
+/// spaces (soft hyphens and other format characters).
+fn trim_special(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            c.is_whitespace()
+                || c.is_alphanumeric()
+                || c.general_category_group() == GeneralCategoryGroup::Punctuation
+                || c.is_ascii_punctuation()
+        })
+        .collect()
+}
+
+/// `DateFilterHelper.getDayOfWeek` (de): the weekday a name or abbreviation starts with.
+fn german_weekday(text: &str) -> Option<Weekday> {
+    let day = trim_special(text).to_lowercase();
+    // `sonnabend` is checked before `so`.
+    let table = [
+        ("sonnabend", Weekday::Saturday),
+        ("so", Weekday::Sunday),
+        ("mo", Weekday::Monday),
+        ("di", Weekday::Tuesday),
+        ("mi", Weekday::Wednesday),
+        ("do", Weekday::Thursday),
+        ("fr", Weekday::Friday),
+        ("sa", Weekday::Saturday),
+    ];
+    table
+        .iter()
+        .find(|(prefix, _)| day.starts_with(prefix))
+        .map(|(_, w)| *w)
+}
+
+/// `DateFilterHelper.getMonth` (de): the month a name or abbreviation starts with.
+fn german_month(mon: &str) -> Option<u8> {
+    let mon = mon.to_lowercase();
+    let table = [
+        ("jän", 1),
+        ("jan", 1),
+        ("feb", 2),
+        ("mär", 3),
+        ("apr", 4),
+        ("mai", 5),
+        ("jun", 6),
+        ("jul", 7),
+        ("aug", 8),
+        ("sep", 9),
+        ("okt", 10),
+        ("nov", 11),
+        ("dez", 12),
+    ];
+    table
+        .iter()
+        .find(|(prefix, _)| mon.starts_with(prefix))
+        .map(|(_, n)| *n)
+}
+
+/// The long German weekday name (`Calendar.getDisplayName(DAY_OF_WEEK, LONG, Locale.GERMAN)`).
+fn german_name(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Sunday => "Sonntag",
+        Weekday::Monday => "Montag",
+        Weekday::Tuesday => "Dienstag",
+        Weekday::Wednesday => "Mittwoch",
+        Weekday::Thursday => "Donnerstag",
+        Weekday::Friday => "Freitag",
+        Weekday::Saturday => "Samstag",
+    }
+}
+
+/// `StringTools.preserveCase(input, model)`: capitalised like a capitalised `model`, upper-case
+/// like an upper-case one, else as is.
+fn preserve_case(input: &str, model: &str) -> String {
+    let mut chars = model.chars();
+    let Some(first) = chars.next() else {
+        return input.to_owned();
+    };
+    let capitalized = first.is_uppercase() && chars.all(|c| !c.is_alphabetic() || c.is_lowercase());
+    if capitalized {
+        return crate::capitalize_first(&input.to_lowercase());
+    }
+    if model
+        .chars()
+        .all(|c| !(c.is_alphabetic() && c.is_lowercase()))
+    {
+        return input.to_uppercase();
+    }
+    input.to_owned()
+}
+
+/// `DateCheckFilter.adjustSuggestion` (de): "So." versus "Sonntag" take different commas.
+fn adjust_suggestion(sugg: &str) -> String {
+    let dot_comma = sugg.find(".,");
+    if let Some(p) = dot_comma {
+        let p = sugg[..p].chars().count();
+        if p > 5 && p < 12 {
+            return sugg.replace(".,", ",");
+        }
+    }
+    if let Some(p) = sugg.find(',') {
+        let p = sugg[..p].chars().count();
+        if dot_comma.is_none() && p > 0 && p < 5 {
+            return sugg.replace(',', ".,");
+        }
+    }
+    sugg.to_owned()
+}

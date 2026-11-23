@@ -72,17 +72,24 @@ impl RuleStatus {
     /// The status of `rule` as the converter emitted it, for a matcher with `synthesizer`.
     #[must_use]
     pub fn of(rule: &Rule, synthesizer: Option<&Arc<dyn Synthesizer>>) -> Self {
+        let compiles = |synthesizer: Option<Arc<dyn Synthesizer>>| {
+            IrMatcher::with_synthesizer(std::slice::from_ref(rule), synthesizer).rule_count() == 1
+        };
+        // A `<filter>` the matcher implements (the German date filters) is not a gap.
         for c in &rule.pattern {
             match c {
-                Construct::Opaque { class, .. } => return Self::Filter(short_class(class)),
+                Construct::Opaque { class, .. } if !compiles(synthesizer.cloned()) => {
+                    return Self::Filter(short_class(class));
+                }
                 Construct::Unsupported { kind } => return Self::Unsupported(kind.clone()),
                 _ => {}
             }
         }
-        let compiles = |synthesizer: Option<Arc<dyn Synthesizer>>| {
-            IrMatcher::with_synthesizer(std::slice::from_ref(rule), synthesizer).rule_count() == 1
-        };
-        if rule.suggestions.is_empty() {
+        let has_filter = rule
+            .pattern
+            .iter()
+            .any(|c| matches!(c, Construct::Opaque { .. }));
+        if rule.suggestions.is_empty() && !(has_filter && compiles(synthesizer.cloned())) {
             Self::NoSuggestion
         } else if compiles(synthesizer.cloned()) {
             Self::Compiled
