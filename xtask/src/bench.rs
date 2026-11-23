@@ -248,7 +248,7 @@ pub fn measure(run: &RunOptions) -> Result<()> {
 }
 
 /// Summarise every worker result under `dir` into `summary.json` and `summary.md`; returns the table.
-fn summarise_dir(dir: &Path, langs: &[String]) -> Result<String> {
+pub fn summarise_dir(dir: &Path, langs: &[String]) -> Result<String> {
     let mut summary = Vec::new();
     for code in langs {
         let texts = read_corpus(&dir.join(code).join("corpus.jsonl"))?;

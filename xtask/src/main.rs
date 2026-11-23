@@ -150,6 +150,14 @@ enum Task {
     /// The measuring step of `bench-lt`, run by it on the measuring machine (`--remote`).
     #[command(hide = true)]
     BenchLtRun(bench::RunOptions),
+    /// Rewrite `summary.json` and `summary.md` of a `bench-lt` results directory.
+    #[command(hide = true)]
+    BenchLtSummary {
+        #[arg(long)]
+        dir: std::path::PathBuf,
+        #[arg(long = "lang", value_delimiter = ',', default_value = "en,de")]
+        langs: Vec<String>,
+    },
     /// Download Norvig's n-gram subsets for the L3 confusion model (resumable).
     FetchNgrams,
     /// Build the L3 confusion model from LT's confusion sets + the n-gram subsets.
@@ -311,6 +319,9 @@ fn main() -> Result<()> {
         Task::Bench => run("cargo", &["bench", "-p", "rlt-native", "--bench", "engine"]),
         Task::BenchLt(opts) => bench::run(&opts, &lt_version()),
         Task::BenchLtRun(opts) => bench::measure(&opts),
+        Task::BenchLtSummary { dir, langs } => {
+            bench::summarise_dir(&dir, &langs).map(|t| print!("{t}"))
+        }
         Task::FetchNgrams => fetch_ngrams(),
         Task::BuildConfusion { lang, .. } if lang == "en" => {
             run("cargo", &["run", "-p", "rlt-cli", "--", "build-confusion"])
