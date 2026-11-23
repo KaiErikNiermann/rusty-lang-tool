@@ -10,8 +10,8 @@
 use std::sync::Arc;
 
 use rlt_core::{
-    Checker, Composite, ConfusionChecker, Diagnostic, Disambiguator, Engine, GrammarChecker,
-    IrMatcher, NoGrammar, Synthesizer, WithConfusion, WithGrammar,
+    Checker, Clock, Composite, ConfusionChecker, Date, Diagnostic, Disambiguator, Engine,
+    GrammarChecker, IrMatcher, NoGrammar, Synthesizer, WithConfusion, WithGrammar,
 };
 #[cfg(feature = "nlprule")]
 use rlt_engine::VendoredEngine;
@@ -262,7 +262,23 @@ fn load_ir(lang: &str, ir_blob: &[u8], synth: &[u8]) -> Result<IrMatcher, JsValu
         Some(Arc::new(s))
     };
     IrMatcher::from_rkyv_bytes_with(ir_blob, synthesizer)
+        .map(|ir| ir.with_clock(Arc::new(BrowserClock)))
         .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Today's date from the browser's `Date` (local time, as LanguageTool's `Calendar.getInstance()`
+/// reads it), read at each check so a tab left open across midnight stays right.
+struct BrowserClock;
+
+impl Clock for BrowserClock {
+    fn today(&self) -> Option<Date> {
+        let now = js_sys::Date::new_0();
+        Date::new(
+            i32::try_from(now.get_full_year()).ok()?,
+            u8::try_from(now.get_month() + 1).ok()?,
+            u8::try_from(now.get_date()).ok()?,
+        )
+    }
 }
 
 /// Decompress Brotli-compressed bytes. Exposed so the web demo's **Fast (beta)** download track can
