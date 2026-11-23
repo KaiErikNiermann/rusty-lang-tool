@@ -91,8 +91,11 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y gawk unzip
           curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - uses: pnpm/action-setup@v6
+        with: { version: 10 }
       - uses: actions/setup-node@v7
-        with: { node-version: 20 }
+        # node 22: the web package's vitest and Playwright runs below need it.
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
       # The LT checkout + downloaded POS dicts are the slow part — cache them by pinned version.
       - name: Cache LT resources
         uses: actions/cache@v6
@@ -116,3 +119,18 @@ jobs:
         run: cargo run -p xtask -- audit-rules --lang en
       - name: WASM Node smoke (loads the built English artifacts through wasm-bindgen)
         run: cargo run -p xtask -- build-wasm
+      # The web package against artifacts built from this commit (a release could lag the engine format).
+      # build-wasm above left a nodejs-target pkg; the package ships the web target, so rebuild it.
+      - name: Web package — build (web-target wasm) and stage the English artifacts
+        run: |
+          pnpm --prefix web install --frozen-lockfile
+          pnpm --prefix web run wasm
+          pnpm --prefix web run lib
+          pnpm --prefix web run stage en
+      - name: Web package — Node tests, including the wasm integration tests
+        run: pnpm --prefix web test
+      - name: Web package — browser tests (Chromium, Firefox, WebKit; Vite and webpack builds)
+        run: |
+          pnpm --prefix web/packages/rusty-lang-tool exec playwright install --with-deps chromium firefox webkit
+          pnpm --prefix web/packages/rusty-lang-tool run fixtures
+          pnpm --prefix web/packages/rusty-lang-tool exec playwright test
