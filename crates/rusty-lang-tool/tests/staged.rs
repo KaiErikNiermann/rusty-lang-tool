@@ -367,8 +367,15 @@ fn random_text_gives_ranges_on_character_boundaries_in_every_staged_language() {
             cases: 200,
             ..Config::default()
         });
+        // Arbitrary Unicode, and word-like text, which yields misspellings with suggestions so the
+        // fix invariants below get exercised.
+        let text = proptest::prop_oneof![
+            proptest::string::string_regex("\\PC{0,120}").expect("regex"),
+            proptest::string::string_regex("([a-zäöüßé]{1,9}[ ,.!?]{1,2}){1,14}").expect("regex"),
+        ];
+        let with_fixes = std::cell::Cell::new(0);
         runner
-            .run(&"\\PC{0,120}", |text| {
+            .run(&text, |text| {
                 let r = checker.check(&text).expect("checks");
                 for d in &r.diagnostics {
                     proptest::prop_assert!(
@@ -378,9 +385,31 @@ fn random_text_gives_ranges_on_character_boundaries_in_every_staged_language() {
                         text.is_char_boundary(d.range.start) && text.is_char_boundary(d.range.end)
                     );
                 }
+                // Planned fixes are ordered and disjoint, and applying them leaves the text outside
+                // the planned ranges as it was.
+                let plan = rusty_lang_tool::plan_fixes(&r.diagnostics);
+                for pair in plan.windows(2) {
+                    proptest::prop_assert!(pair[0].range.end <= pair[1].range.start);
+                }
+                let fixed = rusty_lang_tool::apply_edits(&text, &plan);
+                let mut at = 0;
+                let mut out_at = 0;
+                for e in &plan {
+                    let kept = &text[at..e.range.start];
+                    proptest::prop_assert_eq!(&fixed[out_at..out_at + kept.len()], kept);
+                    out_at += kept.len() + e.text.len();
+                    at = e.range.end;
+                }
+                proptest::prop_assert_eq!(&fixed[out_at..], &text[at..]);
+                if !plan.is_empty() {
+                    with_fixes.set(with_fixes.get() + 1);
+                }
                 Ok(())
             })
             .unwrap_or_else(|e| panic!("{code}: {e}"));
+        let with_fixes = with_fixes.get();
+        eprintln!("{code}: {with_fixes} of 200 random texts had fixes to apply");
+        assert!(with_fixes > 0, "{code}: the generator never produced a fixable text");
     }
 }
 
