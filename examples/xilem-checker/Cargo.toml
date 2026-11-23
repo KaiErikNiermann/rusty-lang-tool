@@ -1,0 +1,20 @@
+[package]
+name = "xilem-checker"
+description = "A desktop editor that checks text with rusty-lang-tool, built with xilem."
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+# Its own workspace: xilem pulls in a GPU stack that the library's workspace should not build.
+[workspace]
+
+[dependencies]
+rusty-lang-tool = { path = "../../crates/rusty-lang-tool" }
+xilem = "0.4.0"
+tokio = { version = "1.48", features = ["rt", "time", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

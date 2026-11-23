@@ -100,6 +100,16 @@ coverage lang="de":
 oracle:
     cargo test -p rlt-cli --test oracle --release -- --ignored --nocapture --test-threads 1
 
+# --- Native library ---
+
+# Tests of the rusty-lang-tool crate (the staged-artifact tests skip without web/static artifacts)
+lib-test:
+    cargo test -p rusty-lang-tool
+
+# The xilem desktop example over the built resources/ tree (its own workspace; builds a GPU stack)
+example-xilem *args:
+    cd examples/xilem-checker && cargo run --release -- {{ args }}
+
 # --- Web demo ---
 
 # Build the wasm pkg consumed by the web app (--target web, no nlprule)
