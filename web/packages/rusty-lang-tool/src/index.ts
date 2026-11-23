@@ -10,6 +10,7 @@ export type { TextEdit } from "./fixes.js";
 export { languagesOf, parseManifest } from "./manifest.js";
 export type { Artifact, LanguageEntry, LanguageInfo, Layer, Manifest, Variant } from "./manifest.js";
 export type { EventSource, Readable } from "./observable.js";
+export type { InlineRunner } from "./protocol.js";
 export type { ArtifactSource } from "./sources.js";
 export { byteRangeToUtf16, byteToUtf16 } from "./spans.js";
 export { detectSupport } from "./support.js";

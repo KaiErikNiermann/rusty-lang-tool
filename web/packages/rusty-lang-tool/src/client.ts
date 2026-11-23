@@ -1,11 +1,10 @@
 // `createChecker`: the package's entry point. Validates options, fetches the manifest, and starts the
 // engine in a worker (or on this thread), behind one `Checker` interface.
 
-import type { Engine, EngineConfig } from "./engine.js";
 import { assertCheckable, RltError, isAbort, messageOf, throwIfAborted, toRltError } from "./errors.js";
 import { languagesOf, parseManifest, type LanguageInfo, type Manifest } from "./manifest.js";
 import { Emitter, Store, type EventSource, type Readable } from "./observable.js";
-import type { FromWorker, ToWorker, WorkerConfig } from "./protocol.js";
+import type { FromWorker, InlineRunner, ToWorker, Transport, WorkerConfig } from "./protocol.js";
 import { absolute, normalizeSources, type ArtifactSource } from "./sources.js";
 import { detectSupport } from "./support.js";
 import { TRACKS, type CheckResult, type CheckerEvent, type LayerEvent, type LoadPlan, type LoadState, type Track } from "./types.js";
@@ -23,8 +22,12 @@ export interface CheckerOptions {
   track?: Track | LoadPlan;
   /** Where to load `rlt_wasm_bg.wasm` from; default the copy shipped in the package. */
   wasm?: WasmInput;
-  /** `"auto"` (default): a Web Worker when available. `false`: this thread. Or a function returning a worker. */
-  worker?: "auto" | false | (() => Worker);
+  /**
+   * Where the engine runs. `"auto"` (default): a Web Worker. A function: the worker it returns (for
+   * bundlers that need their own worker syntax). `inline` from `rusty-lang-tool/inline`: this thread,
+   * e.g. in Node or tests.
+   */
+  worker?: "auto" | (() => Worker) | InlineRunner;
   /** Cache Storage name, or `false` to cache nothing; default `"rlt-artifacts-v1"`. */
   cache?: string | false;
   /** Ask the browser to keep the cache under storage pressure; default `false`. */
@@ -35,7 +38,7 @@ export interface CheckerOptions {
   maxTextLength?: number;
   /** Rounds over all sources per artifact; default 3. */
   attempts?: number;
-  /** Custom `fetch` for manifest and artifacts. Only with `worker: false`. */
+  /** Custom `fetch` for manifest and artifacts. Only with `worker: inline`. */
   fetch?: typeof fetch;
 }
 
@@ -77,13 +80,6 @@ export interface Checker {
 
 const DEFAULTS = { cache: "rlt-artifacts-v1", maxLiveCheckers: 3, maxTextLength: 1_000_000, attempts: 3 };
 
-interface Transport {
-  init(): Promise<void>;
-  load(language: string, plan: LoadPlan | undefined, rebuild: boolean, onLayer: (l: LayerEvent) => void, signal?: AbortSignal): Promise<void>;
-  check(text: string, signal?: AbortSignal): Promise<CheckResult>;
-  clearCache(language?: string): Promise<void>;
-  dispose(): void;
-}
 
 function planOf(track: Track | LoadPlan | undefined): LoadPlan | undefined {
   if (track === undefined) return undefined;
@@ -132,49 +128,6 @@ async function resolveManifest(spec: CheckerOptions["manifest"], base: string | 
     return parseManifest(body);
   }
   throw new RltError("manifest-unavailable", `could not load the artifact manifest (${failures.join("; ")})`);
-}
-
-/** Runs the engine on this thread. */
-class InlineTransport implements Transport {
-  private engine: Engine | null = null;
-
-  constructor(
-    private readonly config: EngineConfig,
-    private readonly state: Store<LoadState>,
-    private readonly events: Emitter<CheckerEvent>,
-  ) {}
-
-  private get live(): Engine {
-    if (!this.engine) throw new RltError("disposed", "the checker has been disposed");
-    return this.engine;
-  }
-
-  async init(): Promise<void> {
-    // Loaded on demand, so a page that runs the checker in a worker keeps the engine (and the wasm
-    // asset it references) out of its main bundle.
-    const { Engine } = await import("./engine.js");
-    this.engine = await Engine.create(this.config);
-    this.engine.state.subscribe((s) => this.state.set(s));
-    this.engine.events.subscribe((e) => this.events.emit(e));
-  }
-
-  load(language: string, plan: LoadPlan | undefined, rebuild: boolean, onLayer: (l: LayerEvent) => void, signal?: AbortSignal): Promise<void> {
-    return this.live.load(language, { rebuild, onLayer, ...(signal && { signal }), ...(plan && { plan }) });
-  }
-
-  async check(text: string, signal?: AbortSignal): Promise<CheckResult> {
-    throwIfAborted(signal);
-    return this.live.check(text);
-  }
-
-  clearCache(language?: string): Promise<void> {
-    return this.live.clearCache(language);
-  }
-
-  dispose(): void {
-    this.engine?.dispose();
-    this.engine = null;
-  }
 }
 
 interface Pending {
@@ -271,11 +224,29 @@ class WorkerTransport implements Transport {
   }
 }
 
-function startWorker(option: CheckerOptions["worker"]): Worker | null {
-  if (option === false) return null;
-  if (typeof option === "function") return option();
-  if (typeof Worker === "undefined") return null;
-  return new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+function isInline(option: CheckerOptions["worker"]): option is InlineRunner {
+  return typeof option === "object";
+}
+
+/** Start the engine where `option` says; validated before anything is fetched. */
+function startTransport(
+  option: CheckerOptions["worker"],
+  config: WorkerConfig,
+  customFetch: typeof fetch | undefined,
+  state: Store<LoadState>,
+  events: Emitter<CheckerEvent>,
+): Transport {
+  if (isInline(option)) return option.start({ ...config, ...(customFetch && { fetch: customFetch }) }, state, events);
+  let worker: Worker;
+  try {
+    worker =
+      typeof option === "function"
+        ? option()
+        : new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  } catch (err) {
+    throw new RltError("worker-failed", `could not start the checker worker: ${messageOf(err)}`, { cause: err });
+  }
+  return new WorkerTransport(worker, config, state, events);
 }
 
 function validateLanguages(manifest: Manifest, languages: readonly string[] | undefined): readonly string[] | null {
@@ -299,8 +270,15 @@ export async function createChecker(options: CheckerOptions): Promise<Checker> {
   if (!support.supported) {
     throw new RltError("unsupported", `this environment lacks ${support.missing.join(", ")}`);
   }
-  if (options.fetch && options.worker !== false) {
-    throw new RltError("invalid-options", "a custom `fetch` only works with `worker: false`");
+  const runner = options.worker ?? "auto";
+  if (options.fetch && !isInline(runner)) {
+    throw new RltError("invalid-options", "a custom `fetch` only works with `worker: inline`");
+  }
+  if (runner === "auto" && typeof Worker === "undefined") {
+    throw new RltError(
+      "unsupported",
+      "this environment has no Web Worker; pass `worker: inline` from `rusty-lang-tool/inline` to run on this thread",
+    );
   }
   const base = (globalThis as { location?: { href: string } }).location?.href;
   const f = options.fetch ?? fetch.bind(globalThis);
@@ -322,15 +300,7 @@ export async function createChecker(options: CheckerOptions): Promise<Checker> {
 
   const state = new Store<LoadState>({ kind: "idle" });
   const events = new Emitter<CheckerEvent>();
-  let worker: Worker | null;
-  try {
-    worker = startWorker(options.worker);
-  } catch (err) {
-    throw new RltError("worker-failed", `could not start the checker worker: ${messageOf(err)}`, { cause: err });
-  }
-  const transport: Transport = worker
-    ? new WorkerTransport(worker, config, state, events)
-    : new InlineTransport({ ...config, ...(options.fetch && { fetch: options.fetch }) }, state, events);
+  const transport = startTransport(runner, config, options.fetch, state, events);
   try {
     await transport.init();
   } catch (err) {

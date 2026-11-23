@@ -18,6 +18,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./inline": {
+      "types": "./dist/inline.d.ts",
+      "default": "./dist/inline.js"
+    },
     "./monaco": {
       "types": "./dist/monaco/index.d.ts",
       "default": "./dist/monaco/index.js"

@@ -8,6 +8,7 @@ import fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createChecker, type Checker } from "./client.js";
+import { inline } from "./inline.js";
 import { RltError } from "./errors.js";
 import type { Manifest } from "./manifest.js";
 import type { CheckerEvent, LayerEvent } from "./types.js";
@@ -38,7 +39,7 @@ function start(extra: Partial<Parameters<typeof createChecker>[0]> = {}): Promis
   return createChecker({
     manifest: manifest(),
     sources: [HOST],
-    worker: false,
+    worker: inline,
     cache: false,
     wasm: readFileSync(wasmPath),
     fetch: fileFetch(),
