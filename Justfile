@@ -45,6 +45,10 @@ semgrep:
     # `--error` makes any finding a non-zero exit, so this can gate.
     poetry run semgrep --config .semgrep/ --error --metrics=off .
 
+# Check the repo's semgrep rules fire on their planted cases (.semgrep/fixtures)
+semgrep-test:
+    for r in conventions core-utils; do poetry run semgrep --test --metrics=off --config ".semgrep/$r.yml" ".semgrep/fixtures/$r.ts"; done
+
 # Install the pinned semgrep (Poetry, py3.12) — run once after cloning
 semgrep-setup:
     poetry install --no-interaction
@@ -54,7 +58,7 @@ web-lint:
     cd web && pnpm install --frozen-lockfile && pnpm run lint
 
 # The blocking gate mirrored from CI / pre-push (clippy + semgrep + coherence + tests)
-check: clippy semgrep coherence test
+check: clippy semgrep semgrep-test coherence test
 
 # --- LanguageTool data & artifacts ---
 

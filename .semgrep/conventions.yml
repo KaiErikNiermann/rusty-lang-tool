@@ -91,26 +91,25 @@ rules:
     severity: ERROR
     message: >-
       Engine spans are **UTF-8 byte offsets**; JS strings and Monaco address text in **UTF-16 code
-      units**. Indexing a JS string with a raw `span.start`/`span.end` silently returns the wrong
-      substring for any non-ASCII input — and this is a grammar checker for German, Russian, French,
-      Spanish, Italian and Arabic, so non-ASCII is the normal case, not the edge case.
-      `checker/spanmap.ts` exists for exactly this and calls itself "the correctness crux of the
-      editor binding": build `makeByteToUtf16(text)` once per checked snapshot, then map every
-      endpoint through it (`byteSpanToUtf16`, or `editor/fixes.ts`'s `byteSpanToRange` for a Monaco
-      range).
-      FORWARD GUARD: the 5 production span sites all route through `spanmap` today. It exists
-      because `web/` has NO ESLint — `pnpm check` is svelte-check, which is types-only and cannot
-      see that two `number`s are in different units.
+      units**. Indexing a JS string with a byte offset silently returns the wrong substring for any
+      non-ASCII input, and this is a grammar checker for German, Russian, French, Spanish, Italian
+      and Arabic, so non-ASCII is the normal case. The web library converts once, in
+      `web/packages/rusty-lang-tool/src/spans.ts` (`toDiagnostics`), and every `Diagnostic` carries
+      the result as `range` (UTF-16) next to `byteRange` (the engine's bytes) and the raw engine
+      `span`. Index text with `d.range`; `byteRange` and `span` are for byte-level consumers only.
+      FORWARD GUARD: 0 hits when the demo moved onto the package (2026-11-23); before that the demo's
+      own `checker/spanmap.ts` guarded 5 span sites the same way.
     paths:
       exclude:
-        - "**/spanmap.ts"
+        - "**/spans.ts"
         - "**/*.test.ts"
     pattern-either:
-      - pattern: $TEXT.slice($SPAN.start, ...)
-      - pattern: $TEXT.substring($SPAN.start, ...)
-      - pattern: $TEXT.substr($SPAN.start, ...)
-      - pattern: $MODEL.getPositionAt($SPAN.start)
-      - pattern: $MODEL.getPositionAt($SPAN.end)
+      - pattern: $TEXT.slice($D.byteRange.start, ...)
+      - pattern: $TEXT.slice($D.span.start, ...)
+      - pattern: $TEXT.substring($D.byteRange.start, ...)
+      - pattern: $TEXT.substring($D.span.start, ...)
+      - pattern: $MODEL.getPositionAt($D.byteRange.$END)
+      - pattern: $MODEL.getPositionAt($D.span.$END)
 
   - id: langconfig-built-outside-rlt-lang
     languages: [rust]

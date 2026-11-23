@@ -11,6 +11,7 @@ Run them:
 
 ```sh
 just semgrep          # or: poetry run semgrep --config .semgrep/ --error .
+just semgrep-test     # the planted `ruleid:` / `ok:` cases in fixtures/ must still match
 ```
 
 `semgrep` is pinned in `pyproject.toml` (Poetry, Python 3.12) so CI, the pre-push hook and every

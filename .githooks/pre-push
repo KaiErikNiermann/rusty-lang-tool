@@ -12,6 +12,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "[pre-push] semgrep (.semgrep/ — repo conventions + reuse rules)"
 if poetry env info --path >/dev/null 2>&1; then
     poetry run semgrep --config .semgrep/ --error --metrics=off --quiet .
+    for r in conventions core-utils; do
+        poetry run semgrep --test --metrics=off --quiet --config ".semgrep/$r.yml" ".semgrep/fixtures/$r.ts"
+    done
 else
     echo "  skipped: no poetry env — run \`just semgrep-setup\` to enable this gate"
 fi

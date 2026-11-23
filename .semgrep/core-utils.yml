@@ -142,24 +142,24 @@ rules:
               let $D = $P::from($C.disambig_path());
               ...
 
-  - id: use-byte-span-to-utf16
+  - id: use-diagnostic-utf16-range
     languages: [typescript]
     severity: WARNING
     message: >-
-      `checker/spanmap.ts` exports `byteSpanToUtf16(b2u, span)` — "map both endpoints of a byte
-      span". FOUND it dead outside its own unit test, with both real consumers open-coding the same
-      two `b2u(...)` calls instead: `editor/fixes.ts`'s `byteSpanToRange` and
-      `editor/diagnostics.ts`'s `apply` — 2 sites, both now calling it.
-      So the one exported, unit-tested helper for the UTF-8-byte → UTF-16 conversion was dead code,
-      and the path everything actually used was untested. A tested helper with no callers is worse
-      than no helper: it reads as the sanctioned path while the real path is somewhere else.
-      This rule can only see `.ts`/`.js` — semgrep does not parse `.svelte` — so the component-side
-      equivalent is ESLint's job. See README.md.
+      Diagnostics from the web library already carry UTF-16 offsets in `range`, computed and clamped
+      once in `spans.ts`'s `toDiagnostics`. Building another byte-to-UTF-16 map in a consumer
+      (`byteToUtf16(text)`) repeats that work and invites a second answer for the same span. The
+      demo had 2 such private conversions (`editor/fixes.ts`'s `byteSpanToRange` and
+      `editor/diagnostics.ts`'s `apply`); both were removed when it moved onto the package
+      (2026-11-23), so this is now a FORWARD GUARD with 0 hits. Use `d.range`, and
+      `rusty-lang-tool/monaco`'s `toRange(model, d.range)` for a Monaco range.
     paths:
       include:
-        - "/web/src/lib/editor/"
-    pattern: |
-      $MODEL.getPositionAt($B2U($SPAN.start))
+        - "/web/"
+      exclude:
+        - "**/spans.ts"
+        - "**/*.test.ts"
+    pattern: byteToUtf16(...)
 
   - id: use-java-regex-translate
     languages: [rust]

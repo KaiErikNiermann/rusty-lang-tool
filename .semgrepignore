@@ -11,6 +11,8 @@
 !crates/rlt-cli/tests/
 
 # --- Never scan ---------------------------------------------------------------------------------
+# Planted rule-test cases: they are written to match (`just semgrep-test` runs them).
+.semgrep/fixtures/
 node_modules/
 target/
 web/build/
