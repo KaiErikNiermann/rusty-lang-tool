@@ -1,0 +1,527 @@
+[
+  {
+    "checker": "rusty-lang-tool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 273.7421875,
+      "median": 273.66015625,
+      "min": 273.3828125
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 20.78125,
+      "median": 20.64453125,
+      "min": 20.58984375
+    },
+    "size": 250,
+    "time_ms": {
+      "max": 8.182404,
+      "median": 7.366652,
+      "min": 6.487962
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 273.77734375,
+      "median": 273.3359375,
+      "min": 273.109375
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 20.78515625,
+      "median": 20.71875,
+      "min": 20.6953125
+    },
+    "size": 1000,
+    "time_ms": {
+      "max": 39.498274,
+      "median": 35.862127,
+      "min": 31.586887
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 273.7890625,
+      "median": 273.74609375,
+      "min": 273.71484375
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 20.7890625,
+      "median": 20.7265625,
+      "min": 20.671875
+    },
+    "size": 4000,
+    "time_ms": {
+      "max": 188.576463,
+      "median": 177.6536,
+      "min": 162.858133
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 273.7265625,
+      "median": 273.48046875,
+      "min": 273.46875
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 20.71875,
+      "median": 20.71484375,
+      "min": 20.6875
+    },
+    "size": 16000,
+    "time_ms": {
+      "max": 956.949477,
+      "median": 907.354504,
+      "min": 883.800577
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 274.125,
+      "median": 273.71484375,
+      "min": 273.46484375
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 20.77734375,
+      "median": 20.7109375,
+      "min": 20.65625
+    },
+    "size": 64000,
+    "time_ms": {
+      "max": 4293.773135,
+      "median": 4218.60329,
+      "min": 4190.864328
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 548.515625,
+      "median": 545.5859375,
+      "min": 495.49609375
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 207.0546875,
+      "median": 201.24609375,
+      "min": 176.734375
+    },
+    "size": 250,
+    "time_ms": {
+      "max": 8.534823,
+      "median": 7.727194,
+      "min": 6.414485
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 767.66015625,
+      "median": 760.7578125,
+      "min": 687.94140625
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 426.83984375,
+      "median": 419.9296875,
+      "min": 364.94140625
+    },
+    "size": 1000,
+    "time_ms": {
+      "max": 32.530883,
+      "median": 31.132011,
+      "min": 29.048926
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 752.4921875,
+      "median": 631.2734375,
+      "min": 626.390625
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 406.42578125,
+      "median": 308.59765625,
+      "min": 303.8203125
+    },
+    "size": 4000,
+    "time_ms": {
+      "max": 116.531736,
+      "median": 111.277106,
+      "min": 107.712373
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 880.11328125,
+      "median": 768.76171875,
+      "min": 626.5625
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 539.9140625,
+      "median": 442.578125,
+      "min": 303.6484375
+    },
+    "size": 16000,
+    "time_ms": {
+      "max": 466.687485,
+      "median": 453.344743,
+      "min": 441.512208
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 664.2421875,
+      "median": 648.4375,
+      "min": 646.5703125
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 340.61328125,
+      "median": 327.7734375,
+      "min": 321.5859375
+    },
+    "size": 64000,
+    "time_ms": {
+      "max": 1831.594443,
+      "median": 1771.635987,
+      "min": 1714.636579
+    }
+  },
+  {
+    "checker": "harper",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 165.23046875,
+      "median": 163.71875,
+      "min": 163.18359375
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 4.078125,
+      "median": 4.0234375,
+      "min": 3.890625
+    },
+    "size": 250,
+    "time_ms": {
+      "max": 1.790327,
+      "median": 1.753976,
+      "min": 1.653728
+    }
+  },
+  {
+    "checker": "harper",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 165.390625,
+      "median": 163.53515625,
+      "min": 162.421875
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 4.14453125,
+      "median": 3.953125,
+      "min": 3.8359375
+    },
+    "size": 1000,
+    "time_ms": {
+      "max": 6.968365,
+      "median": 6.727003,
+      "min": 6.126491
+    }
+  },
+  {
+    "checker": "harper",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 218.5078125,
+      "median": 217.99609375,
+      "min": 216.375
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 57.9140625,
+      "median": 57.91015625,
+      "min": 57.76953125
+    },
+    "size": 4000,
+    "time_ms": {
+      "max": 25.498605,
+      "median": 24.290256,
+      "min": 21.752816
+    }
+  },
+  {
+    "checker": "harper",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 292.640625,
+      "median": 292.53125,
+      "min": 292.40234375
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 132.30078125,
+      "median": 132.2890625,
+      "min": 132.28125
+    },
+    "size": 16000,
+    "time_ms": {
+      "max": 435.839656,
+      "median": 406.437175,
+      "min": 401.117294
+    }
+  },
+  {
+    "checker": "harper",
+    "language": "en",
+    "peak_rss_mib": {
+      "max": 297.140625,
+      "median": 295.26171875,
+      "min": 294.9921875
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 136.45703125,
+      "median": 136.31640625,
+      "min": 136.2890625
+    },
+    "size": 64000,
+    "time_ms": {
+      "max": 1722.680408,
+      "median": 1677.609893,
+      "min": 1662.772037
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 377.4453125,
+      "median": 377.2734375,
+      "min": 376.921875
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 92.30078125,
+      "median": 92.203125,
+      "min": 92.18359375
+    },
+    "size": 250,
+    "time_ms": {
+      "max": 11.359855,
+      "median": 9.951763,
+      "min": 8.154733
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 377.18359375,
+      "median": 377.16796875,
+      "min": 377.0703125
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 92.3125,
+      "median": 92.19921875,
+      "min": 92.171875
+    },
+    "size": 1000,
+    "time_ms": {
+      "max": 43.961703,
+      "median": 43.448638,
+      "min": 37.768468
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 377.3359375,
+      "median": 377.08984375,
+      "min": 376.9609375
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 92.30078125,
+      "median": 92.25390625,
+      "min": 92.24609375
+    },
+    "size": 4000,
+    "time_ms": {
+      "max": 217.750324,
+      "median": 210.804634,
+      "min": 194.897973
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 377.2734375,
+      "median": 377.171875,
+      "min": 377.1015625
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 92.25390625,
+      "median": 92.22265625,
+      "min": 92.203125
+    },
+    "size": 16000,
+    "time_ms": {
+      "max": 1084.716169,
+      "median": 1021.46414,
+      "min": 914.205942
+    }
+  },
+  {
+    "checker": "rusty-lang-tool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 377.4921875,
+      "median": 377.48828125,
+      "min": 377.46875
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 92.33203125,
+      "median": 92.24609375,
+      "min": 92.1796875
+    },
+    "size": 64000,
+    "time_ms": {
+      "max": 4743.069791,
+      "median": 4689.991138,
+      "min": 4617.2832
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 1460.71875,
+      "median": 1299.04296875,
+      "min": 1076.828125
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 1133.09765625,
+      "median": 974.16015625,
+      "min": 753.25390625
+    },
+    "size": 250,
+    "time_ms": {
+      "max": 53.242271,
+      "median": 36.018573,
+      "min": 30.353677
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 1214.29296875,
+      "median": 1183.30078125,
+      "min": 1125.1953125
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 885.9375,
+      "median": 855.9765625,
+      "min": 795.74609375
+    },
+    "size": 1000,
+    "time_ms": {
+      "max": 266.094211,
+      "median": 215.195598,
+      "min": 134.584744
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 1491.375,
+      "median": 1258.234375,
+      "min": 1235.9296875
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 1170.6015625,
+      "median": 931.26171875,
+      "min": 911.015625
+    },
+    "size": 4000,
+    "time_ms": {
+      "max": 1133.541628,
+      "median": 834.865774,
+      "min": 610.953313
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 1463.35546875,
+      "median": 1188.89453125,
+      "min": 1085.64453125
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 1135.91015625,
+      "median": 862.96875,
+      "min": 763.015625
+    },
+    "size": 16000,
+    "time_ms": {
+      "max": 3770.59226,
+      "median": 3560.569799,
+      "min": 2884.659194
+    }
+  },
+  {
+    "checker": "languagetool",
+    "language": "de",
+    "peak_rss_mib": {
+      "max": 1464.859375,
+      "median": 1137.73046875,
+      "min": 1079.0546875
+    },
+    "repeats": 3,
+    "rss_growth_mib": {
+      "max": 1140.09375,
+      "median": 823.4375,
+      "min": 749.7578125
+    },
+    "size": 64000,
+    "time_ms": {
+      "max": 13712.286065,
+      "median": 13055.466369,
+      "min": 12327.144047
+    }
+  }
+]
