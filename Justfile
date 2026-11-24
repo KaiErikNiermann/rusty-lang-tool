@@ -154,6 +154,10 @@ wasm:
 web-dev:
     cd web && pnpm install && pnpm run dev
 
+# Dev server on the LAN over https (self-signed), so phones get WebCrypto; prints its addresses
+web-dev-lan port="5199":
+    cd web && pnpm install && DEV_HTTPS=1 pnpm exec vite dev --host 0.0.0.0 --port {{ port }} --strictPort
+
 # Stage artifacts + manifest into web/static (default English; `all` for every built language)
 web-stage langs="en":
     cd web && node scripts/stage-artifacts.mjs {{langs}}

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { sveltekit } from "@sveltejs/kit/vite";
+import basicSsl from "@vitejs/plugin-basic-ssl";
 import tailwindcss from "@tailwindcss/vite";
 import type { Root } from "hast";
 import { escapeSvelte, mdsvex, type MdsvexOptions } from "mdsvex";
@@ -90,8 +91,15 @@ const mdsvexOptions: MdsvexOptions = {
   rehypePlugins: [rehypeSlug, () => prefixLinks, () => wrapTables],
 };
 
+// `DEV_HTTPS=1` serves the dev server over https with a self-signed certificate (`just web-dev-lan`).
+// Browsers provide WebCrypto, which the checker needs to verify its downloads, only on https or
+// localhost, so a phone opening the dev server by LAN address needs this. The browser warns about
+// the certificate once.
+const devHttps = process.env.DEV_HTTPS === "1";
+
 export default defineConfig({
   plugins: [
+    ...(devHttps ? [basicSsl({ name: "rusty-lang-tool-dev" })] : []),
     rawArtifacts(),
     tailwindcss(),
     sveltekit({
