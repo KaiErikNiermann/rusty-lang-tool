@@ -1067,8 +1067,29 @@ fn lower_token(t: &pattern::TokenElementType, pattern_case_sensitive: bool) -> T
         t.case_sensitive.as_ref().map(is_yes),
         &exceptions_explicit,
     );
+    if t.chunk.is_some() || t.chunk_re.is_some() {
+        // We have no chunker, so a chunk constraint is not checked, with one exception: the
+        // sentence-start token never carries a chunk tag. LT's chunker skips tokens whose text is
+        // empty when it hands its tags back (`EnglishChunker.getAnalyzedTokenReadingsFor`, v6.8
+        // line 170), and SENT_START's text is empty, so a chunk-constrained token never matches it.
+        token.exceptions.push(ExceptionPat {
+            text: None,
+            postag: Some(SENTENCE_START_TAG.to_owned()),
+            regexp: false,
+            postag_regexp: false,
+            negate_pos: false,
+            inflected: false,
+            negate: false,
+            case_sensitive: false,
+            scope: ExceptionScope::Current,
+            space_before: None,
+        });
+    }
     token
 }
+
+/// LT's `JLanguageTool.SENTENCE_START_TAGNAME`, the tag of the zero-width token opening a sentence.
+const SENTENCE_START_TAG: &str = "SENT_START";
 
 /// Lower LT's `spacebefore` (`yes`/`no`/`ignore`) to the IR's optional whitespace constraint.
 fn space_before(s: &pattern::TokenSpacebeforeType) -> Option<bool> {
@@ -1530,6 +1551,31 @@ mod tests {
         for c in &rule.pattern[2..] {
             assert!(matches!(c, super::Construct::Unsupported { kind } if kind == "token-match"));
         }
+    }
+
+    /// A token with a chunk constraint, which we cannot check, still never matches the
+    /// sentence-start token (LT's chunker gives it no chunk tag); a token without one may.
+    #[test]
+    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
+    fn a_chunk_constrained_token_excludes_sentence_start() {
+        let rules = lower_rules(
+            "chunk",
+            r#"<rule id="R"><pattern><token chunk_re="E-NP.*"/><token chunk="B-NP-plural"/>
+               <token/></pattern><message>m</message></rule>"#,
+        );
+        let tok = |c: &super::Construct| match c {
+            super::Construct::Token(t) => t.clone(),
+            other => panic!("expected a token, got {other:?}"),
+        };
+        let sent_start = |t: &super::TokenPat| {
+            t.exceptions
+                .iter()
+                .any(|e| e.postag.as_deref() == Some("SENT_START") && e.text.is_none())
+        };
+        let pattern = &rules[0].pattern;
+        assert!(sent_start(&tok(&pattern[0])));
+        assert!(sent_start(&tok(&pattern[1])));
+        assert!(!sent_start(&tok(&pattern[2])));
     }
 
     /// `<match postag=…>` lowers to a synthesis part carrying every attribute the matcher needs;
