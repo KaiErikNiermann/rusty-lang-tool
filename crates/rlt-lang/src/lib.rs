@@ -79,6 +79,9 @@ pub struct SynthPolicy {
     pub case_exempt_lemmas: &'static [&'static str],
     /// Forms never offered (old spellings and `unsre`-style contractions still in the dictionary).
     pub forbidden_forms: &'static [&'static str],
+    /// Never offer a form starting with an apostrophe (English `'ve`, `'s`, `'re`:
+    /// `EnglishSynthesizer.isException`, LT v6.8 lines 143-146).
+    pub drop_apostrophe_initial: bool,
 }
 
 /// Where a language's morfologik POS dictionary comes from. Most languages publish a standalone
@@ -478,7 +481,21 @@ pub static EN: LangConfig = LangConfig {
     elision: &[],
     compounds: None,
     sentence_start_lowercase: false,
-    synth: None,
+    // `EnglishSynthesizer` (LT v6.8, `languagetool-language-modules/en/.../synthesis/en/
+    // EnglishSynthesizer.java`): `BaseSynthesizer` over `english_synth.dict` and `english_tags.txt`
+    // from the POS-dict jar, minus the forms its `isException` drops (lines 53 and 143-146). No case
+    // guard: it does not override `lookup`. Its `+DT`/`+INDT` article tags are handled by the matcher.
+    synth: Some(SynthConfig {
+        jar_dict_path: "org/languagetool/resource/en/english_synth.dict",
+        jar_info_path: "org/languagetool/resource/en/english_synth.info",
+        jar_tags_path: "org/languagetool/resource/en/english_tags.txt",
+        policy: SynthPolicy {
+            keep_case_class: false,
+            case_exempt_lemmas: &[],
+            forbidden_forms: &["ne'er", "e'er", "o'er", "ol'", "ma'am", "n't", "informations"],
+            drop_apostrophe_initial: true,
+        },
+    }),
 };
 
 /// German. The morfologik dict is complete (no AGID/closed-class); STTS-style tagset; compounds split.
@@ -567,6 +584,7 @@ pub static DE: LangConfig = LangConfig {
                 "wußtest",
                 "wüßtest",
             ],
+            drop_apostrophe_initial: false,
         },
     }),
 };

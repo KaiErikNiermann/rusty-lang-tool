@@ -246,9 +246,14 @@ impl DictSynthesizer {
         forms
     }
 
-    /// Drop the forms the language never offers (`GermanSynthesizer.synthesize`, lines 76 and 85).
+    /// Drop the forms the language never offers (`GermanSynthesizer.synthesize`, lines 76 and 85;
+    /// `EnglishSynthesizer.isException`, lines 143-146).
     fn drop_forbidden(&self, mut forms: Vec<String>) -> Vec<String> {
-        forms.retain(|f| !self.policy.forbidden_forms.contains(&f.as_str()));
+        let apostrophe = self.policy.drop_apostrophe_initial;
+        forms.retain(|f| {
+            let dropped = apostrophe && f.starts_with('\'');
+            !dropped && !self.policy.forbidden_forms.contains(&f.as_str())
+        });
         forms
     }
 }
@@ -352,6 +357,7 @@ mod tests {
                 keep_case_class: true,
                 case_exempt_lemmas: &["mein"],
                 forbidden_forms: &["paßt"],
+                drop_apostrophe_initial: false,
             },
         )
     }
@@ -429,6 +435,31 @@ mod tests {
         assert_eq!(forms, ["schnelle", "schnellen"]);
         assert_eq!(s.synthesize("Xyzzyq", "SUB:NOM:SIN:NEU"), [] as [String; 0]);
         assert_eq!(s.synthesize("unser", "PRO:POS:NOM:SIN:MAS:BEG"), ["unser"]);
+    }
+
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "reads built artifacts from disk; miri runs under fs isolation"
+    )]
+    fn the_english_artifact_inflects_and_drops_lt_s_exceptions() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/en/synth.rkyv");
+        let Ok(bytes) = std::fs::read(path) else {
+            eprintln!(
+                "skip: resources/en/synth.rkyv not present (cargo xtask build-synth --lang en)"
+            );
+            return;
+        };
+        let policy = rlt_lang::EN.synth.expect("English has a synthesizer").policy;
+        let s = DictSynthesizer::from_bytes(&bytes, policy).expect("load artifact");
+        // CAN_I_VBD's "Can I sent it?" -> the base form of the lemma "send".
+        assert_eq!(s.synthesize("send", "VB"), ["send"]);
+        assert_eq!(s.synthesize("go", "VBD"), ["went"]);
+        let re = Regex::new("^(?:VBZ)$").unwrap();
+        // `EnglishSynthesizer.isException` (LT v6.8, lines 143-146) drops "'s" and the like.
+        let forms = s.synthesize_matching("be", &re);
+        assert!(forms.contains(&"is".to_owned()), "{forms:?}");
+        assert!(forms.iter().all(|f| !f.starts_with('\'')), "{forms:?}");
     }
 
     #[test]
