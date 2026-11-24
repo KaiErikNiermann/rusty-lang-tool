@@ -68,11 +68,15 @@ pub fn fuzz_analyze(selector: u8, text: &str) {
             text.is_char_boundary(start) && text.is_char_boundary(end),
             "span {start}..{end} not on a char boundary",
         );
-        // Tagging / normalization / disambiguation never alter a token's surface text.
-        assert_eq!(
-            token.text,
-            text[start..end],
-            "token surface must equal its source span"
+        // Tagging and disambiguation never alter a token's surface text. The one rewrite is the
+        // English tokenizer's: `’` becomes `'` in tokens longer than one character, as LT's
+        // `EnglishWordTokenizer` does (`rlt-native/src/en_tokenize.rs`, `emit`).
+        let source = &text[start..end];
+        let typographic = source.chars().nth(1).is_some() && token.text == source.replace('’', "'");
+        assert!(
+            token.text == source || typographic,
+            "token surface {:?} must equal its source span {source:?}",
+            token.text
         );
     }
 }
