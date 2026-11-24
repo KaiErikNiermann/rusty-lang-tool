@@ -4,7 +4,7 @@
 //! sentences, each starting at another point of it and running on until it reaches the size, and
 //! written to `scaling/<lang>/size-<n>.jsonl`. Every checker then checks one size per process
 //! (so the process's peak memory belongs to that size), [`super::Measure::repeats`] processes per
-//! size, with [`WARMUP`] unmeasured and [`PASSES`] measured passes. `scaling.json` holds, per
+//! size, with as many unmeasured and measured passes as [`passes`] gives for the size. `scaling.json` holds, per
 //! checker, language and size: the time per check (median and range over the samples' per-text
 //! medians across repeats), the process's peak resident memory and its growth from loading to the
 //! peak (median and range over repeats).
@@ -21,9 +21,22 @@ use super::summary::spread;
 pub const SIZES: [usize; 5] = [250, 1_000, 4_000, 16_000, 64_000];
 /// Texts per size.
 pub const SAMPLES: usize = 3;
-/// Passes per process: long texts are slow on some checkers, so fewer than the main run.
-pub const WARMUP: usize = 1;
-pub const PASSES: usize = 2;
+/// Characters of text checked before measuring, per process, whatever the size: a JVM compiles
+/// LanguageTool's code only after it has run for a while, so one pass over three short texts left
+/// it cold (250 characters took 28.8 ms against 1.4 ms per sentence warm, 2026-11-24).
+const WARM_CHARS: usize = 200_000;
+/// Characters of text measured per process, so short sizes get as many samples as long ones.
+const MEASURE_CHARS: usize = 50_000;
+
+/// Warm-up and measured passes for texts of `size` characters: enough passes over the
+/// [`SAMPLES`] texts to cover [`WARM_CHARS`] and [`MEASURE_CHARS`], at least 1 and 2.
+pub fn passes(size: usize) -> (usize, usize) {
+    let per_pass = size * SAMPLES;
+    (
+        WARM_CHARS.div_ceil(per_pass).max(1),
+        MEASURE_CHARS.div_ceil(per_pass).max(2),
+    )
+}
 
 /// Write the scaling corpora for one language from its benchmark corpus's sentences.
 pub fn prepare(dir: &Path, code: &str) -> Result<()> {

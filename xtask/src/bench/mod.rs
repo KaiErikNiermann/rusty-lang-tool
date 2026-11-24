@@ -17,6 +17,16 @@ pub mod summary;
 
 pub use summary::summarise_dir;
 
+/// Rewrite every summary of a results directory: `summary.json`/`.md`, and `scaling.json` when
+/// it has a scaling run.
+pub fn summarise_all(dir: &Path, langs: &[String]) -> Result<String> {
+    let table = summarise_dir(dir, langs)?;
+    if dir.join("scaling").is_dir() {
+        scaling::summarise(dir, langs)?;
+    }
+    Ok(table)
+}
+
 use process::{run_worker, wait_idle};
 
 use std::collections::BTreeSet;
@@ -70,6 +80,9 @@ pub struct Measure {
     /// Also measure how time and memory grow with text length (`scaling.rs`; slower).
     #[arg(long)]
     pub scaling: bool,
+    /// Skip the main corpus and measure only the scaling run (into an existing results directory).
+    #[arg(long, requires = "scaling")]
+    pub scaling_only: bool,
 }
 
 /// `bench-lt-run`: run the workers over a results directory that `bench-lt` prepared.
@@ -275,7 +288,7 @@ pub fn measure(run: &RunOptions) -> Result<()> {
         run.dir.join("machine.json"),
         serde_json::to_string_pretty(&machine(&m.java))?,
     )?;
-    for code in &run.langs {
+    for code in run.langs.iter().filter(|_| !m.scaling_only) {
         let dir = run.dir.join(code);
         let corpus = dir.join("corpus.jsonl").display().to_string();
         for repeat in 0..m.repeats {
@@ -299,9 +312,7 @@ pub fn measure(run: &RunOptions) -> Result<()> {
                     .display()
                     .to_string();
                 for repeat in 0..m.repeats {
-                    for (name, argv) in
-                        workers(run, code, &corpus, (scaling::WARMUP, scaling::PASSES), true)?
-                    {
+                    for (name, argv) in workers(run, code, &corpus, scaling::passes(size), true)? {
                         wait_idle(m.allow_busy)?;
                         println!(
                             "{code}: scaling {size} chars, {name}, repeat {}",

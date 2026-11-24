@@ -320,7 +320,7 @@ fn main() -> Result<()> {
         Task::BenchLt(opts) => bench::run(&opts, &lt_version()),
         Task::BenchLtRun(opts) => bench::measure(&opts),
         Task::BenchLtSummary { dir, langs } => {
-            bench::summarise_dir(&dir, &langs).map(|t| print!("{t}"))
+            bench::summarise_all(&dir, &langs).map(|t| print!("{t}"))
         }
         Task::FetchNgrams => fetch_ngrams(),
         Task::BuildConfusion { lang, .. } if lang == "en" => {
