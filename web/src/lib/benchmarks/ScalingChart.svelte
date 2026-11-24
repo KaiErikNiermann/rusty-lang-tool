@@ -77,6 +77,11 @@
     `(${r.time_ms.min.toFixed(1)} to ${r.time_ms.max.toFixed(1)}), peak memory ` +
     `${Math.round(r.peak_rss_mib.median)} MiB (${Math.round(r.peak_rss_mib.min)} to ${Math.round(r.peak_rss_mib.max)})`;
   const CAP = 4;
+  /** The point's radius plus its ring, in px (r="4" and a 2 px stroke centred on the edge). */
+  const POINT = 5;
+  /** Whether a whisker from `a` to `b` reaches at least 3 px past a point at `y`. */
+  const pokesOut = (y: number, a: number, b: number): boolean =>
+    Math.max(Math.abs(a - y), Math.abs(b - y)) >= POINT + 3;
 </script>
 
 <figure class="chart">
@@ -123,14 +128,15 @@
           {@const cx = x(r.size)}
           <g style:--mark={s.color}>
             <title>{label(s, r)}</title>
-            <!-- No whisker where the range is under 2 px: it would be two caps hidden by the point. -->
-            {#if yTime(r.time_ms.min) - yTime(r.time_ms.max) >= 2}
+            <!-- A whisker only where it reaches past the point: one hidden behind it says nothing
+                 (the range stays in the tooltip). -->
+            {#if pokesOut(yTime(r.time_ms.median), yTime(r.time_ms.min), yTime(r.time_ms.max))}
             <path
               class="whisker"
               d="M{cx},{yTime(r.time_ms.min)}V{yTime(r.time_ms.max)}M{cx - CAP},{yTime(r.time_ms.min)}h{2 * CAP}M{cx - CAP},{yTime(r.time_ms.max)}h{2 * CAP}"
             />
             {/if}
-            {#if yMem(r.peak_rss_mib.max) - yMem(r.peak_rss_mib.min) >= 2}
+            {#if pokesOut(yMem(r.peak_rss_mib.median), yMem(r.peak_rss_mib.min), yMem(r.peak_rss_mib.max))}
             <path
               class="whisker"
               d="M{cx},{yMem(r.peak_rss_mib.min)}V{yMem(r.peak_rss_mib.max)}M{cx - CAP},{yMem(r.peak_rss_mib.min)}h{2 * CAP}M{cx - CAP},{yMem(r.peak_rss_mib.max)}h{2 * CAP}"

@@ -117,6 +117,8 @@
 
     /* Room kept at the end of each bar row for the value label ("1358 MiB" at 12px and its gap). */
     --value-room: 4.5rem;
+    /* The same for a chart whose labels carry a spread ("1486 ± 3.5 ms"). */
+    --value-room-wide: 6.5rem;
 
     /* Even, like the bar's 14px height, so the line centres on the bar in whole pixels (a 1.5px
        line rendered 0.85 device px low at 1x, measured 2026-11-23). */

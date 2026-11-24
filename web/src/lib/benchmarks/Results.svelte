@@ -57,12 +57,12 @@
     s ? ([s.min, s.max] as const) : undefined;
   const hasCold = latest?.rows.some((r) => r.kinds.sentence.cold_ms_per_text) ?? false;
 
-  /** Fewer decimals for larger times: 1.61 ms, 24.4 ms, 1580 ms. */
+  /** Fewer decimals for larger times: 1.61, 24.4, 1580 (ms). */
   const ms = (v: number): string => {
-    if (v < 10) return `${v.toFixed(2)} ms`;
-    return v < 100 ? `${v.toFixed(1)} ms` : `${Math.round(v)} ms`;
+    if (v < 10) return v.toFixed(2);
+    return v < 100 ? v.toFixed(1) : String(Math.round(v));
   };
-  const mib = (v: number): string => `${Math.round(v)} MiB`;
+  const mib = (v: number): string => String(Math.round(v));
   const num = (v: number | undefined, digits: number): string =>
     v === undefined ? "" : v.toFixed(digits);
 
@@ -91,6 +91,7 @@
     series={measured}
     groups={groups([["", (r) => r.kinds.sentence.latency_ms.p50, quartiles]])}
     format={ms}
+    unit="ms"
   />
 
   {#if hasCold}
@@ -103,6 +104,7 @@
         ["warmed up", (r) => r.kinds.sentence.warm_ms_per_text?.median, (r) => range(r.kinds.sentence.warm_ms_per_text)],
       ])}
       format={ms}
+    unit="ms"
     />
   {/if}
 
@@ -112,6 +114,7 @@
     series={measured}
     groups={groups([["", (r) => r.ready_ms, (r) => r.ready_ms_range]])}
     format={ms}
+    unit="ms"
   />
 
   <BarChart
@@ -120,6 +123,7 @@
     series={measured}
     groups={groups([["", (r) => r.peak_rss_mib, (r) => r.peak_rss_mib_range]])}
     format={mib}
+    unit="MiB"
   />
 
   {#if before && before.id !== latest.id}
@@ -132,6 +136,7 @@
       ]}
       groups={beforeAfter}
       format={ms}
+    unit="ms"
     />
   {/if}
 
@@ -191,7 +196,7 @@
       {#if rows.length > 0}
         <ScalingChart
           title="{l.label}: time and memory by text length"
-          caption="Above the axis: time per check (log scale). Below it: peak memory of the process. Text length on a log scale."
+          caption="Above the axis: time per check (log scale). Below it: peak memory of the process. Text length on a log scale. Whiskers span the samples and processes; a range too narrow to reach past its point is in the point's tooltip instead."
           series={CHECKERS.filter((c) => !c.hatch)}
           {rows}
         />
