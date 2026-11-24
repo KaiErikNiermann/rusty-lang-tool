@@ -37,7 +37,8 @@ pub struct LangConfig {
     /// apostrophe — French `l'homme` → `l'` + `homme`, Italian `dell'arte` → `dell'` + `arte`. Each
     /// entry is the lower-case clitic *including* its trailing apostrophe; the split only fires on an
     /// **internal** apostrophe, so terminal-apostrophe truncations (Italian `po'`, `va'`) are untouched.
-    /// Empty for languages without apostrophe elision (en contractions stay whole; de/ru/ar/es).
+    /// Empty for languages without apostrophe elision (en/de/ru/ar/es; English contractions are split by
+    /// its [`WordTokenizer::English`]).
     pub elision: &'static [&'static str],
     /// Compound-word splitting rules, if the language compounds (German does; English doesn't).
     pub compounds: Option<Compounding>,
@@ -46,9 +47,22 @@ pub struct LangConfig {
     /// "Ich" is a pronoun as well as the noun "das Ich". Languages without it keep the tagger's
     /// plain exact-then-lower-case lookup.
     pub sentence_start_lowercase: bool,
+    /// How words are split into tokens.
+    pub word_tokenizer: WordTokenizer,
     /// Word-form synthesis for suggestions (`<match postag=…>`), for languages whose synthesis
     /// dictionary is wired in; `None` leaves such suggestions as the matcher renders them without one.
     pub synth: Option<SynthConfig>,
+}
+
+/// A language's word tokenizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordTokenizer {
+    /// Runs of letters, digits and apostrophes are words; every other non-space character is a
+    /// token of its own.
+    Generic,
+    /// LT's `EnglishWordTokenizer` (v6.8): contractions split (`it` + `'s`, `do` + `n't`),
+    /// hyphenated words whole, typographic apostrophes read as straight ones.
+    English,
 }
 
 /// Where a language's synthesis dictionary comes from and how its lookups are filtered.
@@ -481,6 +495,7 @@ pub static EN: LangConfig = LangConfig {
     elision: &[],
     compounds: None,
     sentence_start_lowercase: false,
+    word_tokenizer: WordTokenizer::English,
     // `EnglishSynthesizer` (LT v6.8, `languagetool-language-modules/en/.../synthesis/en/
     // EnglishSynthesizer.java`): `BaseSynthesizer` over `english_synth.dict` and `english_tags.txt`
     // from the POS-dict jar, minus the forms its `isException` drops (lines 53 and 143-146). No case
@@ -492,7 +507,15 @@ pub static EN: LangConfig = LangConfig {
         policy: SynthPolicy {
             keep_case_class: false,
             case_exempt_lemmas: &[],
-            forbidden_forms: &["ne'er", "e'er", "o'er", "ol'", "ma'am", "n't", "informations"],
+            forbidden_forms: &[
+                "ne'er",
+                "e'er",
+                "o'er",
+                "ol'",
+                "ma'am",
+                "n't",
+                "informations",
+            ],
             drop_apostrophe_initial: true,
         },
     }),
@@ -544,6 +567,7 @@ pub static DE: LangConfig = LangConfig {
         min_part_len: 3,
     }),
     sentence_start_lowercase: true,
+    word_tokenizer: WordTokenizer::Generic,
     // `GermanSynthesizer` (LT v6.8): its `REMOVE` list and `lookup` case guard, reading
     // `german_synth.dict` and `german_tags.txt` from the same jar as the POS dictionary.
     synth: Some(SynthConfig {
@@ -629,6 +653,7 @@ pub static RU: LangConfig = LangConfig {
     elision: &[],
     compounds: None,
     sentence_start_lowercase: false,
+    word_tokenizer: WordTokenizer::Generic,
     synth: None,
 };
 
@@ -675,6 +700,7 @@ pub static AR: LangConfig = LangConfig {
     elision: &[],
     compounds: None,
     sentence_start_lowercase: false,
+    word_tokenizer: WordTokenizer::Generic,
     synth: None,
 };
 
@@ -722,6 +748,7 @@ pub static FR: LangConfig = LangConfig {
     ],
     compounds: None,
     sentence_start_lowercase: false,
+    word_tokenizer: WordTokenizer::Generic,
     synth: None,
 };
 
@@ -766,6 +793,7 @@ pub static ES: LangConfig = LangConfig {
     elision: &[],
     compounds: None,
     sentence_start_lowercase: false,
+    word_tokenizer: WordTokenizer::Generic,
     synth: None,
 };
 
@@ -812,6 +840,7 @@ pub static IT: LangConfig = LangConfig {
     ],
     compounds: None,
     sentence_start_lowercase: false,
+    word_tokenizer: WordTokenizer::Generic,
     synth: None,
 };
 

@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod compound;
+mod en_tokenize;
 mod srx_subset;
 mod synth;
 mod tagger;
@@ -26,7 +27,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use rlt_core::{Analysis, Disambiguator, Engine, Span, Token, push_unique};
-use rlt_lang::{Compounding, LangConfig, Normalization, TagSet};
+use rlt_lang::{Compounding, LangConfig, Normalization, TagSet, WordTokenizer};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 /// Errors constructing the engine from its artifacts.
@@ -63,6 +64,7 @@ pub struct NativeEngine {
     elision: &'static [&'static str],
     /// Add the lower-case form's analyses to the sentence-initial word (German).
     sentence_start_lowercase: bool,
+    word_tokenizer: WordTokenizer,
 }
 
 impl NativeEngine {
@@ -80,6 +82,7 @@ impl NativeEngine {
             normalization: Normalization::None,
             elision: &[],
             sentence_start_lowercase: false,
+            word_tokenizer: WordTokenizer::Generic,
         }
     }
 
@@ -130,6 +133,7 @@ impl NativeEngine {
             normalization: cfg.normalization,
             elision: cfg.elision,
             sentence_start_lowercase: cfg.sentence_start_lowercase,
+            word_tokenizer: cfg.word_tokenizer,
         })
     }
 
@@ -190,7 +194,17 @@ impl Engine for NativeEngine {
                 tags: vec![self.tagset.sent_start.to_owned()],
                 lemmas: Vec::new(),
             }];
-            tokenize_into(&text[range.clone()], range.start, &mut sentence);
+            match self.word_tokenizer {
+                WordTokenizer::Generic => {
+                    tokenize_into(&text[range.clone()], range.start, &mut sentence);
+                }
+                WordTokenizer::English => en_tokenize::tokenize(
+                    &text[range.clone()],
+                    range.start,
+                    &|w| self.en_is_tagged(w),
+                    &mut sentence,
+                ),
+            }
             // Romance elision: split `l'homme` → `l'` + `homme` so each clitic is tagged from the dict.
             if !self.elision.is_empty() {
                 sentence = apply_elision(sentence, self.elision);
@@ -246,6 +260,38 @@ impl Engine for NativeEngine {
 }
 
 impl NativeEngine {
+    /// Whether LT's `EnglishTagger.tag` gives `word` a reading (v6.8, `EnglishTagger.java` lines
+    /// 58-100): the word itself; its lower-case form unless it is lower-case or mixed-case; for an
+    /// all-upper-case word, its capitalised form; for a word ending in `in'`, the `ing` form.
+    fn en_is_tagged(&self, word: &str) -> bool {
+        let lower = word.to_lowercase();
+        let known = |w: &str| self.tagger.is_known_exact(w);
+        let all_upper = case::is_all_uppercase(word);
+        let mut tagged = known(word);
+        if !tagged && lower != word && !case::is_mixed_case(word) {
+            tagged = known(&lower);
+        }
+        if !tagged && all_upper {
+            let mut chars = lower.chars();
+            let first_upper: String = chars
+                .next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .chain(chars)
+                .collect();
+            tagged = known(&first_upper);
+        }
+        if !tagged && lower.ends_with("in'") {
+            let g = if all_upper { "G" } else { "g" };
+            let corrected = format!("{}{g}", &word[..word.len() - 1]);
+            tagged = known(&corrected)
+                || (lower != word
+                    && !case::is_mixed_case(word)
+                    && known(&corrected.to_lowercase()));
+        }
+        tagged
+    }
+
     /// Add the analyses of `token`'s lower-case form when it differs ("Ich" also gets "ich").
     fn add_lowercase_analyses(&self, token: &mut Token) {
         let lower = token.text.to_lowercase();
@@ -341,9 +387,31 @@ fn push_structural_tags(token: &mut Token, tagset: &TagSet) {
     }
 }
 
-/// Whether `c` belongs to a word token (vs. a standalone punctuation/symbol token). Apostrophe is
-/// included so contractions stay one token for now; the differential test against nlprule will guide
-/// refinements (hyphens, contraction splitting, …).
+/// LT's `StringTools` case tests (v6.8, `languagetool-core/.../tools/StringTools.java` lines
+/// 180-247), on letters only.
+mod case {
+    /// `isAllUppercase`: no lower-case letter.
+    pub(crate) fn is_all_uppercase(s: &str) -> bool {
+        !s.chars().any(|c| c.is_alphabetic() && c.is_lowercase())
+    }
+
+    /// `isMixedCase`: not all upper-case, not capitalised, and not all lower-case.
+    pub(crate) fn is_mixed_case(s: &str) -> bool {
+        let not_all_lower = s.chars().any(|c| c.is_alphabetic() && !c.is_lowercase());
+        !is_all_uppercase(s) && !is_capitalized(s) && not_all_lower
+    }
+
+    /// `isCapitalizedWord`: an upper-case first character and no other non-lower-case letter.
+    fn is_capitalized(s: &str) -> bool {
+        let mut chars = s.chars();
+        chars.next().is_some_and(char::is_uppercase)
+            && chars.all(|c| !c.is_alphabetic() || c.is_lowercase())
+    }
+}
+
+/// Whether `c` belongs to a word token in the generic tokenizer (vs. a standalone punctuation or
+/// symbol token). Apostrophe is included, so contractions stay one token; English has its own
+/// tokenizer (`en_tokenize`), which splits them as LT does.
 fn is_word_char(c: char) -> bool {
     // Nonspacing marks (Mn) are combining by definition — never a token of their own — so they fold
     // into the adjacent word (Arabic tashkeel, Hebrew niqqud, combining diacritics on decomposed
@@ -624,6 +692,7 @@ mod tests {
             let tagger = Tagger::from_bytes(&artifact).unwrap();
             let mut e = NativeEngine::new(Segmenter::from_srx(&xml, "de").unwrap(), tagger);
             e.sentence_start_lowercase = cfg.sentence_start_lowercase;
+            e.word_tokenizer = cfg.word_tokenizer;
             e
         };
         let tags = |e: &NativeEngine, text: &str| -> Vec<Vec<String>> {

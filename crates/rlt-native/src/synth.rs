@@ -450,7 +450,10 @@ mod tests {
             );
             return;
         };
-        let policy = rlt_lang::EN.synth.expect("English has a synthesizer").policy;
+        let policy = rlt_lang::EN
+            .synth
+            .expect("English has a synthesizer")
+            .policy;
         let s = DictSynthesizer::from_bytes(&bytes, policy).expect("load artifact");
         // CAN_I_VBD's "Can I sent it?" -> the base form of the lemma "send".
         assert_eq!(s.synthesize("send", "VB"), ["send"]);

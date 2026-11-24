@@ -141,6 +141,12 @@ impl Tagger {
         self.index(word).is_some()
     }
 
+    /// Whether `word` itself, without the lower-case fallback, has an analysis.
+    #[must_use]
+    pub fn is_known_exact(&self, word: &str) -> bool {
+        self.fst.get(word.as_bytes()).is_some()
+    }
+
     /// Fill `token.tags` and `token.lemmas` from its analyses (deduplicated, order-preserving —
     /// matching the vendored engine's behaviour). Resolves interned indices in place.
     pub fn tag_token(&self, token: &mut Token) {
