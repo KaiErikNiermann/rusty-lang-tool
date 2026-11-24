@@ -1,0 +1,7 @@
+{
+  "commit": "9eaffa9",
+  "date": "2026-11-24",
+  "languagetool": "6.8",
+  "profile": "release build (rusty-lang-tool); default JVM flags (LanguageTool)",
+  "rustc": "rustc 1.101.0-nightly (5d8fec066 2026-10-16)"
+}

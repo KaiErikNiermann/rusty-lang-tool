@@ -1,0 +1,9 @@
+{
+  "cpu": "Intel(R) Core(TM) i7-7700K CPU @ 4.20GHz",
+  "java": "openjdk version \"21.0.13.1\" 2026-11-17 LTS",
+  "kernel": "6.19.11-arch1-1",
+  "load_average_at_start": "0.18 0.12 0.09 1/862 2036537",
+  "logical_cpus": 8,
+  "memory_gib": 15,
+  "time": "2026-11-24T10:43:01+01:00"
+}
