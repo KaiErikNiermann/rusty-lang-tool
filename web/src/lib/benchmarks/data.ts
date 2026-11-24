@@ -12,21 +12,33 @@ const Latency = v.object({
   p99: v.number(),
   max: v.number(),
 });
+/** Median and range over repeats, passes or samples (`summary.rs` `spread`). */
+const Spread = v.object({ median: v.number(), min: v.number(), max: v.number() });
+const Range = v.tuple([v.number(), v.number()]);
+const NullableNumber = v.nullable(v.number());
+
 const Kind = v.object({
   texts: v.number(),
   chars: v.number(),
   matches: v.number(),
   latency_ms: Latency,
-  chars_per_s: v.object({ median: v.number(), min: v.number(), max: v.number() }),
+  chars_per_s: Spread,
+  // Absent in runs from before the cold pass was recorded.
+  cold_ms_per_text: v.optional(v.nullable(Spread)),
+  warm_ms_per_text: v.optional(v.nullable(Spread)),
 });
 const Row = v.object({
   language: v.string(),
-  checker: v.picklist(["rusty-lang-tool", "languagetool", "languagetool-restricted"]),
+  checker: v.picklist(["rusty-lang-tool", "languagetool", "languagetool-restricted", "harper"]),
+  repeats: v.optional(v.number()),
   ready_ms: v.number(),
+  ready_ms_range: v.optional(Range),
   load_ms: v.number(),
-  first_check_ms: v.number(),
+  first_check_ms: v.union([v.number(), Spread]),
   peak_rss_mib: v.number(),
-  heap_used_after_gc_mib: v.nullable(v.number()),
+  peak_rss_mib_range: v.optional(Range),
+  ready_rss_mib: v.optional(v.nullable(Spread)),
+  heap_used_after_gc_mib: v.optional(NullableNumber),
   kinds: v.object({ sentence: Kind, paragraph: Kind }),
 });
 const Build = v.object({
@@ -43,16 +55,30 @@ const Machine = v.object({
   java: v.string(),
 });
 
+/** One point of the text-size scaling run (`scaling.rs`). */
+const ScalingRow = v.object({
+  language: v.string(),
+  checker: v.picklist(["rusty-lang-tool", "languagetool", "languagetool-restricted", "harper"]),
+  size: v.number(),
+  repeats: v.number(),
+  time_ms: Spread,
+  peak_rss_mib: Spread,
+  rss_growth_mib: Spread,
+});
+
 export type Row = v.InferOutput<typeof Row>;
+export type ScalingRow = v.InferOutput<typeof ScalingRow>;
 export type Checker = Row["checker"];
 export interface Run {
   readonly id: string;
   readonly build: v.InferOutput<typeof Build>;
   readonly machine: v.InferOutput<typeof Machine>;
   readonly rows: readonly Row[];
+  /** Present when the run measured scaling with text size. */
+  readonly scaling: readonly ScalingRow[];
 }
 
-const files = import.meta.glob<unknown>("../../../../bench/results/*/{build,machine,summary}.json", {
+const files = import.meta.glob<unknown>("../../../../bench/results/*/{build,machine,summary,scaling}.json", {
   eager: true,
   import: "default",
 });
@@ -67,6 +93,7 @@ export const runs: readonly Run[] = Object.keys(files)
       build: v.parse(Build, files[`${dir}/build.json`]),
       machine: v.parse(Machine, files[`${dir}/machine.json`]),
       rows: v.parse(v.array(Row), files[summary]),
+      scaling: v.parse(v.array(ScalingRow), files[`${dir}/scaling.json`] ?? []),
     };
   })
   .toSorted((a, b) => a.id.localeCompare(b.id));

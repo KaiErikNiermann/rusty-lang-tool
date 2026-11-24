@@ -42,10 +42,11 @@
   --color-warn-soft: color-mix(in oklch, var(--color-warn) 12%, transparent);
   --color-danger: light-dark(oklch(55% 0.19 25deg), oklch(72% 0.16 25deg));
 
-  /* Chart series, in fixed order (the dataviz reference palette's first three slots, validated as
-     a set against --color-surface in both schemes; light aqua is under 3:1, so every chart prints
-     its values and has a table). "before" is the same checker at an earlier commit: context, not
-     an identity, so it takes the dimmed ink. */
+  /* Chart series, one per checker, in every chart (the dataviz reference palette's first three
+     slots, validated as a set, all pairs, against --color-surface in both schemes; light aqua is
+     under 3:1, so every chart prints its values and has a table): 1 rusty-lang-tool, 2
+     LanguageTool (hatched when restricted to our rules: the same checker), 3 Harper. "before" is
+     the same checker at an earlier commit: context, not an identity, so it takes the dimmed ink. */
   --color-series-1: light-dark(#2a78d6, #3987e5);
   --color-series-2: light-dark(#eb6834, #d95926);
   --color-series-3: light-dark(#1baf7a, #199e70);
@@ -122,6 +123,7 @@
     --whisker-width: 2px;
     --whisker-cap: 0.625rem;
     --whisker-ring: 1px;
+    --hatch-band: 3px;
     --shadow-pop: 0 0.75rem 2.5rem color-mix(in oklch, var(--color-ink) 18%, transparent);
   }
 

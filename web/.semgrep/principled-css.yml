@@ -212,8 +212,18 @@ rules:
     paths:
       include: ["*.css", "*.svelte", "*.vue"]
       exclude: ["*.min.css"]
-    pattern-regex: >-
-      (?m)^(?!\s*@)[^\n]*?(?<![-\w])((padding|margin|border|inset|scroll-padding|scroll-margin)-(left|right|top|bottom)|(width|height|max-width|max-height|min-width|min-height|top|bottom|left|right|float|text-align\s*:\s*(left|right)))\s*:
+    # A component's <script> holds TypeScript, where `left:`, `top:` or `width:` are object keys or
+    # parameters (a chart's margins, 2026-11-24), so script blocks are excluded. `text-align` takes
+    # its own alternative: it was spelled so that it needed a second colon and never matched.
+    options:
+      generic_ellipsis_max_span: 10000
+    patterns:
+      - pattern-regex: >-
+          (?m)^(?!\s*@)[^\n]*?(?<![-\w])(((padding|margin|border|inset|scroll-padding|scroll-margin)-(left|right|top|bottom)|width|height|max-width|max-height|min-width|min-height|top|bottom|left|right|float)\s*:|text-align\s*:\s*(left|right)\b)
+      - pattern-not-inside: |
+          <script ...>
+          ...
+          </script>
 
   - id: pc8-tailwind-physical-utility
     languages: [generic]
