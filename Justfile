@@ -65,8 +65,8 @@ dup:
 deny:
     cargo deny check advisories
 
-# The blocking gate mirrored from CI / pre-push (clippy + semgrep + duplication + advisories + coherence + tests)
-check: clippy semgrep semgrep-test web-semgrep dup deny coherence test
+# The blocking gate mirrored from CI / pre-push (clippy + semgrep + web lint + duplication + advisories + coherence + tests)
+check: clippy semgrep semgrep-test web-semgrep web-lint dup deny coherence test
 
 # --- LanguageTool data & artifacts ---
 

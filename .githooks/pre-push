@@ -20,6 +20,13 @@ else
     echo "  skipped: no poetry env — run \`just semgrep-setup\` to enable this gate"
 fi
 
+echo "[pre-push] web lint (ESLint + stylelint, as CI's web job runs it)"
+if command -v pnpm >/dev/null 2>&1 && [ -d web/node_modules ]; then
+    (cd web && pnpm run lint)
+else
+    echo "  skipped: run \`pnpm --prefix web install\` to enable this gate"
+fi
+
 echo "[pre-push] jscpd (duplication threshold in .jscpd.json)"
 if command -v jscpd >/dev/null 2>&1; then
     jscpd --config .jscpd.json --silent
