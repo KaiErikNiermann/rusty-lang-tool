@@ -420,7 +420,9 @@ fn random_text_gives_ranges_on_character_boundaries_in_every_staged_language() {
 fn the_clock_decides_the_year_of_a_date_without_one() {
     use rusty_lang_tool::{Date, FixedClock};
     let dir = staged_or_skip!();
-    if !dir.join("artifacts/de-grammar.rkyv.gz").is_file() {
+    // Ask the manifest, not one file: staging another language rewrites the manifest and leaves
+    // earlier German files behind, which a file check alone takes for German being staged.
+    if !staged_languages(&dir).iter().any(|c| c == "de") {
         eprintln!("skip: German is not staged");
         return;
     }
