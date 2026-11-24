@@ -6,7 +6,7 @@ import { languagesOf, parseManifest, type LanguageInfo, type Manifest } from "./
 import { Emitter, Store, type EventSource, type Readable } from "./observable.js";
 import type { FromWorker, InlineRunner, ToWorker, Transport, WorkerConfig } from "./protocol.js";
 import { absolute, normalizeSources, type ArtifactSource } from "./sources.js";
-import { detectSupport } from "./support.js";
+import { detectSupport, type Feature } from "./support.js";
 import { TRACKS, type CheckResult, type CheckerEvent, type LayerEvent, type LoadPlan, type LoadState, type Track } from "./types.js";
 import type { WasmInput } from "./wasm.js";
 
@@ -259,6 +259,18 @@ function validateLanguages(manifest: Manifest, languages: readonly string[] | un
 }
 
 /**
+ * Why the checker cannot start. Browsers hide WebCrypto outside a secure context (a page on plain
+ * `http:` from anywhere but localhost), the usual cause when only it is missing, so say so.
+ */
+function unsupportedMessage(missing: readonly Feature[]): string {
+  const lacks = `this environment lacks ${missing.join(", ")}`;
+  const insecure = (globalThis as { isSecureContext?: boolean }).isSecureContext === false;
+  return missing.includes("WebCrypto") && insecure
+    ? `${lacks}: browsers only provide it on pages served over https or from localhost`
+    : lacks;
+}
+
+/**
  * Start a checker: check the environment, fetch and validate the manifest, start the worker and
  * load the wasm module.
  *
@@ -268,7 +280,7 @@ function validateLanguages(manifest: Manifest, languages: readonly string[] | un
 export async function createChecker(options: CheckerOptions): Promise<Checker> {
   const support = detectSupport();
   if (!support.supported) {
-    throw new RltError("unsupported", `this environment lacks ${support.missing.join(", ")}`);
+    throw new RltError("unsupported", unsupportedMessage(support.missing));
   }
   const runner = options.worker ?? "auto";
   if (options.fetch && !isInline(runner)) {
