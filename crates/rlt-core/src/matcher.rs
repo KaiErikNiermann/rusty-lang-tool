@@ -182,12 +182,64 @@ impl IrMatcher {
 
     fn diagnostics(&self, text: &str, tokens: &[Token]) -> Vec<Diagnostic> {
         let mut out: Vec<Diagnostic> = Vec::new();
-        // A rule can only match a text that contains every word it requires (LT skips such rules
-        // per sentence the same way, `PatternRule.canBeIgnoredFor`). The rules tried at every
-        // position are narrowed to those once per text, in index order as before, so the output
-        // does not change.
-        let words = TextWords::new(tokens);
-        let lower = &words.lower;
+        let lower: Vec<String> = tokens
+            .iter()
+            .map(|t| crate::fold_case(&t.text).collect())
+            .collect();
+        // Reused across every (start, rule) pair so the capture slots and failure marks are not
+        // reallocated for each of the thousands of rule attempts per token.
+        let mut scratch = MatchScratch::default();
+        // Per start position, each first-element test's outcome: 0 not run yet, 1 holds, 2 fails.
+        let mut first_ok = vec![0u8; self.first_reps.len()];
+        // A rule can only match a sentence that contains every word it requires, so it is tried
+        // only at positions in such sentences: LT skips rules per sentence the same way
+        // (`PatternRule.canBeIgnoredFor`), as it matches one sentence at a time. A match starting
+        // in one sentence and needing a word of the next is one LT never makes. The rules tried
+        // at each position stay in index order.
+        for sentence in sentence_ranges(tokens) {
+            let words = TextWords::from_lower(&lower[sentence.clone()]);
+            self.sentence_diagnostics(
+                text,
+                tokens,
+                &lower,
+                sentence,
+                &words,
+                &mut scratch,
+                &mut first_ok,
+                &mut out,
+            );
+        }
+        for rr in &self.regexp_rules {
+            rr.diagnostics(text, &mut out);
+        }
+        // De-duplicate identical (span, rule) hits produced at overlapping start positions.
+        out.sort_by(|a, b| {
+            (a.span.start, a.span.end, &a.code).cmp(&(b.span.start, b.span.end, &b.code))
+        });
+        out.dedup_by(|a, b| a.span == b.span && a.code == b.code);
+        out
+    }
+
+    /// The pattern rules' matches starting in the tokens `sentence` of `tokens`, appended to
+    /// `out`; `words` are that sentence's words.
+    ///
+    /// A match may still run on past the sentence's end. Bounding it there (as LT, matching one
+    /// sentence at a time, does) made 3 correct German examples fire on 2026-11-24: our segmenter
+    /// splits after abbreviations LT does not split after ("v. u. Z."), and the antipatterns that
+    /// spanned that false boundary stopped suppressing. It waits for segmentation parity.
+    #[allow(clippy::too_many_arguments)] // the per-text state, reused across sentences
+    fn sentence_diagnostics(
+        &self,
+        text: &str,
+        tokens: &[Token],
+        lower: &[String],
+        sentence: std::ops::Range<usize>,
+        words: &TextWords,
+        scratch: &mut MatchScratch,
+        first_ok: &mut [u8],
+        out: &mut Vec<Diagnostic>,
+    ) {
+        let synth = self.synthesizer.as_deref();
         let possible = |ri: &usize| words.allows(&self.rules[*ri].required);
         let mut general: Vec<usize> = words
             .present
@@ -200,13 +252,8 @@ impl IrMatcher {
             .collect();
         general.sort_unstable();
         general.dedup();
-        // Reused across every (start, rule) pair so the capture slots and failure marks are not
-        // reallocated for each of the thousands of rule attempts per token.
-        let mut scratch = MatchScratch::default();
-        let synth = self.synthesizer.as_deref();
-        // Per start position, each first-element test's outcome: 0 not run yet, 1 holds, 2 fails.
-        let mut first_ok = vec![0u8; self.first_reps.len()];
-        for (start, key) in lower.iter().enumerate() {
+        for start in sentence {
+            let key = &lower[start];
             first_ok.fill(0);
             let literal = self
                 .by_first_literal
@@ -234,8 +281,7 @@ impl IrMatcher {
                     }
                 }
                 scratch.reset(&rule.elements, tokens, start);
-                if let Some(end) =
-                    match_elements(&rule.elements, 0, tokens, start, &mut scratch, synth)
+                if let Some(end) = match_elements(&rule.elements, 0, tokens, start, scratch, synth)
                 {
                     if suppressed(rule, tokens, start, end, synth) {
                         continue;
@@ -266,15 +312,6 @@ impl IrMatcher {
                 }
             }
         }
-        for rr in &self.regexp_rules {
-            rr.diagnostics(text, &mut out);
-        }
-        // De-duplicate identical (span, rule) hits produced at overlapping start positions.
-        out.sort_by(|a, b| {
-            (a.span.start, a.span.end, &a.code).cmp(&(b.span.start, b.span.end, &b.code))
-        });
-        out.dedup_by(|a, b| a.span == b.span && a.code == b.code);
-        out
     }
 }
 
@@ -304,10 +341,9 @@ struct CompiledRule {
     filter: Option<CompiledFilter>,
 }
 
-/// The case-folded surfaces of a text's tokens, as the required-word prefilter reads them.
+/// The case-folded surfaces of a text's (or a sentence's) tokens, as the required-word prefilter
+/// reads them.
 struct TextWords {
-    /// Each token's surface, case-folded ([`crate::fold_case`]), in token order.
-    lower: Vec<String>,
     /// Every folded surface, plus a spelling with `s` for each that has `ſ` (long s): a
     /// case-insensitive regex matches `ſ` where its word has `s`, which lower-casing does not give.
     present: HashSet<String>,
@@ -319,6 +355,11 @@ impl TextWords {
             .iter()
             .map(|t| crate::fold_case(&t.text).collect())
             .collect();
+        Self::from_lower(&lower)
+    }
+
+    /// From token surfaces already case-folded ([`crate::fold_case`]).
+    fn from_lower(lower: &[String]) -> Self {
         let present = lower
             .iter()
             .cloned()
@@ -329,7 +370,7 @@ impl TextWords {
                     .map(|w| w.replace('ſ', "s")),
             )
             .collect();
-        Self { lower, present }
+        Self { present }
     }
 
     /// Whether a rule with these required clauses ([`CompiledRule::required_words`]) can match:
@@ -339,6 +380,21 @@ impl TextWords {
             .iter()
             .all(|clause| clause.iter().any(|w| self.present.contains(w)))
     }
+}
+
+/// The token ranges of `tokens`' sentences: each starts at a zero-width token (the engine's
+/// sentence-start sentinel, which opens every sentence) and runs to the next one. Without such
+/// tokens the whole text is one range.
+fn sentence_ranges(tokens: &[Token]) -> Vec<std::ops::Range<usize>> {
+    let mut starts: Vec<usize> = tokens
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| *i > 0 && t.text.is_empty() && t.span.start == t.span.end)
+        .map(|(i, _)| i)
+        .collect();
+    starts.insert(0, 0);
+    starts.push(tokens.len());
+    starts.windows(2).map(|w| w[0]..w[1]).collect()
 }
 
 /// A key equal for rules whose first element is the same token test, if that test decides whether
@@ -3212,6 +3268,68 @@ mod tests {
             check(&[the, lead, other, lead]),
             1,
             "only the second lead fires"
+        );
+    }
+
+    #[test]
+    fn a_rule_is_tried_only_in_sentences_that_hold_its_words() {
+        // "done <any> please": the any-token can be the zero-width token opening the next
+        // sentence, but neither sentence holds both words, so the rule is not tried and
+        // "done." + "please" does not fire (LT, matching one sentence at a time, cannot match it);
+        // within one sentence it does.
+        let rule = Rule {
+            id: "DONE_PLEASE".to_owned(),
+            pattern: vec![
+                lit("done"),
+                Construct::Token(TokenPat::default()),
+                lit("please"),
+            ],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![SugPart::Text("done, please".to_owned())],
+            }],
+        };
+        let matcher = IrMatcher::new(&[rule]);
+        let token = |text: &str, at: usize| Token {
+            text: text.to_owned(),
+            span: Span {
+                start: at,
+                end: at + text.len(),
+            },
+            tags: vec![],
+            lemmas: vec![],
+        };
+        let sentence_start = |at: usize| Token {
+            tags: vec!["SENT_START".to_owned()],
+            ..token("", at)
+        };
+        let across = "done please";
+        let tokens = vec![
+            sentence_start(0),
+            token("done", 0),
+            sentence_start(5),
+            token("please", 5),
+        ];
+        assert_eq!(
+            matcher
+                .grammar_diagnostics(across, &Analysis { tokens })
+                .len(),
+            0,
+            "the match would start in one sentence and end in the next"
+        );
+        let within = "done now please";
+        let tokens = vec![
+            sentence_start(0),
+            token("done", 0),
+            token("now", 5),
+            token("please", 9),
+        ];
+        assert_eq!(
+            matcher
+                .grammar_diagnostics(within, &Analysis { tokens })
+                .len(),
+            1
         );
     }
 
