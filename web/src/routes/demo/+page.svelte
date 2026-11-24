@@ -38,6 +38,8 @@
   let ready = $state(false);
   let loadState = $state<LoadState>({ kind: "idle" });
   let errorMessage = $state<string | null>(null);
+  /** Whether retrying can help: the library fixes it per error code (an unsupported browser cannot). */
+  let errorRetryable = $state(true);
   // The latest result that still matches the editor text (the binding drops stale ones).
   let result = $state<CheckResult | null>(null);
   const diagnostics = $derived<Diagnostic[]>(result?.diagnostics ?? []);
@@ -85,6 +87,7 @@
       // Keep the language if a staged load already made spelling usable.
       if (!lit) currentLang = previous;
       errorMessage = err instanceof Error ? err.message : String(err);
+      errorRetryable = !(err instanceof RltError) || err.retryable;
     }
     busy = false;
   }
@@ -159,6 +162,7 @@
         await selectLanguage(DEFAULT_LANG);
       } catch (err) {
         errorMessage = err instanceof Error ? err.message : String(err);
+        errorRetryable = !(err instanceof RltError) || err.retryable;
         busy = false;
       }
     })();
@@ -196,7 +200,10 @@
   <DownloadProgress state={loadState} />
 
   {#if errorMessage}
-    <ErrorBanner message={errorMessage} onretry={() => selectLanguage(currentLang)} />
+    <ErrorBanner
+      message={errorMessage}
+      onretry={errorRetryable ? () => selectLanguage(currentLang) : undefined}
+    />
   {/if}
 
   <div class="flex gap-3">
