@@ -77,6 +77,26 @@ impl TextRegex {
         }
     }
 
+    /// The number of capture groups, group 0 (the whole match) not counted.
+    pub(crate) fn group_count(&self) -> usize {
+        match self {
+            Self::Linear(re) => re.captures_len() - 1,
+            Self::Backtracking(re) => re.captures_len() - 1,
+        }
+    }
+
+    /// `text` with every match replaced by `rep` (`regex` replacement syntax, see
+    /// [`crate::java_regex::translate_replacement`]); `text` unchanged when a search hits the
+    /// backtracking limit.
+    pub(crate) fn replace_all(&self, text: &str, rep: &str) -> String {
+        match self {
+            Self::Linear(re) => re.replace_all(text, rep).into_owned(),
+            Self::Backtracking(re) => re
+                .try_replacen(text, 0, rep)
+                .map_or_else(|_| text.to_owned(), std::borrow::Cow::into_owned),
+        }
+    }
+
     /// The capture groups of every non-overlapping match in `text`; the matches found before a
     /// search hits the backtracking limit are kept and the rest of the text is not searched.
     pub(crate) fn all_captures<'t>(&self, text: &'t str) -> Vec<Groups<'t>> {

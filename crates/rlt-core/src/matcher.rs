@@ -383,7 +383,7 @@ enum CompiledPart {
     Token {
         no: usize,
         case: Case,
-        regex: Option<(Arc<Regex>, String)>,
+        regex: Option<(TextRegex, String)>,
     },
     /// The inflected forms of the Nth matched token (see [`CompiledSynth`]); every form is cased
     /// like the matched surface and yields its own suggestion.
@@ -516,7 +516,7 @@ struct CompiledBackRef {
     regexp: bool,
     case_sensitive: bool,
     case: Case,
-    transform: Option<(Arc<Regex>, String)>,
+    transform: Option<(TextRegex, String)>,
     synth: Option<CompiledSynth>,
 }
 
@@ -562,7 +562,7 @@ impl CompiledBackRef {
                 .collect(),
             (None, _) => {
                 let replaced = match &self.transform {
-                    Some((re, rep)) => re.replace_all(surface, rep.as_str()).into_owned(),
+                    Some((re, rep)) => re.replace_all(surface, rep),
                     None => surface.to_owned(),
                 };
                 vec![apply_case(&replaced, self.case, surface)]
@@ -739,8 +739,8 @@ fn compile_token_part(
 ) -> Option<CompiledPart> {
     let regex = match transform {
         Some((m, r)) => {
-            let re = crate::regex_cache::compile(&crate::java_regex::translate(m))?;
-            let rep = crate::java_regex::translate_replacement(r, re.captures_len() - 1);
+            let re = crate::lookaround::compile(&crate::java_regex::translate(m))?;
+            let rep = crate::java_regex::translate_replacement(r, re.group_count());
             Some((re, rep))
         }
         None => None,
@@ -880,7 +880,7 @@ fn render_regexp_suggestion(sug: &CompiledSuggestion, caps: &Groups<'_>) -> Opti
             CompiledPart::Token { no, case, regex } => {
                 let surface = caps.get(*no)?;
                 let transformed = match regex {
-                    Some((re, rep)) => re.replace_all(surface, rep.as_str()).into_owned(),
+                    Some((re, rep)) => re.replace_all(surface, rep),
                     None => surface.to_owned(),
                 };
                 out.push_str(&apply_case(&transformed, *case, surface));
@@ -1064,8 +1064,8 @@ fn compile_ref_token(r: &RefToken) -> Option<TokenMatcher> {
 fn compile_back_ref(t: &TokenPat, b: &BackRef) -> Option<CompiledBackRef> {
     let transform = match &b.transform {
         Some((m, r)) => {
-            let re = crate::regex_cache::compile(&crate::java_regex::translate(m))?;
-            let rep = crate::java_regex::translate_replacement(r, re.captures_len() - 1);
+            let re = crate::lookaround::compile(&crate::java_regex::translate(m))?;
+            let rep = crate::java_regex::translate_replacement(r, re.group_count());
             Some((re, rep))
         }
         None => None,
@@ -1789,7 +1789,7 @@ fn render_suggestion(
                     return Vec::new();
                 };
                 let transformed = match regex {
-                    Some((re, rep)) => re.replace_all(&surface, rep.as_str()).into_owned(),
+                    Some((re, rep)) => re.replace_all(&surface, rep),
                     None => surface.clone(),
                 };
                 let copy = apply_case(&transformed, *case, &surface);
@@ -3296,6 +3296,47 @@ mod tests {
             matcher.grammar_diagnostics("cats", &analyze("cats", &[("cats", &["NNS"], &[])]));
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].suggestions[0].replacement, "cat");
+    }
+
+    /// The `regexp_match` of a `<match>` may use look-around and Java's empty flag group `(?)`:
+    /// en COUD_T `(?<=ou)[ldn]+$`, ISEN_T `[ieun](?=n$)`, LIFE_LIVE and ID_CASING `(?)ife`
+    /// (LT v6.8 `en/grammar.xml`, rules `COUD_T`, `ISEN_T`, `LIFE_LIVE`, `ID_CASING`).
+    #[test]
+    fn match_regexp_replace_reads_look_around_and_empty_flags() {
+        for (word, pattern, replacement, expected) in [
+            ("coudn", "(?<=ou)[ldn]+$", "ldn", "couldn"),
+            ("could", "(?<=ou)[ldn]+$", "ldn", "couldn"),
+            ("isen", "[ieun](?=n$)", "", "isn"),
+            ("hasen", "[ieun](?=n$)", "", "hasn"),
+            ("life", "(?)ife", "ive", "live"),
+            ("id", "(?)id", "ID", "ID"),
+        ] {
+            let rule = Rule {
+                id: "T".to_owned(),
+                pattern: vec![
+                    Construct::MarkerStart,
+                    Construct::Token(TokenPat {
+                        text: Some(word.to_owned()),
+                        ..Default::default()
+                    }),
+                    Construct::MarkerEnd,
+                ],
+                antipatterns: vec![],
+                message: String::new(),
+                suggestions: vec![IrSuggestion {
+                    parts: vec![SugPart::Token {
+                        no: 1,
+                        case: Case::Keep,
+                        transform: Some((pattern.to_owned(), replacement.to_owned())),
+                    }],
+                }],
+            };
+            let matcher = IrMatcher::new(&[rule]);
+            assert_eq!(matcher.rule_count(), 1, "{pattern} must compile");
+            let diags = matcher.grammar_diagnostics(word, &analyze(word, &[(word, &[], &[])]));
+            assert_eq!(diags.len(), 1, "{word}: {diags:?}");
+            assert_eq!(diags[0].suggestions[0].replacement, expected, "{word}");
+        }
     }
 
     #[test]

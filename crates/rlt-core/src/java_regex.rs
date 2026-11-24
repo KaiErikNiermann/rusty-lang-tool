@@ -10,6 +10,8 @@
 //! - `\uXXXX` is a UTF-16 code unit in Java, so supplementary characters are written as surrogate
 //!   pairs (`\ud83c\udc00`); `regex` takes code points and rejects surrogates.
 //!
+//! - `(?)` is an empty flag group in Java and an error in `regex`; it is dropped.
+//!
 //! Look-around has no equivalent here and is left as it is (the regex then fails to compile).
 
 use std::borrow::Cow;
@@ -18,7 +20,7 @@ use std::fmt::Write as _;
 /// `src` with the Java-only escapes above rewritten; unchanged when it has no backslash.
 #[must_use]
 pub fn translate(src: &str) -> Cow<'_, str> {
-    if !src.contains('\\') {
+    if !src.contains('\\') && !src.contains("(?)") {
         return Cow::Borrowed(src);
     }
     let chars: Vec<char> = src.chars().collect();
@@ -26,6 +28,11 @@ pub fn translate(src: &str) -> Cow<'_, str> {
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        // `(?)` is a group of no flags in Java (LT writes `(?)ife`), which `regex` rejects.
+        if c == '(' && chars.get(i + 1) == Some(&'?') && chars.get(i + 2) == Some(&')') {
+            i += 3;
+            continue;
+        }
         let Some(&next) = chars.get(i + 1).filter(|_| c == '\\') else {
             out.push(c);
             i += 1;
@@ -148,6 +155,14 @@ mod tests {
         assert_eq!(rep("VER:$12:PLU:$2", 2), "VER:${1}2:PLU:${2}");
         assert_eq!(rep("$12", 12), "${12}");
         assert_eq!(rep("$10", 3), "${1}0");
+    }
+
+    #[test]
+    fn an_empty_flag_group_is_dropped() {
+        // LT v6.8 en/grammar.xml, LIFE_LIVE and ID_CASING: `regexp_match="(?)ife"`.
+        assert_eq!(translate("(?)ife"), "ife");
+        // An escaped parenthesis is not a group.
+        assert_eq!(translate(r"a\(?)b"), r"a\(?)b");
     }
 
     #[test]
