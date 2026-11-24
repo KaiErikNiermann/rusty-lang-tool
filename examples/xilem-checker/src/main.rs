@@ -25,21 +25,20 @@ use rusty_lang_tool::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use xilem::core::fork;
 use xilem::masonry::properties::Padding;
-use xilem::masonry::properties::types::{AsUnit, CrossAxisAlignment};
+use xilem::masonry::properties::types::{AsUnit, CrossAxisAlignment, MainAxisAlignment};
 use xilem::style::Style as _;
 use xilem::view::{
-    FlexExt as _, flex_col, flex_row, portal, prose, sized_box, split, text_button, text_input,
-    worker,
+    FlexExt as _, button, flex_col, flex_row, label, portal, progress_bar, prose, sized_box, split,
+    text_input, worker,
 };
-use xilem::{Color, EventLoop, InsertNewline, WidgetView, WindowOptions, Xilem, palette};
+use xilem::{Color, EventLoop, FontWeight, InsertNewline, WidgetView, WindowOptions, Xilem};
+
+mod theme;
 
 /// How long typing must pause before the text is checked.
 const DEBOUNCE: Duration = Duration::from_millis(250);
 /// Suggestion buttons shown per finding.
 const MAX_CHIPS: usize = 6;
-/// Language button backgrounds: the active one, and the rest.
-const ACTIVE: Color = Color::from_rgb8(0x1f, 0x4a, 0x7a);
-const IDLE: Color = Color::from_rgb8(0x2a, 0x2a, 0x2a);
 
 /// A short sample per language, so a fresh window shows findings straight away.
 fn sample(code: &str) -> &'static str {
@@ -245,10 +244,10 @@ async fn serve(proxy: xilem::core::MessageProxy<Reply>, mut rx: UnboundedReceive
 
 fn source_label(source: DiagnosticSource) -> (&'static str, Color) {
     match source {
-        DiagnosticSource::Spelling => ("spelling", Color::from_rgb8(0xf1, 0x4c, 0x4c)),
-        DiagnosticSource::Grammar => ("grammar", Color::from_rgb8(0x3b, 0x9e, 0xff)),
-        DiagnosticSource::Statistical => ("confusion", Color::from_rgb8(0xc5, 0x86, 0xc0)),
-        DiagnosticSource::Neural => ("neural", Color::from_rgb8(0x4e, 0xc9, 0xb0)),
+        DiagnosticSource::Spelling => ("Spelling", theme::SPELLING),
+        DiagnosticSource::Grammar => ("Grammar", theme::GRAMMAR),
+        DiagnosticSource::Statistical => ("Confusion", theme::CONFUSION),
+        DiagnosticSource::Neural => ("Neural", theme::NEURAL),
     }
 }
 
@@ -274,34 +273,92 @@ fn context(text: &str, range: &Range<usize>) -> String {
     format!("{lead}{before}«{}»{after}{trail}", &text[range.clone()])
 }
 
+/// A suggestion: a quiet chip in the accent colour, left-aligned under its finding.
+fn chip(text: String, edit: TextEdit) -> impl WidgetView<App> + use<> {
+    button(
+        label(text)
+            .text_size(theme::TEXT_BODY)
+            .weight(FontWeight::MEDIUM)
+            .color(theme::ACCENT),
+        move |app: &mut App| app.apply(std::slice::from_ref(&edit)),
+    )
+    .background_color(theme::ACCENT_SOFT)
+    .active_background_color(theme::ACCENT_SOFT_PRESSED)
+    .border_color(theme::ACCENT_SOFT)
+    .hovered_border_color(theme::ACCENT)
+    .padding(Padding::from_vh(4., 10.))
+}
+
+/// The one primary action on screen: filled with the accent.
+fn primary<F>(text: String, on_press: F) -> impl WidgetView<App> + use<F>
+where
+    F: Fn(&mut App) + Send + Sync + 'static,
+{
+    button(
+        label(text)
+            .text_size(theme::TEXT_BODY)
+            .weight(FontWeight::SEMI_BOLD)
+            .color(theme::ON_ACCENT),
+        on_press,
+    )
+    .background_color(theme::ACCENT)
+    .active_background_color(theme::ACCENT_PRESSED)
+    .border_color(theme::ACCENT)
+    .hovered_border_color(theme::INK)
+}
+
+/// A small round swatch in a category's colour, beside its name.
+fn dot(color: Color) -> impl WidgetView<App> + use<> {
+    sized_box(label(""))
+        .width(8.px())
+        .height(8.px())
+        .background_color(color)
+        .corner_radius(4.0)
+}
+
 fn finding(text: &str, d: &Diagnostic) -> impl WidgetView<App> + use<> {
-    let (label, color) = source_label(d.source);
+    let (category, color) = source_label(d.source);
     let chips: Vec<_> = d
         .suggestions
         .iter()
         .take(MAX_CHIPS)
         .map(|s| {
-            let edit = TextEdit {
-                range: d.range.clone(),
-                text: s.clone(),
-            };
-            text_button(s.clone(), move |app: &mut App| {
-                app.apply(std::slice::from_ref(&edit));
-            })
+            chip(
+                s.clone(),
+                TextEdit {
+                    range: d.range.clone(),
+                    text: s.clone(),
+                },
+            )
         })
         .collect();
     flex_col((
-        prose(format!("{label} · {}", d.code))
-            .text_size(12.0)
-            .text_color(color),
-        prose(context(text, &d.range)),
-        prose(d.message.clone()).text_size(13.0),
-        flex_row(chips).gap(6.px()),
+        // Category in its colour with a swatch, the rule id beside it in monospace.
+        flex_row((
+            dot(color),
+            label(category)
+                .text_size(theme::TEXT_SMALL)
+                .weight(FontWeight::SEMI_BOLD)
+                .color(color),
+            label(d.code.clone())
+                .text_size(theme::TEXT_SMALL)
+                .font("monospace")
+                .color(theme::INK_DIM),
+        ))
+        .gap(6.px()),
+        prose(context(text, &d.range)).text_size(theme::TEXT_BODY),
+        prose(d.message.clone())
+            .text_size(theme::TEXT_SMALL)
+            .text_color(theme::INK_DIM),
+        flex_row(chips)
+            .gap(6.px())
+            .main_axis_alignment(MainAxisAlignment::Start),
     ))
-    .gap(4.px())
-    .padding(8.0)
-    .border_color(Color::from_rgb8(0x3a, 0x3a, 0x3a))
-    .corner_radius(6.0)
+    .gap(6.px())
+    .cross_axis_alignment(CrossAxisAlignment::Fill)
+    .padding(Padding::from_vh(10., 12.))
+    .background_color(theme::CARD)
+    .corner_radius(theme::RADIUS_CONTROL)
 }
 
 fn mb(bytes: u64) -> String {
@@ -310,106 +367,226 @@ fn mb(bytes: u64) -> String {
     format!("{mb:.1} MB")
 }
 
-fn view(app: &mut App) -> impl WidgetView<App> + use<> {
-    let picker: Vec<_> = app
-        .checker
+/// One language in the segmented picker: the name, and its download size dimmed beside it. The
+/// selected one takes the soft accent, an accent edge and full ink; the rest sit flat and dimmed.
+fn segment(name: &str, size: String, selected: bool, code: String) -> impl WidgetView<App> + use<> {
+    let (ink, background, edge) = if selected {
+        (theme::INK, theme::ACCENT_SOFT, theme::ACCENT)
+    } else {
+        (theme::INK_DIM, theme::RAISED, theme::RAISED)
+    };
+    button(
+        flex_row((
+            label(name.to_owned())
+                .text_size(theme::TEXT_BODY)
+                // One weight for every state: a bolder selected label would change its width and
+                // shift the whole row on every switch.
+                .weight(FontWeight::MEDIUM)
+                .color(ink),
+            label(size)
+                .text_size(theme::TEXT_SMALL)
+                .color(theme::INK_DIM),
+        ))
+        .gap(6.px()),
+        move |app: &mut App| app.select(&code),
+    )
+    .background_color(background)
+    .active_background_color(theme::PRESSED)
+    .border_color(edge)
+    .hovered_border_color(if selected {
+        theme::ACCENT
+    } else {
+        theme::EDGE_HOVER
+    })
+    .padding(Padding::from_vh(5., 12.))
+}
+
+/// A language's name for a code ("German" for `de`), or the code when it is not in the manifest.
+fn language_label(app: &App, code: &str) -> String {
+    app.checker
         .languages()
         .iter()
-        .map(|l| {
-            let code = l.code.clone();
-            // The active language is marked by its background, not a glyph the UI font may lack.
-            let background = if l.code == app.language { ACTIVE } else { IDLE };
-            text_button(
-                format!("{} {}", l.label, mb(l.total_bytes)),
-                move |app: &mut App| {
-                    app.select(&code);
-                },
-            )
-            .background_color(background)
-        })
-        .collect();
+        .find(|l| l.code == code)
+        .map_or_else(|| code.to_owned(), |l| l.label.clone())
+}
 
-    let (status, color, retry) = match &app.status {
-        Status::Loading(None) => ("Loading…".to_owned(), palette::css::LIGHT_GRAY, false),
-        Status::Loading(Some(p)) => (
-            format!(
-                "Loading {}: {} of {}",
-                p.language,
-                mb(p.loaded),
-                mb(p.total)
-            ),
-            palette::css::LIGHT_GRAY,
-            false,
-        ),
-        Status::Ready => {
-            let n = app.current().map_or(0, |r| r.diagnostics.len());
+/// The title, and the load progress at the row's end.
+fn header(app: &App) -> impl WidgetView<App> + use<> {
+    // The status at the header's end: a progress bar while loading. The issue count is on the
+    // findings panel, so it is not repeated here.
+    let (status, progress) = match &app.status {
+        Status::Loading(None) => ("Loading…".to_owned(), Some(None)),
+        Status::Loading(Some(p)) => {
+            #[allow(clippy::cast_precision_loss, reason = "a progress fraction")]
+            let fraction = p.loaded as f64 / p.total.max(1) as f64;
             (
-                format!("{n} {}", if n == 1 { "issue" } else { "issues" }),
-                palette::css::LIGHT_GRAY,
-                false,
+                format!(
+                    "Loading {}: {} of {}",
+                    language_label(app, &p.language),
+                    mb(p.loaded),
+                    mb(p.total)
+                ),
+                Some(Some(fraction)),
             )
         }
-        Status::Failed(m, retryable) => (format!("⚠ {m}"), palette::css::ORANGE_RED, *retryable),
+        Status::Ready | Status::Failed(..) => (String::new(), None),
     };
-    let language = app.language.clone();
-    // The message takes the row's free width and wraps, so a long error cannot push the Retry
-    // button off the window or widen the layout.
-    let status_line = flex_row((
-        prose(status).text_color(color).flex(1.0),
-        retry.then(|| text_button("Retry", move |app: &mut App| app.select(&language))),
+    flex_row((
+        flex_col((
+            label("rusty-lang-tool")
+                .text_size(theme::TEXT_TITLE)
+                .weight(FontWeight::SEMI_BOLD),
+            label("LanguageTool's rules, checked natively")
+                .text_size(theme::TEXT_SMALL)
+                .color(theme::INK_DIM),
+        ))
+        .gap(2.px())
+        .cross_axis_alignment(CrossAxisAlignment::Start),
+        flex_row((
+            // At its own height: the bar prints its percentage inside itself.
+            progress.map(|f| sized_box(progress_bar(f)).width(160.px())),
+            label(status)
+                .text_size(theme::TEXT_BODY)
+                .color(theme::INK_DIM),
+        ))
+        .gap(10.px()),
     ))
-    .gap(8.px());
+    .main_axis_alignment(MainAxisAlignment::SpaceBetween)
+}
 
-    let editor = text_input(app.text.clone(), |app: &mut App, text| app.edited(text))
-        .insert_newline(InsertNewline::OnEnter)
-        .placeholder("Type or paste text to check");
+/// A failure's message on a tinted banner, with Retry when a retry can help.
+fn banner(app: &App) -> Option<impl WidgetView<App> + use<>> {
+    match &app.status {
+        Status::Failed(message, retryable) => {
+            let language = app.language.clone();
+            Some(
+                flex_row((
+                    prose(message.clone())
+                        .text_size(theme::TEXT_BODY)
+                        .text_color(theme::DANGER)
+                        .flex(1.0),
+                    retryable.then(|| {
+                        button(
+                            label("Retry")
+                                .text_size(theme::TEXT_BODY)
+                                .color(theme::DANGER),
+                            move |app: &mut App| app.select(&language),
+                        )
+                        .background_color(theme::DANGER_SOFT)
+                        .border_color(theme::DANGER)
+                    }),
+                ))
+                .gap(10.px())
+                .padding(Padding::from_vh(8., 12.))
+                .background_color(theme::DANGER_SOFT)
+                .corner_radius(theme::RADIUS_CONTROL),
+            )
+        }
+        _ => None,
+    }
+}
 
+/// The findings: a header with the count and Fix all, then a card per finding.
+fn findings_panel(app: &App) -> impl WidgetView<App> + use<> {
     let findings: Vec<_> = app.current().map_or_else(Vec::new, |r| {
         r.diagnostics.iter().map(|d| finding(&r.text, d)).collect()
     });
+    let count = findings.len();
     let fixable = app
         .current()
         .map_or(0, |r| plan_fixes(&r.diagnostics).len());
     let fix_all = (fixable > 1).then(|| {
-        text_button(format!("Fix all ({fixable})"), |app: &mut App| {
+        primary(format!("Fix all ({fixable})"), |app: &mut App| {
             let plan = app
                 .current()
                 .map_or_else(Vec::new, |r| plan_fixes(&r.diagnostics));
             app.apply(&plan);
         })
     });
+    let panel_header = flex_row((
+        flex_row((
+            label("ISSUES")
+                .text_size(11.0)
+                .weight(FontWeight::SEMI_BOLD)
+                .color(theme::INK_DIM),
+            label(count.to_string())
+                .text_size(theme::TEXT_SMALL)
+                .color(theme::INK_DIM),
+        ))
+        .gap(6.px()),
+        fix_all,
+    ))
+    .main_axis_alignment(MainAxisAlignment::SpaceBetween)
+    .padding(Padding::from_vh(10., 12.));
     // Fill: findings take the panel's width, so their text wraps instead of running off the edge.
-    let panel = portal(
-        flex_col((
-            fix_all,
-            flex_col(findings)
-                .gap(8.px())
-                .cross_axis_alignment(CrossAxisAlignment::Fill),
-        ))
-        .gap(8.px())
-        .cross_axis_alignment(CrossAxisAlignment::Fill)
-        // The portal draws its scrollbar over the content; keep the right edge clear of it.
-        .padding(Padding {
-            top: 8.0,
-            bottom: 8.0,
-            left: 8.0,
-            right: 8.0 + xilem::masonry::theme::SCROLLBAR_WIDTH + 4.0,
-        }),
+    let list = portal(
+        flex_col(findings)
+            .gap(8.px())
+            .cross_axis_alignment(CrossAxisAlignment::Fill)
+            // The portal draws its scrollbar over the content; keep the right edge clear of it.
+            .padding(Padding {
+                top: 0.0,
+                bottom: 12.0,
+                left: 12.0,
+                right: 12.0 + xilem::masonry::theme::SCROLLBAR_WIDTH + 4.0,
+            }),
     );
-
-    fork(
-        flex_col((
-            prose("rusty-lang-tool · LanguageTool's rules, checked natively").text_size(18.0),
-            flex_row(picker).gap(6.px()),
-            status_line,
-            split(sized_box(editor).expand(), panel)
-                .split_point(0.6)
-                .flex(1.0),
-        ))
-        .gap(10.px())
+    flex_col((panel_header, list.flex(1.0)))
         .cross_axis_alignment(CrossAxisAlignment::Fill)
         .must_fill_major_axis(true)
-        .padding(16.0),
+        .background_color(theme::RAISED)
+        .border_color(theme::EDGE)
+        .border_width(1.0)
+        .corner_radius(theme::RADIUS_PANEL)
+}
+
+fn view(app: &mut App) -> impl WidgetView<App> + use<> {
+    let picker: Vec<_> = app
+        .checker
+        .languages()
+        .iter()
+        .map(|l| {
+            segment(
+                &l.label,
+                mb(l.total_bytes),
+                l.code == app.language,
+                l.code.clone(),
+            )
+        })
+        .collect();
+    let picker = flex_row(picker)
+        .gap(2.px())
+        .padding(3.0)
+        .background_color(theme::RAISED)
+        .border_color(theme::EDGE)
+        .border_width(1.0)
+        .corner_radius(theme::RADIUS_PANEL);
+
+    let editor = text_input(app.text.clone(), |app: &mut App, text| app.edited(text))
+        .insert_newline(InsertNewline::OnEnter)
+        .placeholder("Type or paste text to check");
+
+    let header = header(app);
+    let banner = banner(app);
+    let panel = findings_panel(app);
+    fork(
+        flex_col((
+            header,
+            flex_row((picker,)).main_axis_alignment(MainAxisAlignment::Start),
+            banner,
+            split(sized_box(editor).expand(), panel)
+                .split_point(0.58)
+                // One thin line as the drag handle, with a wider area to grab (masonry colours it).
+                .bar_size(2.px())
+                .min_bar_area(12.px())
+                .solid_bar(true)
+                .flex(1.0),
+        ))
+        .gap(12.px())
+        .cross_axis_alignment(CrossAxisAlignment::Fill)
+        .must_fill_major_axis(true)
+        .padding(Padding::from_vh(14., 16.))
+        .background_color(theme::SURFACE),
         worker(
             serve,
             |app: &mut App, sender| {
@@ -486,6 +663,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window = WindowOptions::new("rusty-lang-tool")
         .with_initial_inner_size(xilem::dpi::LogicalSize::new(1200.0, 780.0))
         .with_min_inner_size(xilem::dpi::LogicalSize::new(1000.0, 520.0));
-    Xilem::new_simple(app, view, window).run_in(EventLoop::with_user_event())?;
+    Xilem::new_simple(app, view, window)
+        .with_default_properties(theme::defaults())
+        .run_in(EventLoop::with_user_event())?;
     Ok(())
 }
