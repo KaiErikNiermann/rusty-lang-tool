@@ -37,6 +37,8 @@
   --color-surface: light-dark(oklch(99.5% 0.002 260deg), oklch(18% 0.01 260deg));
   --color-raised: light-dark(oklch(97% 0.005 260deg), oklch(22% 0.012 260deg));
   --color-edge: color-mix(in oklch, var(--color-ink) 13%, transparent);
+  /* Minor gridlines: half the edge's weight. */
+  --color-edge-faint: color-mix(in oklch, var(--color-ink) 6%, transparent);
   --color-code-bg: light-dark(oklch(97.5% 0.004 260deg), oklch(15% 0.01 260deg));
   --color-warn: light-dark(oklch(55% 0.13 70deg), oklch(80% 0.12 80deg));
   --color-warn-soft: color-mix(in oklch, var(--color-warn) 12%, transparent);
