@@ -53,6 +53,8 @@ const Machine = v.object({
   memory_gib: v.number(),
   kernel: v.string(),
   java: v.string(),
+  /** When the run started, ISO 8601 with offset; orders runs measured on the same day. */
+  time: v.pipe(v.string(), v.isoTimestamp()),
 });
 
 /** One point of the text-size scaling run (`scaling.rs`). */
@@ -83,7 +85,7 @@ const files = import.meta.glob<unknown>("../../../../bench/results/*/{build,mach
   import: "default",
 });
 
-/** Every results directory that has all three files, oldest first (ids start with the date). */
+/** Every results directory that has all three files, oldest first by start time. */
 export const runs: readonly Run[] = Object.keys(files)
   .filter((path) => path.endsWith("/summary.json"))
   .map((summary) => {
@@ -96,7 +98,7 @@ export const runs: readonly Run[] = Object.keys(files)
       scaling: v.parse(v.array(ScalingRow), files[`${dir}/scaling.json`] ?? []),
     };
   })
-  .toSorted((a, b) => a.id.localeCompare(b.id));
+  .toSorted((a, b) => Date.parse(a.machine.time) - Date.parse(b.machine.time));
 
 /** The run measured before the matcher prefilter (commits 12c5c82 and 2474abb). */
 export const BEFORE_PREFILTER = "2026-11-23-1b4410d";
