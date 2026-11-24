@@ -3770,9 +3770,27 @@ mod tests {
         message: &str,
         parts: Vec<SugPart>,
     ) -> Rule {
+        filtered_in(
+            "org.languagetool.rules.de",
+            class,
+            args,
+            pattern,
+            message,
+            parts,
+        )
+    }
+
+    fn filtered_in(
+        package: &str,
+        class: &str,
+        args: &str,
+        pattern: Vec<Construct>,
+        message: &str,
+        parts: Vec<SugPart>,
+    ) -> Rule {
         let mut pattern = pattern;
         pattern.push(Construct::Opaque {
-            class: format!("org.languagetool.rules.de.{class}"),
+            class: format!("{package}.{class}"),
             args: args.to_owned(),
         });
         Rule {
@@ -3979,6 +3997,72 @@ mod tests {
             "Dieses Datum stimmt nicht mit dem Tag überein. Meinten Sie \"2026\"?"
         );
         assert_eq!(found[0].suggestions[0].replacement, "2026");
+    }
+
+    const EN: &str = "org.languagetool.rules.en";
+
+    fn en_weekday_rule() -> Rule {
+        // `EN_DATE_WEEKDAY`, first rule (LT v6.8 `en/grammar.xml`): "Monday, 7 October 2014".
+        filtered_in(
+            EN,
+            "DateCheckFilter",
+            "year:5 month:4 day:3 weekDay:1",
+            vec![
+                re_token("Monday|Mon|Tuesday|Friday"),
+                lit(","),
+                re_token(r"\d\d?(st|nd|rd|th)?"),
+                re_token("October|August"),
+                re_token(r"\d\d\d\d"),
+            ],
+            r"The date \3 \4 \5 is not a {day}, but a {realDay}.",
+            vec![],
+        )
+    }
+
+    fn texts(found: &[Diagnostic]) -> Vec<&str> {
+        found
+            .iter()
+            .flat_map(|d| d.suggestions.iter().map(|s| s.replacement.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn english_date_check_suggests_the_weekday_or_the_day_with_its_suffix() {
+        // en `DateCheckFilter` (v6.8): the examples of `EN_DATE_WEEKDAY`, run on 2014 as LT's tests
+        // do. 7 October 2014 was a Tuesday.
+        let matcher = IrMatcher::new(&[en_weekday_rule()]).with_clock(on(2014, 6, 1));
+        let text = "IGD Convention - Monday, 7th October 2014";
+        let found = weekday_hits(&matcher, text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(&text[found[0].span.start..found[0].span.end], "Monday, 7th");
+        assert_eq!(texts(&found), ["Tuesday, 7th", "Monday, 6th"]);
+        assert_eq!(
+            found[0].message,
+            "The date 7th October 2014 is not a Monday, but a Tuesday."
+        );
+        // A numeric day stays numeric, and an abbreviation of the weekday is written out.
+        let found = weekday_hits(&matcher, "IGD Convention - Mon, 7 October 2014");
+        assert_eq!(texts(&found), ["Tuesday, 7", "Mon, 6"]);
+        // The right weekday is left alone.
+        assert_eq!(
+            weekday_hits(&matcher, "IGD Convention - Tuesday, 7 October 2014"),
+            []
+        );
+    }
+
+    #[test]
+    fn english_date_check_suggests_the_current_year_when_the_weekday_fits_it() {
+        // "Friday, 15 August 2013": 15 August 2014 was a Friday (LT's example, correction "2014").
+        let matcher = IrMatcher::new(&[en_weekday_rule()]).with_clock(on(2014, 6, 1));
+        let text = "Friday, 15 August 2013";
+        let found = weekday_hits(&matcher, text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(&text[found[0].span.start..found[0].span.end], "2013");
+        assert_eq!(texts(&found), ["2014"]);
+        assert_eq!(
+            found[0].message,
+            "This date is wrong. Did you mean \"2014\"?"
+        );
     }
 
     #[test]
