@@ -2,6 +2,7 @@
   interface Props {
     message: string;
     /** Shown as a Retry button; left out for errors a retry cannot fix. */
+    // eslint-disable-next-line sonarjs/no-redundant-optional -- exactOptionalPropertyTypes: the demo passes `undefined` explicitly
     onretry?: (() => void) | undefined;
   }
   let { message, onretry }: Props = $props();

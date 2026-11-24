@@ -264,8 +264,9 @@ function validateLanguages(manifest: Manifest, languages: readonly string[] | un
  */
 function unsupportedMessage(missing: readonly Feature[]): string {
   const lacks = `this environment lacks ${missing.join(", ")}`;
-  const insecure = (globalThis as { isSecureContext?: boolean }).isSecureContext === false;
-  return missing.includes("WebCrypto") && insecure
+  // `typeof` first: Node and some worker hosts do not define `isSecureContext` at all.
+  const insecure = typeof isSecureContext === "boolean" && !isSecureContext;
+  return insecure && missing.includes("WebCrypto")
     ? `${lacks}: browsers only provide it on pages served over https or from localhost`
     : lacks;
 }

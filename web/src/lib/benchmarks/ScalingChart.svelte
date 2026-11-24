@@ -78,7 +78,11 @@
       .map((r) => `${x(r.size)},${y(r)}`)
       .join(" ");
   /** Fewer decimals for larger values, as in the bar charts. */
-  const fmtMs = (v: number): string => (v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : String(Math.round(v)));
+  const fmtMs = (v: number): string => {
+    if (v < 10) return v.toFixed(2);
+    if (v < 100) return v.toFixed(1);
+    return String(Math.round(v));
+  };
   const label = (s: Series, r: ScalingRow): string =>
     `${s.label}, ${r.size} characters: ${r.time_ms.median.toFixed(1)} ms per check ` +
     `(${r.time_ms.min.toFixed(1)} to ${r.time_ms.max.toFixed(1)}), peak memory ` +

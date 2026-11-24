@@ -37,6 +37,7 @@
   --color-surface: light-dark(oklch(99.5% 0.002 260deg), oklch(18% 0.01 260deg));
   --color-raised: light-dark(oklch(97% 0.005 260deg), oklch(22% 0.012 260deg));
   --color-edge: color-mix(in oklch, var(--color-ink) 13%, transparent);
+
   /* Minor gridlines: half the edge's weight. */
   --color-edge-faint: color-mix(in oklch, var(--color-ink) 6%, transparent);
   --color-code-bg: light-dark(oklch(97.5% 0.004 260deg), oklch(15% 0.01 260deg));
@@ -119,6 +120,7 @@
 
     /* Room kept at the end of each bar row for the value label ("1358 MiB" at 12px and its gap). */
     --value-room: 4.5rem;
+
     /* The same for a chart whose labels carry a spread ("1486 ± 3.5 ms"). */
     --value-room-wide: 6.5rem;
 

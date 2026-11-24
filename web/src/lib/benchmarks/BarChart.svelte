@@ -56,6 +56,7 @@
   /** The narrowest whisker drawn, in CSS px: two cap heights (--whisker-cap, 10px). A shorter one
    * reads as its two caps touching, an "H" that says only "small". */
   const MIN_WHISKER_PX = 20;
+  const PM_NOTE = "Ranges too narrow to draw are given as ±, the larger distance from the value to either end.";
   /** Width of the scale's track in CSS px, measured; until then (server render) every range that
    * has width gets its whisker. */
   let track = $state<number | undefined>();
@@ -64,8 +65,9 @@
   const shape = (value: number, range: readonly [number, number] | undefined) => {
     if (!range || range[1] <= range[0]) return { kind: "none" } as const;
     const px = (track ?? Infinity) * (share(range[1]) - share(range[0]));
-    if (px >= MIN_WHISKER_PX) return { kind: "whisker", range } as const;
-    return { kind: "pm", delta: Math.max(range[1] - value, value - range[0]) } as const;
+    return px >= MIN_WHISKER_PX
+      ? ({ kind: "whisker", range } as const)
+      : ({ kind: "pm", delta: Math.max(range[1] - value, value - range[0]) } as const);
   };
   const anyPm = $derived(
     groups.some((g) =>
@@ -81,7 +83,7 @@
   <figcaption class="flex flex-col gap-1">
     <span class="text-sm font-semibold text-ink">{title}</span>
     <span class="text-xs text-ink-dim"
-      >{caption}{#if anyPm}{" "}Ranges too narrow to draw are given as ±, the larger distance from the value to either end.{/if}</span
+      >{anyPm ? `${caption} ${PM_NOTE}` : caption}</span
     >
   </figcaption>
   {#if series.length > 1}
@@ -104,7 +106,7 @@
           {@const given = g.ranges?.[s.key]}
           {#if value !== undefined}
             {@const r = shape(value, given)}
-            {@const spread = r.kind === "none" || !given ? "" : `, range ${withUnit(given[0])} to ${withUnit(given[1])}`}
+            {@const spread = !given || r.kind === "none" ? "" : `, range ${withUnit(given[0])} to ${withUnit(given[1])}`}
             <div class="bar-row" title="{g.label}, {s.label}: {withUnit(value)}{spread}">
               <span class="sr-only">{s.label}{spread}</span>
               <span
