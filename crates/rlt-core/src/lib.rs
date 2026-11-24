@@ -23,6 +23,7 @@ mod lookaround;
 mod matcher;
 mod regex_cache;
 mod spell;
+mod suggestion_filter;
 mod synth;
 #[doc(hidden)]
 pub use spell::fuzz_edits1;

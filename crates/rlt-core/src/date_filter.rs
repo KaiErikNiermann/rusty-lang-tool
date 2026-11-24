@@ -1,5 +1,6 @@
-//! LanguageTool's German and English date filters: `FutureDateFilter`, `DateCheckFilter` and
-//! `NewYearDateFilter`.
+//! LanguageTool's rule filters: the German and English date filters (`FutureDateFilter`,
+//! `DateCheckFilter`, `NewYearDateFilter`) and the English suggestion filters
+//! (see [`crate::suggestion_filter`]).
 //!
 //! A rule's `<filter class="…" args="…"/>` runs after its pattern matched and may reject the match
 //! or rewrite it. The date filters are ported from LT v6.8
@@ -26,6 +27,9 @@ enum Kind {
     FutureDate,
     DateCheck,
     NewYear,
+    OrdinalSuffix,
+    Adverb,
+    UnderlineSpaces,
 }
 
 /// The language a date filter reads its month and weekday names in.
@@ -51,8 +55,21 @@ pub(crate) enum Verdict {
     Reject,
     /// The match stands; each `(placeholder, value)` is replaced in its message and suggestions.
     Keep(Vec<(&'static str, String)>),
+    /// The match stands; its suggestions or span are edited afterwards.
+    Rewrite(Rewrite),
     /// The match is replaced by this one.
     Replace(Replacement),
+}
+
+/// An edit a filter makes to a match that stands, once its suggestions are rendered.
+#[derive(Debug)]
+pub(crate) enum Rewrite {
+    /// The first suggestion, as the ordinal number of its digits, is the only one.
+    OrdinalSuffix,
+    /// This is the only suggestion.
+    Suggestion(String),
+    /// The span grows by the whitespace character before and/or after it.
+    UnderlineSpaces { before: bool, after: bool },
 }
 
 /// A match a filter built in place of the original.
@@ -103,6 +120,9 @@ impl CompiledFilter {
             "org.languagetool.rules.en.FutureDateFilter" => (Kind::FutureDate, Lang::En),
             "org.languagetool.rules.en.DateCheckFilter" => (Kind::DateCheck, Lang::En),
             "org.languagetool.rules.en.NewYearDateFilter" => (Kind::NewYear, Lang::En),
+            "org.languagetool.rules.en.OrdinalSuffixFilter" => (Kind::OrdinalSuffix, Lang::En),
+            "org.languagetool.rules.en.AdverbFilter" => (Kind::Adverb, Lang::En),
+            "org.languagetool.rules.UnderlineSpacesFilter" => (Kind::UnderlineSpaces, Lang::En),
             _ => return None,
         };
         let args = args
@@ -114,7 +134,7 @@ impl CompiledFilter {
 
     /// Whether the filter builds the suggestions itself, so that a rule without any can run.
     pub(crate) fn supplies_suggestions(&self) -> bool {
-        self.kind == Kind::DateCheck
+        matches!(self.kind, Kind::DateCheck | Kind::Adverb)
     }
 
     /// Run the filter on a match.
@@ -123,6 +143,9 @@ impl CompiledFilter {
             Kind::FutureDate => self.future_date(m),
             Kind::NewYear => self.new_year(m),
             Kind::DateCheck => self.date_check(m),
+            Kind::OrdinalSuffix => Some(Verdict::Rewrite(Rewrite::OrdinalSuffix)),
+            Kind::Adverb => self.adverb(m),
+            Kind::UnderlineSpaces => self.underline_spaces(),
         };
         // LT lets a malformed date crash only where it says so; elsewhere "another rule is
         // responsible". Either way no match is reported here.
@@ -161,6 +184,28 @@ impl CompiledFilter {
         let month = month_number(self.lang, &text("month")?)?;
         let day = u8::try_from(day_number(&text("day")?)?).ok()?;
         Some((year, month, day))
+    }
+
+    /// `AdverbFilter.acceptRuleMatch`: the suggestion is `adjective noun` for the adverb in the
+    /// `adverb` argument and the word in `noun`.
+    fn adverb(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let adverb = self.resolved("adverb", m)?;
+        let noun = self.resolved("noun", m)?;
+        Some(
+            match crate::suggestion_filter::adverb_suggestion(&adverb, &noun) {
+                Some(suggestion) => Verdict::Rewrite(Rewrite::Suggestion(suggestion)),
+                None => Verdict::Keep(Vec::new()),
+            },
+        )
+    }
+
+    /// `UnderlineSpacesFilter.acceptRuleMatch`: `underlineSpaces` is `before`, `after` or `both`.
+    fn underline_spaces(&self) -> Option<Verdict> {
+        let which = self.raw("underlineSpaces")?;
+        Some(Verdict::Rewrite(Rewrite::UnderlineSpaces {
+            before: matches!(which, "before" | "both"),
+            after: matches!(which, "after" | "both"),
+        }))
     }
 
     /// `AbstractFutureDateFilter.acceptRuleMatch`: keep a match whose date lies after today.

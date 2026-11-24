@@ -24,7 +24,7 @@ use rlt_ir::{
 };
 
 use crate::clock::Clock;
-use crate::date_filter::{CompiledFilter, Matched, Verdict};
+use crate::date_filter::{CompiledFilter, Matched, Rewrite, Verdict};
 use crate::lookaround::{Groups, TextRegex};
 use crate::synth::CompiledSynth;
 use crate::{Analysis, Diagnostic, GrammarChecker, Source, Span, Suggestion, Synthesizer, Token};
@@ -1613,7 +1613,7 @@ fn render(
     // suggestions; one that replaces it brings its own span, suggestions and maybe message.
     let subst: &[(&str, String)] = match &verdict {
         Verdict::Keep(subst) => subst,
-        Verdict::Reject | Verdict::Replace(_) => &[],
+        Verdict::Reject | Verdict::Rewrite(_) | Verdict::Replace(_) => &[],
     };
     let rendered: Vec<Vec<String>> = rule
         .suggestions
@@ -1654,6 +1654,10 @@ fn render(
             t.as_ref().is_some_and(CompiledSuggestion::deletes),
         )
     }));
+    let (span, suggestions) = match &verdict {
+        Verdict::Rewrite(edit) => rewrite(edit, text, span, suggestions),
+        _ => (span, suggestions),
+    };
     if suggestions.is_empty() {
         return None;
     }
@@ -1664,6 +1668,29 @@ fn render(
         suggestions,
         source: Source::Grammar,
     })
+}
+
+/// Apply a filter's [`Rewrite`] to a rendered match; the message is not touched, as in LT.
+fn rewrite(
+    edit: &Rewrite,
+    text: &str,
+    span: Span,
+    suggestions: Vec<Suggestion>,
+) -> (Span, Vec<Suggestion>) {
+    let only = |replacement: String| vec![Suggestion { replacement }];
+    match edit {
+        Rewrite::OrdinalSuffix => {
+            let first = suggestions
+                .first()
+                .map(|s| crate::suggestion_filter::ordinal_suffix(&s.replacement));
+            (span, first.map_or(suggestions, only))
+        }
+        Rewrite::Suggestion(replacement) => (span, only(replacement.clone())),
+        Rewrite::UnderlineSpaces { before, after } => (
+            crate::suggestion_filter::underline_spaces(text, span, *before, *after),
+            suggestions,
+        ),
+    }
 }
 
 /// The source surface of the token(s) captured by the `no`-th (1-based) pattern element, or `None` if
@@ -4063,6 +4090,77 @@ mod tests {
             found[0].message,
             "This date is wrong. Did you mean \"2014\"?"
         );
+    }
+
+    #[test]
+    fn ordinal_suffix_filter_replaces_the_suggestion_with_the_right_suffix() {
+        // `ORDINAL_NUMBER_SUFFIX`: pattern `([0-9]*)(11|12|13)(st|nd|rd)`, suggestion `\1`.
+        let rule = filtered_in(
+            EN,
+            "OrdinalSuffixFilter",
+            "ignored:ignored",
+            vec![re_token("([0-9]*)(11|12|13)(st|nd|rd)")],
+            "The suffix does not match the ordinal number.",
+            vec![token_part(1)],
+        );
+        let matcher = IrMatcher::new(&[rule]);
+        let found = weekday_hits(&matcher, "This was my 11nd try.");
+        assert_eq!(texts(&found), ["11th"]);
+        assert_eq!(
+            texts(&weekday_hits(&matcher, "This was my 111st try.")),
+            ["111th"]
+        );
+        assert_eq!(weekday_hits(&matcher, "This was my 11th try."), []);
+    }
+
+    #[test]
+    fn adverb_filter_suggests_adjective_and_noun() {
+        // `A_RB_NN`: `adverb:\2 noun:\3`, no suggestion of its own.
+        let rule = filtered_in(
+            EN,
+            "AdverbFilter",
+            r"adverb:\2 noun:\3",
+            vec![
+                re_token("an?|the"),
+                re_token(r"\w+ly|fast"),
+                re_token(r"\w+"),
+            ],
+            "You used an adverb ('\\2') instead of an adjective.",
+            vec![],
+        );
+        let matcher = IrMatcher::new(&[rule]);
+        let text = "It's a really solution.";
+        let found = weekday_hits(&matcher, text);
+        assert_eq!(texts(&found), ["real solution"]);
+        assert_eq!(
+            found[0].message,
+            "You used an adverb ('really') instead of an adjective."
+        );
+        // An adverb that is its own adjective, or is not in the table, gives no correction.
+        assert_eq!(weekday_hits(&matcher, "It's a fast car."), []);
+        assert_eq!(weekday_hits(&matcher, "It's a masterly style."), []);
+    }
+
+    #[test]
+    fn underline_spaces_filter_takes_in_the_spaces_beside_the_match() {
+        // `DASH_RULE` marks a dash; `underlineSpaces:both`.
+        let rule = filtered_in(
+            "org.languagetool.rules",
+            "UnderlineSpacesFilter",
+            "underlineSpaces:both",
+            vec![Construct::MarkerStart, lit("-"), Construct::MarkerEnd],
+            "Dash.",
+            vec![SugPart::Text("\u{2013}".to_owned())],
+        );
+        let matcher = IrMatcher::new(&[rule]);
+        let text = "one - two";
+        let found = weekday_hits(&matcher, text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(&text[found[0].span.start..found[0].span.end], " - ");
+        // No space beside it, nothing to take in.
+        let text = "one-two";
+        let found = weekday_hits(&matcher, text);
+        assert_eq!(&text[found[0].span.start..found[0].span.end], "-");
     }
 
     #[test]
