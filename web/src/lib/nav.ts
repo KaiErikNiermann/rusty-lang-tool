@@ -121,6 +121,11 @@ export const NAV: readonly NavSection[] = [
         stub: true,
       },
       {
+        title: "Upstream adaptability",
+        path: "/docs/fidelity/adaptability",
+        summary: "How well the converter absorbs past and future LanguageTool releases",
+      },
+      {
         title: "Benchmarks",
         path: "/docs/fidelity/benchmarks",
         summary: "Speed and memory against LanguageTool on the same texts",
