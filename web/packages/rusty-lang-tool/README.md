@@ -50,7 +50,7 @@ const checker = await createChecker({ manifest, sources, worker: inline, wasm: w
 
 The package ships ES modules that start their worker with `new Worker(new URL("./worker.js", import.meta.url))` and load `./wasm/rlt_wasm_bg.wasm` the same way. Vite and webpack 5 resolve both to emitted assets; the package's browser tests build with each and run in Chromium, Firefox and WebKit. With Vite, set `worker.format: "es"` and add the package to `optimizeDeps.exclude`, so the pre-bundler does not rewrite those URLs. Where that does not work, pass `worker: () => new Worker(...)` and `wasm: url` yourself.
 
-The full option table and the error codes are in [`docs/web-library.md`](https://github.com/KaiErikNiermann/rusty-lang-tool/blob/master/docs/web-library.md).
+The full option table and the error codes are on the [web library page](https://kaierikniermann.github.io/rusty-lang-tool/docs/using/web-library) of the documentation.
 
 ## License
 

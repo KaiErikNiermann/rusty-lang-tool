@@ -1,1 +1,1 @@
-This page will cover the checks every change passes before it is pushed: clippy, the semgrep rules, the language coherence check and the tests. Related notes are in [docs/language-coherence.md](https://github.com/KaiErikNiermann/rusty-lang-tool/blob/master/docs/language-coherence.md).
+This page will cover the checks every change passes before it is pushed: clippy, the semgrep rules, the language coherence check and the tests. The language coherence check is described in [Adding a language](/docs/contributing/adding-a-language).

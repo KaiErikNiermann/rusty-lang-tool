@@ -25,7 +25,8 @@
 //! ```
 //!
 //! For a tree built by `cargo xtask build-lang`, [`Checker::from_resources`] reads the
-//! uncompressed artifacts directly. `docs/native-library.md` describes the whole interface.
+//! uncompressed artifacts directly. The docs site's native API page (`/docs/using/native-api`)
+//! describes the whole interface.
 
 mod checker;
 mod diagnostics;

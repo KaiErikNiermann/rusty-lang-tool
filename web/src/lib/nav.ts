@@ -1,6 +1,6 @@
 /**
  * Every page of the site, in reading order. The sidebar, the page titles, the previous/next links and
- * the search palette all read this list. A `stub` page is a placeholder: the docs layout puts an
+ * the search palette all read this list. A `stub` page is unfinished: the docs layout puts an
  * under-construction notice under its title.
  */
 
@@ -10,7 +10,7 @@ export interface NavPage {
   readonly path: string;
   /** One line for the palette and the overview cards. */
   readonly summary: string;
-  /** The page is a placeholder for planned work; absent for a written page. */
+  /** The page is unfinished (an outline or a draft); absent for a finished page. */
   readonly stub?: true;
 }
 

@@ -5,7 +5,7 @@ use std::fmt;
 /// Every way the checker can fail, as a closed set.
 ///
 /// The same codes as the `rusty-lang-tool` npm package, minus the browser-only ones; the table in
-/// `docs/native-library.md` says when each one happens.
+/// The docs site's native API page (`/docs/using/native-api`) says when each one happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
     /// The options are malformed (no sources, a zero limit, an unparseable URL).

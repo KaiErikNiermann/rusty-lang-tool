@@ -1,8 +1,8 @@
 /**
  * Every way the checker can fail, as a closed set.
  *
- * The table in `docs/web-library.md` says when each one happens. `retryable` is fixed per code, so a
- * caller can decide on a retry button from the code alone.
+ * The web library page of the docs site (`/docs/using/web-library`) says when each one happens.
+ * `retryable` is fixed per code, so a caller can decide on a retry button from the code alone.
  */
 export const ERROR_CODES = {
   unsupported: false,

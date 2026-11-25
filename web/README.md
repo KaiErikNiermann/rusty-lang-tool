@@ -8,7 +8,7 @@ inline squiggles and quick-fixes. No login, no server, no telemetry.
 
 The checker itself lives in the `rusty-lang-tool` package (`packages/rusty-lang-tool/`, a pnpm
 workspace member); this app is one consumer of it. The package's API, hosting model and error codes
-are described in `../docs/web-library.md`.
+are described on the docs site's web library page (`src/routes/docs/using/web-library/+page.md`).
 
 - **`createChecker`** (package) — fetches and validates the integrity manifest, starts the checker in
   a **Web Worker** and loads the wasm module there. Artifact download, SHA-256 verification against

@@ -10,7 +10,7 @@ import { detectSupport, type Feature } from "./support.js";
 import { TRACKS, type CheckResult, type CheckerEvent, type LayerEvent, type LoadPlan, type LoadState, type Track } from "./types.js";
 import type { WasmInput } from "./wasm.js";
 
-/** Options of {@link createChecker}. `docs/web-library.md` has the full table. */
+/** Options of {@link createChecker}. The docs site's web library page has the full table. */
 export interface CheckerOptions {
   /** URL of `web-artifacts.json`, URLs tried in order, or the parsed manifest. */
   manifest: string | URL | readonly (string | URL)[] | object;
