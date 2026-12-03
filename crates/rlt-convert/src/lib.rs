@@ -1787,6 +1787,7 @@ mod tests {
     /// Confusion words are folded the way the runtime folds tokens (Unicode `to_lowercase`), so a
     /// word with a capital umlaut is stored under the key it is looked up with.
     #[test]
+    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
     fn confusion_sets_fold_non_ascii_capitals() {
         let dir = std::env::temp_dir().join(format!("rlt-confusion-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
