@@ -183,6 +183,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "segments with the whole SRX file's regexes; minutes under miri"
+    )]
     fn splits_like_the_whole_file() {
         for (lang, text) in [
             ("en", "Mr. Smith left. Hr. Meier came."),

@@ -166,6 +166,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "runs the backtracking engine to its step limit; tens of minutes under miri"
+    )]
     fn a_search_that_hits_the_backtracking_limit_is_no_match() {
         // A look-ahead inside the loop keeps the loop out of the linear engine; each `a` can be
         // taken as `a` or as the first half of `aa`, so the search needs about fib(60) steps.

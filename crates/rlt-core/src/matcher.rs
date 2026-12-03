@@ -3126,6 +3126,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "a work-bound test; tens of minutes under miri")]
     fn skip_patterns_do_bounded_work() {
         let pattern: Vec<Construct> = (0..4)
             .map(|_| {
@@ -3744,6 +3745,10 @@ mod tests {
     /// A back-reference behind an optional first element still gets the bounded work of
     /// `skip_patterns_do_bounded_work`: failures are remembered per first captured token.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "a work-bound test that runs the n^4 unmemoized search on purpose; hours under miri"
+    )]
     fn back_reference_after_optional_first_element_does_bounded_work() {
         let skipping = |text: &str| {
             Construct::Token(TokenPat {
