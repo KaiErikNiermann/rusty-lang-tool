@@ -154,6 +154,13 @@ jobs:
           cargo run -p xtask -- fetch-engine
       - name: Build English artifacts (tagger + disambig + grammar blob)
         run: cargo run -p xtask -- build-lang --lang en
+      # build-lang does not build the L3 confusion model, and the web package's integration tests
+      # expect the English confusion layer. Without this step they passed only when a cache restored
+      # an old confusion.rkyv.
+      - name: English L3 confusion model (small Norvig counts)
+        run: |
+          cargo run -p xtask -- fetch-ngrams
+          cargo run -p xtask -- build-confusion --lang en
       - name: Oracle (English native + IR matcher + nlprule baseline; other langs skip if unbuilt)
         run: cargo test -p rlt-cli --test oracle --release -- --ignored --nocapture --test-threads 1
       - name: Grammar-rule audit (token-literal fidelity gate + firing-rate anomalies)
