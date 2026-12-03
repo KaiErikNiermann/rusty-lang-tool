@@ -108,6 +108,19 @@ coverage lang="de":
 oracle:
     cargo test -p rlt-cli --test oracle --release -- --ignored --nocapture --test-threads 1
 
+# Run the nightly miri job locally (needs nightly with miri + rust-src). It runs in a throwaway
+# worktree of HEAD, so like CI it has no resources/ and the tests that load full artifacts skip.
+miri:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    wt="$(mktemp -d -p "$PWD/.scratch" miri-wt.XXXXXX)"
+    trap 'git worktree remove --force "$wt"' EXIT
+    git worktree add --detach "$wt" HEAD
+    cd "$wt"
+    MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-disable-isolation" \
+      CARGO_TARGET_DIR="{{justfile_directory()}}/target" \
+      cargo +nightly miri test -p rlt-core -p rlt-ir -p rlt-convert -p rlt-native
+
 # --- Fuzzing ---
 
 # Fuzz each target for `secs` seconds, one after another (needs nightly + cargo-fuzz; see fuzz/README.md)
