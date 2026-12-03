@@ -40,7 +40,9 @@ jobs:
   # 100 MB+ ones skip when resources/ is absent, and its tagger tests use the small src/testdata.
   miri:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 37 min on a 24-core desktop (2026-12-03); miri runs each test binary on one thread, so the
+    # runner's slower cores need more.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust
