@@ -113,12 +113,15 @@ oracle:
 miri:
     #!/usr/bin/env bash
     set -euo pipefail
-    wt="$(mktemp -d -p "$PWD/.scratch" miri-wt.XXXXXX)"
-    trap 'git worktree remove --force "$wt"' EXIT
+    # A fixed path and a target dir of its own: miri's cached test runners record the source path, so
+    # a fresh path each run, or the main target/, leaves runners pointing at a removed checkout.
+    wt="$PWD/.scratch/miri-wt"
+    git worktree remove --force "$wt" 2>/dev/null || true
     git worktree add --detach "$wt" HEAD
+    trap 'git worktree remove --force "$wt"' EXIT
     cd "$wt"
     MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-disable-isolation" \
-      CARGO_TARGET_DIR="{{justfile_directory()}}/target" \
+      CARGO_TARGET_DIR="{{justfile_directory()}}/target/miri-ci" \
       cargo +nightly miri test -p rlt-core -p rlt-ir -p rlt-convert -p rlt-native
 
 # --- Fuzzing ---
