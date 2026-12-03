@@ -462,7 +462,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "reads fetched LT data from disk; miri runs under fs isolation"
+        ignore = "lowers LT's full disambiguation.xml; far too slow under miri"
     )]
     fn lowers_real_disambiguation_xml() {
         let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../"))

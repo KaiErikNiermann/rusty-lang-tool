@@ -1456,7 +1456,6 @@ mod tests {
     /// turned the token into a wildcard that matched any word (HELL flagged "there" → "he'll"). The
     /// converted token must carry the literal "hell".
     #[test]
-    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
     fn token_literal_after_exception_is_not_a_wildcard() {
         let dir = std::env::temp_dir().join(format!("rlt-tok-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1519,7 +1518,6 @@ mod tests {
     /// at the place the element stood, in the pattern and in an antipattern; two of them, or
     /// `setpos`, still make the construct unsupported.
     #[test]
-    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
     fn token_match_lowers_to_a_back_reference() {
         let rules = lower_rules(
             "tokmatch",
@@ -1556,7 +1554,6 @@ mod tests {
     /// A token with a chunk constraint, which we cannot check, still never matches the
     /// sentence-start token (LT's chunker gives it no chunk tag); a token without one may.
     #[test]
-    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
     fn a_chunk_constrained_token_excludes_sentence_start() {
         let rules = lower_rules(
             "chunk",
@@ -1581,7 +1578,6 @@ mod tests {
     /// `<match postag=…>` lowers to a synthesis part carrying every attribute the matcher needs;
     /// a `<match>` without `postag` stays a plain token copy.
     #[test]
-    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
     fn match_with_postag_lowers_to_a_synthesis_part() {
         use super::{Case, SugPart};
         let rules = lower_rules(
@@ -1682,7 +1678,6 @@ mod tests {
     /// Regression: `<pattern case_sensitive="yes">` must stamp case-sensitivity onto its tokens. Without
     /// it, an uppercase regex (ru `AllCaps`'s `[А-ЯЁ]{4,4}…`) matches lowercase and fires on every word.
     #[test]
-    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
     fn pattern_case_sensitive_propagates_to_tokens() {
         let dir = std::env::temp_dir().join(format!("rlt-cs-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1787,7 +1782,6 @@ mod tests {
     /// Confusion words are folded the way the runtime folds tokens (Unicode `to_lowercase`), so a
     /// word with a capital umlaut is stored under the key it is looked up with.
     #[test]
-    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
     fn confusion_sets_fold_non_ascii_capitals() {
         let dir = std::env::temp_dir().join(format!("rlt-confusion-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
@@ -1862,7 +1856,6 @@ mod tests {
     /// es/fr/it pull their general entities from an external `entities.ent` via a parameter entity
     /// (`<!ENTITY % … SYSTEM "rel.ent">` + `%entities;`). Declarations in that file must expand too.
     #[test]
-    #[cfg_attr(miri, ignore = "uses temp-file I/O; miri runs under fs isolation")]
     fn resolves_external_parameter_entity_file() {
         let dir = std::env::temp_dir().join(format!("rlt-ent-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
