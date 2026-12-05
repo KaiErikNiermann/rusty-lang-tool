@@ -73,6 +73,10 @@ rules:
       exclude:
         - "/crates/rlt-cli/"
         - "**/tests/"
+        # A test module kept in its own file (`#[cfg(test)] mod tests;`), which the
+        # `pattern-not-inside: mod tests` below cannot see from inside the file. Every `tests.rs`
+        # under crates/ is declared that way (one, rlt-morfologik's speller, on 2026-12-06).
+        - "**/tests.rs"
         - "**/benches/"
         # `examples/` are standalone `fn main` probes run by hand (`leak_probe.rs` prints an RSS
         # table); printing is their entire output contract, same as a bin.
