@@ -302,7 +302,7 @@ impl Engine for FixedAnalyses<'_> {
 /// (reading a straight apostrophe in LT's token text as a typographic one where the text has that,
 /// since LT's English tagger normalises it), missing lemmas and tags are dropped, a word with no tag
 /// at all gets `oov_tag` as our engine gives it (LT's `postag="UNKNOWN"` matches an untagged token),
-/// and duplicate tags/lemmas are merged.
+/// duplicate tags/lemmas are merged, and every token carries LT's chunk tags.
 #[must_use]
 pub fn lt_analysis(text: &str, lt: &LtSentence, oov_tag: &str) -> Analysis {
     let mut pos = 0;
@@ -339,7 +339,7 @@ pub fn lt_analysis(text: &str, lt: &LtSentence, oov_tag: &str) -> Analysis {
                 span: Span { start, end },
                 tags,
                 lemmas,
-                chunks: None,
+                chunks: Some(t.chunks.clone()),
             }
         })
         .collect();
