@@ -41,6 +41,11 @@ impl<'t> Groups<'t> {
         self.spans.get(i).copied().flatten()
     }
 
+    /// The number of groups, group 0 included.
+    pub(crate) fn len(&self) -> usize {
+        self.spans.len()
+    }
+
     /// The text of group `i`, if it took part in the match.
     pub(crate) fn get(&self, i: usize) -> Option<&'t str> {
         let (start, end) = self.span(i)?;

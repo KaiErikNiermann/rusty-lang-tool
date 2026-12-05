@@ -934,7 +934,12 @@ fn render_regexp_suggestion(sug: &CompiledSuggestion, caps: &Groups<'_>) -> Opti
         match part {
             CompiledPart::Text(t) => out.push_str(t),
             CompiledPart::Token { no, case, regex } => {
-                let surface = caps.get(*no)?;
+                // A group that took no part renders as "" (`RegexPatternRule`, v6.8 lines
+                // 169-172); a number past the regex's groups has nothing to render.
+                if *no >= caps.len() {
+                    return None;
+                }
+                let surface = caps.get(*no).unwrap_or("");
                 let transformed = match regex {
                     Some((re, rep)) => re.replace_all(surface, rep),
                     None => surface.to_owned(),
@@ -1760,7 +1765,10 @@ fn captured_surface(
     tokens: &[Token],
     captures: &[Option<(usize, usize)>],
 ) -> Option<String> {
-    let (ts, te) = captures.get(no.checked_sub(1)?).copied().flatten()?;
+    let (ts, te) = captures
+        .get(capture_index(no, captures)?)
+        .copied()
+        .flatten()?;
     text.get(tokens[ts].span.start..tokens[te - 1].span.end)
         .map(str::to_owned)
 }
@@ -1913,6 +1921,13 @@ fn is_unmatched_optional(no: usize, captures: &[Option<(usize, usize)>]) -> bool
         .is_some_and(Option::is_none)
 }
 
+/// The capture slot a 1-based reference `no` reads. LT clamps a reference past the pattern's last
+/// element to that element (`PatternRuleMatcher.formatMatches`, v6.8 line 284:
+/// `l <= Math.min(j, positions.length - 1)`), for `\N` and `<match no>` alike.
+fn capture_index(no: usize, captures: &[Option<(usize, usize)>]) -> Option<usize> {
+    Some(no.checked_sub(1)?.min(captures.len().checked_sub(1)?))
+}
+
 /// LT's `concatWithoutExtraSpace` for a removed reference between `out` and the `next` part: a
 /// space before it goes when what follows starts with whitespace or punctuation (or ends the
 /// suggestion); at the start of the suggestion, a space after it goes instead. Returns whether the
@@ -1948,7 +1963,10 @@ fn captured_token<'t>(
     tokens: &'t [Token],
     captures: &[Option<(usize, usize)>],
 ) -> Option<&'t Token> {
-    let (first, _) = captures.get(no.checked_sub(1)?).copied().flatten()?;
+    let (first, _) = captures
+        .get(capture_index(no, captures)?)
+        .copied()
+        .flatten()?;
     tokens.get(first)
 }
 
@@ -3518,6 +3536,70 @@ mod tests {
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].suggestions[0].replacement, "$50");
         assert_eq!(&text[diags[0].span.start..diags[0].span.end], "50 dollars");
+    }
+
+    /// GENANT_SPELLING_RULE: `genant(e[rsnm]?)?` suggesting `genannt\1`. A group that took no part
+    /// renders as "" (`RegexPatternRule`, v6.8 lines 169-172); a group the regex lacks renders
+    /// nothing.
+    #[test]
+    fn regexp_rule_renders_a_group_that_took_no_part_as_empty() {
+        let rule = |no: usize| Rule {
+            id: "GENANT".to_owned(),
+            pattern: vec![Construct::Regexp {
+                pattern: r"\bgenant(e[rsnm]?)?\b".to_owned(),
+                mark: None,
+                case_sensitive: false,
+            }],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![
+                    SugPart::Text("genannt".to_owned()),
+                    SugPart::Token {
+                        no,
+                        case: Case::Keep,
+                        transform: None,
+                    },
+                ],
+            }],
+        };
+        let none = Analysis { tokens: vec![] };
+        let render = |m: &IrMatcher, text: &str| -> Vec<String> {
+            m.grammar_diagnostics(text, &none)
+                .into_iter()
+                .flat_map(|d| d.suggestions)
+                .map(|s| s.replacement)
+                .collect()
+        };
+        let matcher = IrMatcher::new(&[rule(1)]);
+        assert_eq!(render(&matcher, "der genant Mann"), ["genannt"]);
+        assert_eq!(render(&matcher, "der genanten Mann"), ["genannten"]);
+        assert_eq!(
+            render(&IrMatcher::new(&[rule(2)]), "der genant Mann"),
+            [] as [String; 0]
+        );
+    }
+
+    /// THE_DUTCH: a one-token pattern suggesting `<match no="2"/>`. LT clamps a reference past the
+    /// last pattern element to that element (`PatternRuleMatcher.formatMatches`, v6.8 line 284).
+    #[test]
+    fn a_reference_past_the_last_element_reads_the_last_element() {
+        let rule = Rule {
+            id: "THE_DUTCH".to_owned(),
+            pattern: vec![lit("dutch")],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![IrSuggestion {
+                parts: vec![SugPart::Token {
+                    no: 2,
+                    case: Case::StartUpper,
+                    transform: None,
+                }],
+            }],
+        };
+        let matcher = IrMatcher::new(&[rule]);
+        let analysis = analyze("dutch", &[("dutch", &[], &[])]);
+        assert_eq!(replacements(&matcher, "dutch", &analysis), ["Dutch"]);
     }
 
     #[test]
