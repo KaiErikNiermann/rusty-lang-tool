@@ -260,8 +260,12 @@ fn load_native_engine(cfg: &'static rlt_lang::LangConfig) -> Result<rlt_native::
     })
 }
 
-/// Load + compile the IR grammar matcher from `cfg`'s rkyv blob.
-fn load_ir_matcher(cfg: &rlt_lang::LangConfig) -> Result<IrMatcher> {
+/// Load + compile the IR grammar matcher from `cfg`'s rkyv blob, its synthesizer splitting compounds
+/// with `compounds`.
+fn load_ir_matcher(
+    cfg: &rlt_lang::LangConfig,
+    compounds: Option<rlt_native::CompoundSplitter>,
+) -> Result<IrMatcher> {
     let blob = cfg.grammar_blob_path();
     let bytes = std::fs::read(&blob).with_context(|| {
         format!(
@@ -269,7 +273,7 @@ fn load_ir_matcher(cfg: &rlt_lang::LangConfig) -> Result<IrMatcher> {
             cfg.code
         )
     })?;
-    let synthesizer = rlt_cli::oracle_score::load_synthesizer(cfg)?;
+    let synthesizer = rlt_cli::oracle_score::load_synthesizer(cfg, compounds)?;
     IrMatcher::from_rkyv_bytes_with(&bytes, synthesizer)
         .map_err(|e| anyhow!("compiling IR rules from {blob}: {e}"))
 }
@@ -383,33 +387,32 @@ fn run_check(
                 &text,
             )
         }
-        Matcher::Ir => {
-            let ir = load_ir_matcher(cfg)?;
-            match engine {
-                AnalysisEngine::Native => {
-                    let native = load_native_engine(cfg)?;
-                    check_with_layers(
-                        Composite::new(native, ir),
-                        confusion,
-                        tagger,
-                        cfg.spell.alphabet,
-                        cfg.spell.message,
-                        &text,
-                    )
-                }
-                AnalysisEngine::Nlprule => {
-                    let nlprule = load_nlprule_engine()?;
-                    check_with_layers(
-                        Composite::new(nlprule, ir),
-                        confusion,
-                        tagger,
-                        cfg.spell.alphabet,
-                        cfg.spell.message,
-                        &text,
-                    )
-                }
+        Matcher::Ir => match engine {
+            AnalysisEngine::Native => {
+                let native = load_native_engine(cfg)?;
+                let ir = load_ir_matcher(cfg, native.compound_splitter())?;
+                check_with_layers(
+                    Composite::new(native, ir),
+                    confusion,
+                    tagger,
+                    cfg.spell.alphabet,
+                    cfg.spell.message,
+                    &text,
+                )
             }
-        }
+            AnalysisEngine::Nlprule => {
+                let nlprule = load_nlprule_engine()?;
+                let ir = load_ir_matcher(cfg, None)?;
+                check_with_layers(
+                    Composite::new(nlprule, ir),
+                    confusion,
+                    tagger,
+                    cfg.spell.alphabet,
+                    cfg.spell.message,
+                    &text,
+                )
+            }
+        },
     };
 
     for d in &diagnostics {

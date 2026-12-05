@@ -44,7 +44,7 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str) -> Result<()> {
     let lt = probe(&runtime, cfg.code, version, &examples, &out_dir)?;
     let engine = rlt_native::NativeEngine::for_lang(cfg)
         .map_err(|e| anyhow::anyhow!("loading the {} engine (build-lang first): {e}", cfg.code))?;
-    let synthesizer = rlt_cli::oracle_score::load_synthesizer(cfg)?;
+    let synthesizer = rlt_cli::oracle_score::load_synthesizer(cfg, engine.compound_splitter())?;
     println!(
         "synthesizer: {}",
         if synthesizer.is_some() {

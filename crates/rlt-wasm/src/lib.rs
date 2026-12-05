@@ -15,7 +15,7 @@ use rlt_core::{
 };
 #[cfg(feature = "nlprule")]
 use rlt_engine::VendoredEngine;
-use rlt_native::{DictSynthesizer, NativeEngine};
+use rlt_native::{CompoundSplitter, DictSynthesizer, NativeEngine};
 use rlt_tagger::Tagger;
 use wasm_bindgen::prelude::*;
 
@@ -125,7 +125,7 @@ impl RltChecker {
         console_error_panic_hook::set_once();
         let (alphabet, spell_msg) = lang_spell(lang)?;
         let engine = load_native_engine(lang, segment_srx, tagger, disambig)?;
-        let ir = load_ir(lang, ir_blob, synth)?;
+        let ir = load_ir(lang, ir_blob, synth, engine.compound_splitter())?;
         Ok(Self {
             inner: Box::new(Checker::with_spell(
                 Composite::new(engine, ir),
@@ -154,7 +154,7 @@ impl RltChecker {
         console_error_panic_hook::set_once();
         let (alphabet, spell_msg) = lang_spell(lang)?;
         let engine = load_native_engine(lang, segment_srx, tagger, disambig)?;
-        let ir = load_ir(lang, ir_blob, synth)?;
+        let ir = load_ir(lang, ir_blob, synth, engine.compound_splitter())?;
         let confusion = ConfusionChecker::from_rkyv_bytes(confusion_blob)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         Ok(Self {
@@ -190,7 +190,7 @@ impl RltChecker {
         console_error_panic_hook::set_once();
         let (alphabet, spell_msg) = lang_spell(lang)?;
         let engine = load_native_engine(lang, segment_srx, tagger, disambig)?;
-        let ir = load_ir(lang, ir_blob, synth)?;
+        let ir = load_ir(lang, ir_blob, synth, engine.compound_splitter())?;
         let l4 = Tagger::from_bytes(l4_model, l4_tokenizer, l4_labels, l4_meta, l4_verb)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         Ok(Self {
@@ -249,7 +249,12 @@ fn load_native_engine(
 
 /// Compile the IR grammar matcher from the grammar artifact bytes, with the language's word-form
 /// synthesizer when `synth` holds one (empty: none).
-fn load_ir(lang: &str, ir_blob: &[u8], synth: &[u8]) -> Result<IrMatcher, JsValue> {
+fn load_ir(
+    lang: &str,
+    ir_blob: &[u8],
+    synth: &[u8],
+    compounds: Option<CompoundSplitter>,
+) -> Result<IrMatcher, JsValue> {
     let synthesizer: Option<Arc<dyn Synthesizer>> = if synth.is_empty() {
         None
     } else {
@@ -258,7 +263,8 @@ fn load_ir(lang: &str, ir_blob: &[u8], synth: &[u8]) -> Result<IrMatcher, JsValu
             .ok_or_else(|| JsValue::from_str(&format!("{lang:?} has no synthesizer configured")))?
             .policy;
         let s = DictSynthesizer::from_bytes(synth, policy)
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            .map_err(|e| JsValue::from_str(&e.to_string()))?
+            .with_compounds(compounds);
         Some(Arc::new(s))
     };
     IrMatcher::from_rkyv_bytes_with(ir_blob, synthesizer)

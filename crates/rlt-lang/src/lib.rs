@@ -116,6 +116,10 @@ pub struct SynthPolicy {
     /// Never offer a form starting with an apostrophe (English `'ve`, `'s`, `'re`:
     /// `EnglishSynthesizer.isException`, LT v6.8 lines 143-146).
     pub drop_apostrophe_initial: bool,
+    /// When a lemma has no form with the tag, inflect its last compound part instead and rejoin it
+    /// (`GermanSynthesizer.getCompoundForms`, LT v6.8 lines 92-122: "Bastelaktion" plural
+    /// "Bastelaktionen" through "Aktion").
+    pub compound_forms: bool,
 }
 
 /// Where a language's morfologik POS dictionary comes from. Most languages publish a standalone
@@ -538,6 +542,7 @@ pub static EN: LangConfig = LangConfig {
                 "informations",
             ],
             drop_apostrophe_initial: true,
+            compound_forms: false,
         },
     }),
 };
@@ -632,6 +637,7 @@ pub static DE: LangConfig = LangConfig {
                 "wüßtest",
             ],
             drop_apostrophe_initial: false,
+            compound_forms: true,
         },
     }),
 };

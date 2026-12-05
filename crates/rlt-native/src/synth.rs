@@ -17,9 +17,11 @@ use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
 use rkyv::{Archive, Deserialize, Serialize};
-use rlt_core::Synthesizer;
+use rlt_core::{Synthesizer, capitalize_first};
 use rlt_lang::SynthPolicy;
 use rlt_morfologik::{Dictionary, parse_info};
+
+use crate::compound::{CompoundSplitter, lowercase_first};
 
 /// Errors building or loading a synthesis artifact.
 #[derive(Debug, thiserror::Error)]
@@ -182,6 +184,9 @@ pub struct DictSynthesizer {
     added: HashMap<String, Vec<String>>,
     removed: HashMap<String, HashSet<String>>,
     policy: SynthPolicy,
+    /// Splits a lemma for the compound fallback (`policy.compound_forms`); without one, only the
+    /// hyphen split of that fallback runs.
+    compounds: Option<CompoundSplitter>,
 }
 
 impl DictSynthesizer {
@@ -225,7 +230,51 @@ impl DictSynthesizer {
             added: added_by_key,
             removed: removed_by_key,
             policy,
+            compounds: None,
         }
+    }
+
+    /// Split lemmas with `compounds` (from [`crate::NativeEngine::compound_splitter`]) in the
+    /// compound fallback.
+    #[must_use]
+    pub fn with_compounds(mut self, compounds: Option<CompoundSplitter>) -> Self {
+        self.compounds = compounds;
+        self
+    }
+
+    /// `GermanSynthesizer.getCompoundForms` (LT v6.8 lines 92-122), with `forms_of` the base lookup
+    /// (exact tag or tag regex): the lemma's last compound part, capitalised, is inflected and joined
+    /// back to the rest. A lemma that does not split is cut at its last hyphen instead, keeping the
+    /// hyphen ("Diabetes-Zentrum": "Diabetes-Zentren"), and one with neither is retried capitalised.
+    /// The inflected part is lower-cased unless it came after a hyphen written upper-case.
+    fn compound_forms(&self, lemma: &str, forms_of: impl Fn(&str) -> Vec<String>) -> Vec<String> {
+        // Java's `split("-")` drops trailing empty strings.
+        let trimmed = lemma.trim_end_matches('-');
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let split = self.compounds.as_ref().and_then(|c| c.split_last(lemma));
+        let (first, hyphen, last) = match split {
+            Some((first, last)) => (first, "", last),
+            None => match trimmed.rsplit_once('-') {
+                Some((first, last)) => (first, "-", last),
+                None => ("", "", trimmed),
+            },
+        };
+        let keep_upper = !hyphen.is_empty() && last.starts_with(char::is_uppercase);
+        let mut out: Vec<String> = Vec::new();
+        for form in forms_of(&capitalize_first(last)) {
+            let form = if keep_upper {
+                form
+            } else {
+                lowercase_first(&form)
+            };
+            let joined = format!("{first}{hyphen}{form}");
+            if !out.contains(&joined) {
+                out.push(joined);
+            }
+        }
+        out
     }
 
     /// The forms of `lemma` with exactly `tag`: `BaseSynthesizer.lookup` (lines 203-230) and the
@@ -246,6 +295,15 @@ impl DictSynthesizer {
         forms
     }
 
+    /// The forms of `lemma` for every tag `tags` matches in full, in tag-list order.
+    fn lookup_matching(&self, lemma: &str, tags: &Regex) -> Vec<String> {
+        self.tags
+            .iter()
+            .filter(|t| tags.is_match(t))
+            .flat_map(|t| self.lookup(lemma, t))
+            .collect()
+    }
+
     /// Drop the forms the language never offers (`GermanSynthesizer.synthesize`, lines 76 and 85;
     /// `EnglishSynthesizer.isException`, lines 143-146).
     fn drop_forbidden(&self, mut forms: Vec<String>) -> Vec<String> {
@@ -264,17 +322,21 @@ fn starts_lowercase(s: &str) -> bool {
 }
 
 impl Synthesizer for DictSynthesizer {
+    // `GermanSynthesizer.synthesize` (lines 71-89) falls back to `getCompoundForms` when the base
+    // synthesizer finds nothing; the fallback's forms skip the `REMOVE` filter there too.
     fn synthesize(&self, lemma: &str, tag: &str) -> Vec<String> {
-        self.drop_forbidden(self.lookup(lemma, tag))
+        let forms = self.lookup(lemma, tag);
+        if forms.is_empty() && self.policy.compound_forms {
+            return self.compound_forms(lemma, |l| self.lookup(l, tag));
+        }
+        self.drop_forbidden(forms)
     }
 
     fn synthesize_matching(&self, lemma: &str, tags: &Regex) -> Vec<String> {
-        let forms = self
-            .tags
-            .iter()
-            .filter(|t| tags.is_match(t))
-            .flat_map(|t| self.lookup(lemma, t))
-            .collect();
+        let forms = self.lookup_matching(lemma, tags);
+        if forms.is_empty() && self.policy.compound_forms {
+            return self.compound_forms(lemma, |l| self.lookup_matching(l, tags));
+        }
         self.drop_forbidden(forms)
     }
 }
@@ -358,6 +420,7 @@ mod tests {
                 case_exempt_lemmas: &["mein"],
                 forbidden_forms: &["paßt"],
                 drop_apostrophe_initial: false,
+                compound_forms: true,
             },
         )
     }
@@ -435,6 +498,50 @@ mod tests {
         assert_eq!(forms, ["schnelle", "schnellen"]);
         assert_eq!(s.synthesize("Xyzzyq", "SUB:NOM:SIN:NEU"), [] as [String; 0]);
         assert_eq!(s.synthesize("unser", "PRO:POS:NOM:SIN:MAS:BEG"), ["unser"]);
+    }
+
+    /// The compound fallback on the real German artifacts, each expectation what LT 6.8's
+    /// `GermanSynthesizer.INSTANCE.synthesize` returned for the same lemma and tag (probed
+    /// 2026-12-06 with `tools/lt-runtime/6.8/de`).
+    #[test]
+    fn the_german_artifact_inflects_unlisted_compounds_through_their_last_part() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+        let cfg = &rlt_lang::DE;
+        let (Ok(bytes), Ok(engine)) = (
+            std::fs::read(format!("{root}{}", cfg.synth_path())),
+            crate::NativeEngine::from_paths(
+                cfg,
+                std::path::Path::new(&format!("{root}{}", cfg.segment_srx_path())),
+                std::path::Path::new(&format!("{root}{}", cfg.tagger_path())),
+                None,
+            ),
+        ) else {
+            eprintln!("skip: German artifacts not present (cargo xtask build-lang --lang de)");
+            return;
+        };
+        let policy = cfg.synth.expect("German has a synthesizer").policy;
+        let s = DictSynthesizer::from_bytes(&bytes, policy)
+            .expect("load artifact")
+            .with_compounds(engine.compound_splitter());
+        for (lemma, tag, lt) in [
+            ("Flachglas", "SUB:NOM:PLU:NEU", "Flachgläser"),
+            ("Regelsystem", "SUB:NOM:PLU:NEU", "Regelsysteme"),
+            ("Bastelaktion", "SUB:NOM:PLU:FEM", "Bastelaktionen"),
+            ("Eigenleistung", "SUB:NOM:PLU:FEM", "Eigenleistungen"),
+            ("Diabetes-Zentrum", "SUB:NOM:PLU:NEU", "Diabetes-Zentren"),
+            ("Haustürschlüssel", "SUB:DAT:PLU:MAS", "Haustürschlüsseln"),
+            ("Haus", "SUB:DAT:PLU:NEU", "Häusern"),
+        ] {
+            assert_eq!(s.synthesize(lemma, tag), [lt], "{lemma} {tag}");
+        }
+        let re = Regex::new("^(?:SUB:NOM:PLU:.*)$").unwrap();
+        assert_eq!(s.synthesize_matching("Flachglas", &re), ["Flachgläser"]);
+        // An adjective's last part is capitalised for the lookup, so LT finds nothing either.
+        assert_eq!(
+            s.synthesize("blaugrün", "ADJ:AKK:SIN:MAS:GRU:DEF"),
+            [] as [String; 0]
+        );
+        assert_eq!(s.synthesize("xyzzy", "SUB:NOM:PLU:NEU"), [] as [String; 0]);
     }
 
     #[test]

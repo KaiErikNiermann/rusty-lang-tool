@@ -8,6 +8,8 @@
 //! is dictionary-driven (the loaded [`Tagger`] is the known-word oracle), so it generalizes to any
 //! compounding language that supplies [`rlt_lang::Compounding`].
 
+use std::sync::Arc;
+
 use rlt_core::capitalize_first;
 use rlt_lang::Compounding;
 
@@ -114,8 +116,39 @@ pub(crate) fn analyze_hyphenated(
     (!readings.is_empty()).then_some(readings)
 }
 
+/// The language's compound split over a shared dictionary, for the synthesizer's compound fallback
+/// (where LT uses `GermanCompoundTokenizer.getStrictInstance()`, which our [`split`] stands in for
+/// here as it does in the tagger).
+#[derive(Clone)]
+pub struct CompoundSplitter {
+    tagger: Arc<Tagger>,
+    rules: &'static Compounding,
+}
+
+impl CompoundSplitter {
+    pub(crate) fn new(tagger: Arc<Tagger>, rules: &'static Compounding) -> Self {
+        Self { tagger, rules }
+    }
+
+    /// `word` cut before its last constituent, in `word`'s own case, a linking morpheme staying on
+    /// the first half as jwordsplitter leaves it ("Arbeitszimmer" is "Arbeits" + "zimmer"). `None`
+    /// if `word` does not split into two or more known parts.
+    #[must_use]
+    pub fn split_last<'w>(&self, word: &'w str) -> Option<(&'w str, &'w str)> {
+        let parts = split(word, &self.tagger, self.rules)?;
+        let last = parts.last()?;
+        let at = word
+            .char_indices()
+            .rev()
+            .nth(last.chars().count().checked_sub(1)?)?
+            .0;
+        let (first, tail) = word.split_at(at);
+        (!first.is_empty() && tail.to_lowercase() == *last).then_some((first, tail))
+    }
+}
+
 /// `StringTools.lowercaseFirstChar`.
-fn lowercase_first(s: &str) -> String {
+pub(crate) fn lowercase_first(s: &str) -> String {
     let mut chars = s.chars();
     chars
         .next()

@@ -89,7 +89,8 @@ impl LanguageChecker {
             }
             (false, Some(s)) => Some(Arc::new(
                 DictSynthesizer::from_bytes(&bytes.synth, s.policy)
-                    .map_err(|e| invalid(code, "synth.rkyv", e))?,
+                    .map_err(|e| invalid(code, "synth.rkyv", e))?
+                    .with_compounds(engine.compound_splitter()),
             )),
         };
         let mut matcher = IrMatcher::from_rkyv_bytes_with(&bytes.grammar, synthesizer)

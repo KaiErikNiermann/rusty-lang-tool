@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod compound;
+pub use compound::CompoundSplitter;
 mod en_tokenize;
 mod lt_tokenize;
 mod srx_subset;
@@ -26,6 +27,7 @@ pub use tagger::{Tagger, TaggerError, WordData, build_artifact, build_from_tripl
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use rlt_core::{Analysis, Disambiguator, Engine, Span, Token, push_unique};
 use rlt_lang::{Compounding, LangConfig, Normalization, TagSet, WordTagger, WordTokenizer};
@@ -52,7 +54,8 @@ pub enum NativeError {
 /// disambiguation behind [`rlt_core::Engine`]. A drop-in replacement for the vendored nlprule engine.
 pub struct NativeEngine {
     segmenter: Segmenter,
-    tagger: Tagger,
+    /// Shared with the synthesizer's compound splitter ([`compound_splitter`](Self::compound_splitter)).
+    tagger: Arc<Tagger>,
     disambiguator: Option<Disambiguator>,
     /// The structural tagset this language's grammar anchors on (Penn vs STTS).
     tagset: &'static TagSet,
@@ -77,7 +80,7 @@ impl NativeEngine {
     pub fn new(segmenter: Segmenter, tagger: Tagger) -> Self {
         Self {
             segmenter,
-            tagger,
+            tagger: Arc::new(tagger),
             disambiguator: None,
             tagset: &rlt_lang::EN.tagset,
             compounds: None,
@@ -101,6 +104,14 @@ impl NativeEngine {
     pub fn with_disambiguator(mut self, disambiguator: Disambiguator) -> Self {
         self.disambiguator = Some(disambiguator);
         self
+    }
+
+    /// The language's compound splitter over this engine's dictionary, for the synthesizer's compound
+    /// fallback ([`DictSynthesizer::with_compounds`]); `None` if the language does not compound.
+    #[must_use]
+    pub fn compound_splitter(&self) -> Option<CompoundSplitter> {
+        self.compounds
+            .map(|rules| CompoundSplitter::new(Arc::clone(&self.tagger), rules))
     }
 
     /// The distinct POS tags the lexicon assigns to `word` (deduplicated) — used at build time to
@@ -129,7 +140,7 @@ impl NativeEngine {
     ) -> Result<Self, NativeError> {
         Ok(Self {
             segmenter: Segmenter::from_srx(segment_srx, cfg.code)?,
-            tagger: Tagger::from_bytes(tagger)?,
+            tagger: Arc::new(Tagger::from_bytes(tagger)?),
             disambiguator: None,
             tagset: &cfg.tagset,
             compounds: cfg.compounds.as_ref(),

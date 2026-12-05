@@ -130,16 +130,21 @@ pub fn score_ir_native(
 ) -> Result<ScoreReport> {
     let engine = rlt_native::NativeEngine::from_paths(cfg, segment_srx, tagger, disambig)
         .map_err(|e| anyhow!("loading native engine: {e}"))?;
-    score_ir_with_engine(engine, blob, grammar, load_synthesizer(cfg)?)
+    let synthesizer = load_synthesizer(cfg, engine.compound_splitter())?;
+    score_ir_with_engine(engine, blob, grammar, synthesizer)
 }
 
 /// `cfg`'s word-form synthesizer: `None` when the language has no synthesis configured or its
 /// artifact (`resources/<lang>/synth.rkyv`, `cargo xtask build-synth`) has not been built, in which
-/// case the matcher renders suggestions that need inflected forms without them.
+/// case the matcher renders suggestions that need inflected forms without them. `compounds`
+/// (`NativeEngine::compound_splitter`) splits lemmas for the compound fallback.
 ///
 /// # Errors
 /// Returns an error if the artifact exists but cannot be read or is malformed.
-pub fn load_synthesizer(cfg: &rlt_lang::LangConfig) -> Result<Option<Arc<dyn Synthesizer>>> {
+pub fn load_synthesizer(
+    cfg: &rlt_lang::LangConfig,
+    compounds: Option<rlt_native::CompoundSplitter>,
+) -> Result<Option<Arc<dyn Synthesizer>>> {
     let Some(synth) = cfg.synth else {
         return Ok(None);
     };
@@ -150,7 +155,8 @@ pub fn load_synthesizer(cfg: &rlt_lang::LangConfig) -> Result<Option<Arc<dyn Syn
         Err(e) => return Err(anyhow!("reading {path}: {e}")),
     };
     let synthesizer = rlt_native::DictSynthesizer::from_bytes(&bytes, synth.policy)
-        .map_err(|e| anyhow!("loading {path}: {e}"))?;
+        .map_err(|e| anyhow!("loading {path}: {e}"))?
+        .with_compounds(compounds);
     Ok(Some(Arc::new(synthesizer)))
 }
 

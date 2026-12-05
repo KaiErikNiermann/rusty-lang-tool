@@ -392,7 +392,8 @@ fn prepare(
         .with_context(|| format!("reading {grammar} (run `cargo xtask fetch-lt`)"))?;
     let rules = rlt_ir::deserialize_rules(&std::fs::read(cfg.grammar_blob_path())?)
         .map_err(|e| anyhow!("decoding {}: {e}", cfg.grammar_blob_path()))?;
-    let synthesizer = rlt_cli::oracle_score::load_synthesizer(cfg)?;
+    // Only whether a rule can render its suggestions matters here, not which forms it renders.
+    let synthesizer = rlt_cli::oracle_score::load_synthesizer(cfg, None)?;
 
     let statuses: Vec<RuleStatus> = rules
         .iter()
