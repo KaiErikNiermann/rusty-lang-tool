@@ -992,13 +992,16 @@ fn compile_construct(c: &Construct) -> Option<Elem> {
     let (matcher, quant) = match c {
         Construct::Token(t) => (Matcher::One(compile_token(t)?), Some(t)),
         Construct::RefToken(r) => (Matcher::One(compile_ref_token(r)?), Some(&r.token)),
+        // An `<and>`/`<or>` group is its first token with the others attached
+        // (`XMLRuleHandler`, v6.8 lines 628-638, which rejects quantifiers on the others), so the
+        // first token's `min`/`max`/`skip` are the group's.
         Construct::Or(alts) => (
             Matcher::Or(alts.iter().map(compile_token).collect::<Option<_>>()?),
-            None,
+            alts.first(),
         ),
         Construct::And(alts) => (
             Matcher::And(alts.iter().map(compile_token).collect::<Option<_>>()?),
-            None,
+            alts.first(),
         ),
         _ => return None,
     };
