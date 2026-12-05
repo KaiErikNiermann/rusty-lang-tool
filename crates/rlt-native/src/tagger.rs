@@ -149,6 +149,20 @@ impl Tagger {
 
     /// Fill `token.tags` and `token.lemmas` from its analyses (deduplicated, order-preserving —
     /// matching the vendored engine's behaviour). Resolves interned indices in place.
+    /// Add the analyses of exactly `key` (no lower-case fallback) to `token`; whether it had any.
+    pub fn tag_token_exact(&self, token: &mut Token, key: &str) -> bool {
+        let entry = self
+            .fst
+            .get(key.as_bytes())
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| self.entries.get(i));
+        for &(li, ti) in entry.into_iter().flatten() {
+            push_unique(&mut token.tags, &self.tags[ti as usize]);
+            push_unique(&mut token.lemmas, &self.lemmas[li as usize]);
+        }
+        entry.is_some_and(|e| !e.is_empty())
+    }
+
     pub fn tag_token(&self, token: &mut Token) {
         if let Some(entry) = self.index(&token.text).and_then(|i| self.entries.get(i)) {
             for &(li, ti) in entry {

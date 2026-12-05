@@ -49,6 +49,8 @@ pub struct LangConfig {
     pub sentence_start_lowercase: bool,
     /// How words are split into tokens.
     pub word_tokenizer: WordTokenizer,
+    /// How a token is looked up in the POS dictionary.
+    pub word_tagger: WordTagger,
     /// Word-form synthesis for suggestions (`<match postag=…>`), for languages whose synthesis
     /// dictionary is wired in; `None` leaves such suggestions as the matcher renders them without one.
     pub synth: Option<SynthConfig>,
@@ -62,6 +64,17 @@ pub enum WordTokenizer {
     Generic,
     /// LT's `EnglishWordTokenizer` (v6.8): contractions split (`it` + `'s`, `do` + `n't`),
     /// hyphenated words whole, typographic apostrophes read as straight ones.
+    English,
+}
+
+/// How a word's surface form is looked up in the POS dictionary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordTagger {
+    /// The word itself, and its lower-case form only when the word itself is unknown.
+    Lookup,
+    /// LT's `EnglishTagger.tag` (v6.8): the word's readings plus, for a capitalised or all-upper-case
+    /// word, its lower-case form's readings; failing both, an all-upper-case word's capitalised form,
+    /// then the `ing` form of a word ending in `in'`.
     English,
 }
 
@@ -496,6 +509,7 @@ pub static EN: LangConfig = LangConfig {
     compounds: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::English,
+    word_tagger: WordTagger::English,
     // `EnglishSynthesizer` (LT v6.8, `languagetool-language-modules/en/.../synthesis/en/
     // EnglishSynthesizer.java`): `BaseSynthesizer` over `english_synth.dict` and `english_tags.txt`
     // from the POS-dict jar, minus the forms its `isException` drops (lines 53 and 143-146). No case
@@ -568,6 +582,7 @@ pub static DE: LangConfig = LangConfig {
     }),
     sentence_start_lowercase: true,
     word_tokenizer: WordTokenizer::Generic,
+    word_tagger: WordTagger::Lookup,
     // `GermanSynthesizer` (LT v6.8): its `REMOVE` list and `lookup` case guard, reading
     // `german_synth.dict` and `german_tags.txt` from the same jar as the POS dictionary.
     synth: Some(SynthConfig {
@@ -654,6 +669,7 @@ pub static RU: LangConfig = LangConfig {
     compounds: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
+    word_tagger: WordTagger::Lookup,
     synth: None,
 };
 
@@ -701,6 +717,7 @@ pub static AR: LangConfig = LangConfig {
     compounds: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
+    word_tagger: WordTagger::Lookup,
     synth: None,
 };
 
@@ -749,6 +766,7 @@ pub static FR: LangConfig = LangConfig {
     compounds: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
+    word_tagger: WordTagger::Lookup,
     synth: None,
 };
 
@@ -794,6 +812,7 @@ pub static ES: LangConfig = LangConfig {
     compounds: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
+    word_tagger: WordTagger::Lookup,
     synth: None,
 };
 
@@ -841,6 +860,7 @@ pub static IT: LangConfig = LangConfig {
     compounds: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
+    word_tagger: WordTagger::Lookup,
     synth: None,
 };
 

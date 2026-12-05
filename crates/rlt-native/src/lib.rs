@@ -27,7 +27,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use rlt_core::{Analysis, Disambiguator, Engine, Span, Token, push_unique};
-use rlt_lang::{Compounding, LangConfig, Normalization, TagSet, WordTokenizer};
+use rlt_lang::{Compounding, LangConfig, Normalization, TagSet, WordTagger, WordTokenizer};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 /// Errors constructing the engine from its artifacts.
@@ -65,6 +65,7 @@ pub struct NativeEngine {
     /// Add the lower-case form's analyses to the sentence-initial word (German).
     sentence_start_lowercase: bool,
     word_tokenizer: WordTokenizer,
+    word_tagger: WordTagger,
 }
 
 impl NativeEngine {
@@ -83,6 +84,7 @@ impl NativeEngine {
             elision: &[],
             sentence_start_lowercase: false,
             word_tokenizer: WordTokenizer::Generic,
+            word_tagger: WordTagger::Lookup,
         }
     }
 
@@ -134,6 +136,7 @@ impl NativeEngine {
             elision: cfg.elision,
             sentence_start_lowercase: cfg.sentence_start_lowercase,
             word_tokenizer: cfg.word_tokenizer,
+            word_tagger: cfg.word_tagger,
         })
     }
 
@@ -213,9 +216,10 @@ impl Engine for NativeEngine {
                 // Tag by the normalized lookup key (Arabic: tashkeel stripped) while preserving the
                 // token's surface text/span. en/de/ru + unvocalized input take the existing zero-alloc
                 // `tag_token` path; only marked input allocates a stripped key.
-                match self.lookup_key(&token.text) {
-                    Cow::Borrowed(_) => self.tagger.tag_token(token),
-                    Cow::Owned(key) => self.tagger.tag_token_as(token, &key),
+                match (self.word_tagger, self.lookup_key(&token.text)) {
+                    (WordTagger::English, _) => self.en_tag_token(token),
+                    (WordTagger::Lookup, Cow::Borrowed(_)) => self.tagger.tag_token(token),
+                    (WordTagger::Lookup, Cow::Owned(key)) => self.tagger.tag_token_as(token, &key),
                 }
                 if self.sentence_start_lowercase && token.span.start == range.start {
                     self.add_lowercase_analyses(token);
@@ -264,34 +268,53 @@ impl NativeEngine {
     /// 58-100): the word itself; its lower-case form unless it is lower-case or mixed-case; for an
     /// all-upper-case word, its capitalised form; for a word ending in `in'`, the `ing` form.
     fn en_is_tagged(&self, word: &str) -> bool {
-        let lower = word.to_lowercase();
-        let known = |w: &str| self.tagger.is_known_exact(w);
-        let all_upper = case::is_all_uppercase(word);
-        let mut tagged = known(word);
-        if !tagged && lower != word && !case::is_mixed_case(word) {
-            tagged = known(&lower);
-        }
-        if !tagged && all_upper {
-            let mut chars = lower.chars();
-            let first_upper: String = chars
-                .next()
-                .into_iter()
-                .flat_map(char::to_uppercase)
-                .chain(chars)
-                .collect();
-            tagged = known(&first_upper);
-        }
-        if !tagged && lower.ends_with("in'") {
-            let g = if all_upper { "G" } else { "g" };
-            let corrected = format!("{}{g}", &word[..word.len() - 1]);
-            tagged = known(&corrected)
-                || (lower != word
-                    && !case::is_mixed_case(word)
-                    && known(&corrected.to_lowercase()));
-        }
-        tagged
+        en_tagger_lookups(word, |key| self.tagger.is_known_exact(key))
     }
 
+    /// Tag `token` as LT's `EnglishTagger.tag` does (see [`en_tagger_lookups`]).
+    fn en_tag_token(&self, token: &mut Token) {
+        let word = token.text.clone();
+        en_tagger_lookups(&word, |key| self.tagger.tag_token_exact(token, key));
+    }
+}
+
+/// The dictionary lookups of LT's `EnglishTagger.tag` (v6.8, `EnglishTagger.java` lines 58-89), in
+/// order: `word`; its lower-case form when `word` is capitalised or all upper-case (not lower-case,
+/// not mixed-case), *in addition to* the word's own readings; if neither had any, the capitalised form
+/// of an all-upper-case word (`FRANCE` → `France`); if still none, for a word ending in `in'`, the
+/// form ending in `ing` (and its lower-case form, under the same condition as above). `lookup(key)`
+/// looks `key` up exactly, adding its readings if it is tagging, and says whether it had any; the
+/// return value is whether any lookup did.
+fn en_tagger_lookups(word: &str, mut lookup: impl FnMut(&str) -> bool) -> bool {
+    let lower = word.to_lowercase();
+    let all_upper = case::is_all_uppercase(word);
+    let add_lower = lower != word && !case::is_mixed_case(word);
+    let mut tagged = lookup(word);
+    if add_lower {
+        tagged |= lookup(&lower);
+    }
+    if !tagged && all_upper {
+        let mut chars = lower.chars();
+        let first_upper: String = chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .chain(chars)
+            .collect();
+        tagged = lookup(&first_upper);
+    }
+    if !tagged && lower.ends_with("in'") {
+        let g = if all_upper { "G" } else { "g" };
+        let corrected = format!("{}{g}", &word[..word.len() - 1]);
+        tagged = lookup(&corrected);
+        if add_lower {
+            tagged |= lookup(&corrected.to_lowercase());
+        }
+    }
+    tagged
+}
+
+impl NativeEngine {
     /// Add the analyses of `token`'s lower-case form when it differs ("Ich" also gets "ich").
     fn add_lowercase_analyses(&self, token: &mut Token) {
         let lower = token.text.to_lowercase();
@@ -693,6 +716,7 @@ mod tests {
             let mut e = NativeEngine::new(Segmenter::from_srx(&xml, "de").unwrap(), tagger);
             e.sentence_start_lowercase = cfg.sentence_start_lowercase;
             e.word_tokenizer = cfg.word_tokenizer;
+            e.word_tagger = cfg.word_tagger;
             e
         };
         let tags = |e: &NativeEngine, text: &str| -> Vec<Vec<String>> {
@@ -717,9 +741,54 @@ mod tests {
         );
         // Languages without the flag keep the plain lookup.
         assert_eq!(
-            tags(&engine(&rlt_lang::EN), "Ich sagte"),
+            tags(&engine(&rlt_lang::RU), "Ich sagte"),
             [vec!["SUB:NOM:SIN:NEU".to_owned()]]
         );
+    }
+
+    /// English tags as LT's `EnglishTagger.tag` does (v6.8 lines 58-89): a capitalised or
+    /// all-upper-case word gets its lower-case form's readings on top of its own, anywhere in the
+    /// sentence; a mixed-case word does not; an all-upper-case word unknown in both forms falls back
+    /// to its capitalised form; `-in'` falls back to `-ing`.
+    #[test]
+    fn english_merges_lower_case_readings_like_english_tagger() {
+        use std::collections::BTreeMap;
+
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/segment.srx");
+        let Ok(xml) = std::fs::read_to_string(path) else {
+            eprintln!("skip: {path} not fetched");
+            return;
+        };
+        let word = |lemma: &str, tag: &str| WordData {
+            lemma: lemma.to_owned(),
+            tag: tag.to_owned(),
+        };
+        let mut words = BTreeMap::new();
+        words.insert("Bill".to_owned(), vec![word("Bill", "NNP")]);
+        words.insert("bill".to_owned(), vec![word("bill", "NN")]);
+        words.insert("France".to_owned(), vec![word("France", "NNP")]);
+        words.insert("going".to_owned(), vec![word("go", "VBG")]);
+        let artifact = build_artifact(&words).unwrap();
+        let tagger = Tagger::from_bytes(&artifact).unwrap();
+        let mut e = NativeEngine::new(Segmenter::from_srx(&xml, "en").unwrap(), tagger);
+        e.word_tokenizer = rlt_lang::EN.word_tokenizer;
+        e.word_tagger = rlt_lang::EN.word_tagger;
+        let tags = |text: &str, surface: &str| -> Vec<String> {
+            let token = e
+                .analyze(text)
+                .tokens
+                .into_iter()
+                .find(|t| t.text == surface);
+            let mut tags = token.unwrap().tags;
+            tags.retain(|t| t.chars().all(|c| c.is_ascii_uppercase()));
+            tags
+        };
+        assert_eq!(tags("I paid Bill today", "Bill"), ["NNP", "NN"]);
+        assert_eq!(tags("I paid BILL today", "BILL"), ["NN"]);
+        // A mixed-case word is looked up as written only, so it stays unknown.
+        assert_eq!(tags("I paid bILL today", "bILL"), ["UNKNOWN"]);
+        assert_eq!(tags("I love FRANCE today", "FRANCE"), ["NNP"]);
+        assert_eq!(tags("I am goin' home", "goin'"), ["VBG"]);
     }
 
     #[test]
