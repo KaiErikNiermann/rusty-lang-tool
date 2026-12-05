@@ -65,6 +65,13 @@ pub enum WordTokenizer {
     /// LT's `EnglishWordTokenizer` (v6.8): contractions split (`it` + `'s`, `do` + `n't`),
     /// hyphenated words whole, typographic apostrophes read as straight ones.
     English,
+    /// LT's base `WordTokenizer` (v6.8): a token ends only at one of its listed characters, so
+    /// hyphenated words and numbers stay whole and apostrophes split; e-mail addresses and URLs are
+    /// joined back. `extra` holds a subclass's additional splitting characters (German `_‚`).
+    LanguageTool {
+        /// Characters split at on top of the base list.
+        extra: &'static str,
+    },
 }
 
 /// How a word's surface form is looked up in the POS dictionary.
@@ -581,7 +588,8 @@ pub static DE: LangConfig = LangConfig {
         min_part_len: 3,
     }),
     sentence_start_lowercase: true,
-    word_tokenizer: WordTokenizer::Generic,
+    // `GermanWordTokenizer` (v6.8): the base tokenizer plus `_` and the single low quotation mark.
+    word_tokenizer: WordTokenizer::LanguageTool { extra: "_‚" },
     word_tagger: WordTagger::Lookup,
     // `GermanSynthesizer` (LT v6.8): its `REMOVE` list and `lookup` case guard, reading
     // `german_synth.dict` and `german_tags.txt` from the same jar as the POS dictionary.

@@ -1955,6 +1955,7 @@ name = "rlt-native"
 version = "0.0.0"
 dependencies = [
  "criterion",
+ "fancy-regex 0.20.2",
  "fst",
  "quick-xml",
  "regex",

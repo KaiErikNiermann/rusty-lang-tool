@@ -12,6 +12,7 @@
 
 mod compound;
 mod en_tokenize;
+mod lt_tokenize;
 mod srx_subset;
 mod synth;
 mod tagger;
@@ -200,6 +201,9 @@ impl Engine for NativeEngine {
             match self.word_tokenizer {
                 WordTokenizer::Generic => {
                     tokenize_into(&text[range.clone()], range.start, &mut sentence);
+                }
+                WordTokenizer::LanguageTool { extra } => {
+                    lt_tokenize::tokenize(&text[range.clone()], range.start, extra, &mut sentence);
                 }
                 WordTokenizer::English => en_tokenize::tokenize(
                     &text[range.clone()],
