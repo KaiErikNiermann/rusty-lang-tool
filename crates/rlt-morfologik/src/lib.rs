@@ -1,6 +1,7 @@
 //! Read LanguageTool's morfologik FSA dictionaries: enumerate every entry as an `(inflected, lemma,
 //! tag)` triple ([`read_triples`], the shape `rlt_native::build_from_triples` consumes), or look one
-//! word up in place ([`Dictionary::lookup`], what morfologik's `DictionaryLookup` does).
+//! word up in place ([`Dictionary::lookup`], what morfologik's `DictionaryLookup` does), or suggest
+//! spellings for a word ([`speller::Speller`], a port of morfologik-speller's `Speller`).
 //!
 //! LanguageTool ships each language's dictionaries as morfologik finite-state automata (the binary
 //! `<lang>.dict`, distributed in the `*-pos-dict` Maven artifacts, absent from the git repo) plus a
@@ -15,6 +16,8 @@
 //! `SUFFIX` sequence encoder.
 
 use anyhow::{Result, anyhow, bail, ensure};
+
+pub mod speller;
 
 /// The version byte (after the `\\fsa` magic) of the compressed CFSA2 automaton en/de/ru/ar ship.
 const CFSA2_VERSION: u8 = 0xc6;
@@ -37,8 +40,7 @@ pub struct DictMeta {
     /// frequency byte (a printable code, e.g. `'K'`) appended after the real tag; it must be dropped
     /// so tags match the grammar (French/Spanish ship this; en/de/ru/ar/it do not).
     pub frequency_included: bool,
-    /// The `fsa.dict.speller.*` and conversion attributes, read by the spelling suggester
-    /// (`speller::Speller`).
+    /// The `fsa.dict.speller.*` and conversion attributes, read by [`speller::Speller`].
     pub speller: SpellerMeta,
 }
 
