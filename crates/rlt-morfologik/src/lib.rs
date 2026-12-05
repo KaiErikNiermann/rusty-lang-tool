@@ -37,6 +37,71 @@ pub struct DictMeta {
     /// frequency byte (a printable code, e.g. `'K'`) appended after the real tag; it must be dropped
     /// so tags match the grammar (French/Spanish ship this; en/de/ru/ar/it do not).
     pub frequency_included: bool,
+    /// The `fsa.dict.speller.*` and conversion attributes, read by the spelling suggester
+    /// (`speller::Speller`).
+    pub speller: SpellerMeta,
+}
+
+/// Replacement pairs: each source string, as UTF-16 code units, with its targets in order.
+pub type ReplacementPairs = Vec<(Vec<u16>, Vec<Vec<u16>>)>;
+
+/// The `.info` attributes morfologik's `Speller` reads, with morfologik's defaults.
+///
+/// Mirrors `DictionaryMetadata` in morfologik-stemming 2.1.9: the flags default to `true`
+/// (`DEFAULT_ATTRIBUTES`, `DictionaryMetadata.java:36-45`), the maps keep the order of the `.info`
+/// value (`LinkedHashMap`), and strings are kept as UTF-16 code units because the speller compares
+/// Java `char`s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one field per morfologik flag attribute, mirroring DictionaryMetadata"
+)]
+pub struct SpellerMeta {
+    /// `fsa.dict.speller.locale`, lower-cased as `new Locale(value)` does (`en_US` becomes
+    /// `en_us`). `None` stands for the JVM default locale. Only `tr`, `az` and `lt` change how
+    /// Java converts case, and of those the port handles `tr` and `az`.
+    pub locale: Option<String>,
+    /// `fsa.dict.speller.ignore-punctuation`.
+    pub ignore_punctuation: bool,
+    /// `fsa.dict.speller.ignore-numbers`.
+    pub ignore_numbers: bool,
+    /// `fsa.dict.speller.ignore-camel-case`.
+    pub ignore_camel_case: bool,
+    /// `fsa.dict.speller.ignore-all-uppercase`.
+    pub ignore_all_uppercase: bool,
+    /// `fsa.dict.speller.ignore-diacritics`.
+    pub ignore_diacritics: bool,
+    /// `fsa.dict.speller.convert-case`.
+    pub convert_case: bool,
+    /// `fsa.dict.speller.runon-words`.
+    pub runon_words: bool,
+    /// `fsa.dict.speller.replacement-pairs`: each source string with its targets, in `.info` order.
+    pub replacement_pairs: ReplacementPairs,
+    /// `fsa.dict.speller.equivalent-chars`: each character with the characters it may stand for.
+    pub equivalent_chars: Vec<(u16, Vec<u16>)>,
+    /// `fsa.dict.input-conversion`: replacements applied to a word before it is looked up.
+    pub input_conversion: Vec<(Vec<u16>, Vec<u16>)>,
+    /// `fsa.dict.output-conversion`: replacements applied to every suggestion.
+    pub output_conversion: Vec<(Vec<u16>, Vec<u16>)>,
+}
+
+impl Default for SpellerMeta {
+    fn default() -> Self {
+        Self {
+            locale: None,
+            ignore_punctuation: true,
+            ignore_numbers: true,
+            ignore_camel_case: true,
+            ignore_all_uppercase: true,
+            ignore_diacritics: true,
+            convert_case: true,
+            runon_words: true,
+            replacement_pairs: Vec::new(),
+            equivalent_chars: Vec::new(),
+            input_conversion: Vec::new(),
+            output_conversion: Vec::new(),
+        }
+    }
 }
 
 /// The lemma-encoding scheme. LanguageTool's English POS dict uses `SUFFIX`; the others are here for
@@ -52,19 +117,23 @@ pub enum Encoder {
 
 /// Parse the `.info` file. Only `fsa.dict.separator` and `fsa.dict.encoder` are required.
 ///
+/// The file is read as a Java properties file, as morfologik reads it (`Properties.load`,
+/// `DictionaryMetadata.java:350-353`): `#` and `!` start a comment line, a key ends at the first
+/// unescaped `=`, `:` or blank, and backslash escapes and continuation lines are decoded.
+///
 /// # Errors
-/// Returns an error if the separator/encoder are missing or the encoder is unsupported.
+/// Returns an error if the separator/encoder are missing or the encoder is unsupported, or if a
+/// speller attribute is malformed where morfologik would reject it too (a boolean that is not
+/// `true`/`false`/`yes`/`no`/`on`/`off`, a pair list entry that is not two space-separated strings).
 pub fn parse_info(info: &str) -> Result<DictMeta> {
     let mut separator = None;
     let mut encoder = None;
     let mut encoding = None;
     let mut frequency_included = false;
-    for line in info.lines() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        match key.trim() {
+    let mut speller = SpellerMeta::default();
+    for (key, value) in java_properties(info) {
+        let value = value.as_str();
+        match key.as_str() {
             "fsa.dict.separator" => {
                 let bytes = value.trim().as_bytes();
                 ensure!(
@@ -74,7 +143,9 @@ pub fn parse_info(info: &str) -> Result<DictMeta> {
                 separator = Some(bytes[0]);
             }
             "fsa.dict.encoder" => {
-                encoder = Some(match value.trim() {
+                // Any case, as `EncoderType.valueOf(value.trim().toUpperCase(Locale.ROOT))`
+                // (`DictionaryAttribute.java:143`) reads it: morfologik's own tests write `suffix`.
+                encoder = Some(match value.trim().to_ascii_uppercase().as_str() {
                     "SUFFIX" => Encoder::Suffix,
                     "NONE" => Encoder::None,
                     other => bail!("unsupported morfologik encoder {other:?} (only SUFFIX/NONE)"),
@@ -91,9 +162,31 @@ pub fn parse_info(info: &str) -> Result<DictMeta> {
                     );
                 }
             }
-            "fsa.dict.frequency-included" => {
-                frequency_included = value.trim().eq_ignore_ascii_case("true");
+            "fsa.dict.frequency-included" => frequency_included = java_bool(&key, value)?,
+            "fsa.dict.speller.ignore-punctuation" => {
+                speller.ignore_punctuation = java_bool(&key, value)?;
             }
+            "fsa.dict.speller.ignore-numbers" => speller.ignore_numbers = java_bool(&key, value)?,
+            "fsa.dict.speller.ignore-camel-case" => {
+                speller.ignore_camel_case = java_bool(&key, value)?;
+            }
+            "fsa.dict.speller.ignore-all-uppercase" => {
+                speller.ignore_all_uppercase = java_bool(&key, value)?;
+            }
+            "fsa.dict.speller.ignore-diacritics" => {
+                speller.ignore_diacritics = java_bool(&key, value)?;
+            }
+            "fsa.dict.speller.convert-case" => speller.convert_case = java_bool(&key, value)?,
+            "fsa.dict.speller.runon-words" => speller.runon_words = java_bool(&key, value)?,
+            "fsa.dict.speller.locale" => speller.locale = Some(value.to_lowercase()),
+            "fsa.dict.speller.replacement-pairs" => {
+                speller.replacement_pairs = replacement_pairs(&key, value)?;
+            }
+            "fsa.dict.speller.equivalent-chars" => {
+                speller.equivalent_chars = equivalent_chars(&key, value)?;
+            }
+            "fsa.dict.input-conversion" => speller.input_conversion = conversion(&key, value)?,
+            "fsa.dict.output-conversion" => speller.output_conversion = conversion(&key, value)?,
             _ => {}
         }
     }
@@ -102,7 +195,196 @@ pub fn parse_info(info: &str) -> Result<DictMeta> {
         encoder: encoder.unwrap_or(Encoder::Suffix),
         encoding,
         frequency_included,
+        speller,
     })
+}
+
+/// The `(key, value)` pairs of a Java properties file, in file order, decoded as
+/// `java.util.Properties.load(Reader)` decodes them.
+///
+/// A later duplicate of a key replaces the earlier one there; callers that assign in order get
+/// the same result.
+fn java_properties(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut lines = text.lines();
+    while let Some(first) = lines.next() {
+        let first = first.trim_start_matches([' ', '\t', '\u{c}']);
+        if first.is_empty() || first.starts_with(['#', '!']) {
+            continue;
+        }
+        // Join continuation lines: an odd number of trailing backslashes continues the line, and
+        // the next line's leading blanks are dropped.
+        let mut logical = first.to_owned();
+        while logical.chars().rev().take_while(|&c| c == '\\').count() % 2 == 1 {
+            logical.pop();
+            match lines.next() {
+                Some(next) => logical.push_str(next.trim_start_matches([' ', '\t', '\u{c}'])),
+                None => break,
+            }
+        }
+        out.push(split_property(&logical));
+    }
+    out
+}
+
+/// Split one logical properties line into its unescaped key and value.
+fn split_property(line: &str) -> (String, String) {
+    let blank = |c: char| matches!(c, ' ' | '\t' | '\u{c}');
+    let mut key_end = line.len();
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '=' || c == ':' || blank(c) {
+            key_end = i;
+            break;
+        }
+    }
+    // The character that ended the key (all three kinds are one byte), then blanks and at most
+    // one `=` or `:` more: `key = value`, `key=value` and `key value` are the same.
+    let after_key = &line[key_end..];
+    let mut has_sep = after_key.starts_with(['=', ':']);
+    let mut rest = after_key.get(1..).unwrap_or("");
+    loop {
+        if rest.starts_with(blank) {
+            rest = &rest[1..];
+        } else if !has_sep && rest.starts_with(['=', ':']) {
+            has_sep = true;
+            rest = &rest[1..];
+        } else {
+            break;
+        }
+    }
+    (unescape_property(&line[..key_end]), unescape_property(rest))
+}
+
+/// Decode the backslash escapes of a properties key or value (`\t`, `\n`, `\r`, `\f`, `\uXXXX`;
+/// any other escaped character stands for itself).
+fn unescape_property(s: &str) -> String {
+    let mut units: Vec<u16> = Vec::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut buf = [0u16; 2];
+            units.extend_from_slice(c.encode_utf16(&mut buf));
+            continue;
+        }
+        match chars.next() {
+            Some('t') => units.push(u16::from(b'\t')),
+            Some('n') => units.push(u16::from(b'\n')),
+            Some('r') => units.push(u16::from(b'\r')),
+            Some('f') => units.push(0x0c),
+            Some('u') => {
+                let hex: String = chars.by_ref().take(4).collect();
+                // Java throws on a malformed escape; keep the text instead of failing the file.
+                match u16::from_str_radix(&hex, 16) {
+                    Ok(unit) if hex.len() == 4 => units.push(unit),
+                    _ => units.extend("\\u".encode_utf16().chain(hex.encode_utf16())),
+                }
+            }
+            Some(other) => {
+                let mut buf = [0u16; 2];
+                units.extend_from_slice(other.encode_utf16(&mut buf));
+            }
+            None => {}
+        }
+    }
+    String::from_utf16_lossy(&units)
+}
+
+/// A morfologik boolean attribute: `true`/`yes`/`on` or `false`/`no`/`off`, any case
+/// (`DictionaryAttribute.booleanValue`, `DictionaryAttribute.java:333-342`).
+fn java_bool(key: &str, value: &str) -> Result<bool> {
+    match value.trim().to_lowercase().as_str() {
+        "true" | "yes" | "on" => Ok(true),
+        "false" | "no" | "off" => Ok(false),
+        _ => bail!("{key}: not a boolean value: {value:?}"),
+    }
+}
+
+/// `value.split(",\\s*")` in Java: split at each comma and the blanks after it, dropping trailing
+/// empty strings.
+fn java_split_pairs(value: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = value;
+    while let Some(i) = rest.find(',') {
+        parts.push(&rest[..i]);
+        rest = rest[i + 1..].trim_start_matches(|c: char| {
+            matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
+        });
+    }
+    parts.push(rest);
+    while parts.len() > 1 && parts.last().is_some_and(|p| p.is_empty()) {
+        parts.pop();
+    }
+    parts
+}
+
+/// One `a b` entry of a pair list: `stringPair.trim().split(" ")` must give exactly two strings.
+fn java_pair<'a>(key: &str, entry: &'a str, value: &str) -> Result<(&'a str, &'a str)> {
+    // Java's `trim` drops every char up to U+0020; `split(" ")` drops trailing empty strings.
+    let entry = entry.trim_matches(|c: char| c <= ' ');
+    let mut parts: Vec<&str> = entry.split(' ').collect();
+    while parts.len() > 1 && parts.last().is_some_and(|p| p.is_empty()) {
+        parts.pop();
+    }
+    match parts[..] {
+        [a, b] => Ok((a, b)),
+        _ => bail!("{key} is not in the proper format: {value:?}"),
+    }
+}
+
+fn utf16(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// `fsa.dict.speller.replacement-pairs` (`DictionaryAttribute.java:213-235`).
+fn replacement_pairs(key: &str, value: &str) -> Result<ReplacementPairs> {
+    let mut pairs: ReplacementPairs = Vec::new();
+    for entry in java_split_pairs(value) {
+        let (from, to) = java_pair(key, entry, value)?;
+        let from = utf16(from);
+        match pairs.iter_mut().find(|(k, _)| *k == from) {
+            Some((_, targets)) => targets.push(utf16(to)),
+            None => pairs.push((from, vec![utf16(to)])),
+        }
+    }
+    Ok(pairs)
+}
+
+/// `fsa.dict.speller.equivalent-chars` (`DictionaryAttribute.java:243-267`): each entry is two
+/// single UTF-16 code units.
+fn equivalent_chars(key: &str, value: &str) -> Result<Vec<(u16, Vec<u16>)>> {
+    let mut chars: Vec<(u16, Vec<u16>)> = Vec::new();
+    for entry in java_split_pairs(value) {
+        let (from, to) = java_pair(key, entry, value)?;
+        let (&[from], &[to]) = (&utf16(from)[..], &utf16(to)[..]) else {
+            bail!("{key} is not in the proper format: {value:?}");
+        };
+        match chars.iter_mut().find(|(k, _)| *k == from) {
+            Some((_, list)) => list.push(to),
+            None => chars.push((from, vec![to])),
+        }
+    }
+    Ok(chars)
+}
+
+/// `fsa.dict.input-conversion` / `fsa.dict.output-conversion` (`DictionaryAttribute.java:154-205`):
+/// a source may appear only once.
+fn conversion(key: &str, value: &str) -> Result<Vec<(Vec<u16>, Vec<u16>)>> {
+    let mut pairs: Vec<(Vec<u16>, Vec<u16>)> = Vec::new();
+    for entry in java_split_pairs(value) {
+        let (from, to) = java_pair(key, entry, value)?;
+        let from = utf16(from);
+        ensure!(
+            pairs.iter().all(|(k, _)| *k != from),
+            "{key} cannot specify different values for the same input string: {entry:?}"
+        );
+        pairs.push((from, utf16(to)));
+    }
+    Ok(pairs)
 }
 
 /// Decode a field's raw bytes to a `String` per the dict's encoding. UTF-8 (`None`) validates and
@@ -1288,6 +1570,7 @@ mod tests {
                 encoder: Encoder::Suffix,
                 encoding: None,
                 frequency_included: false,
+                speller: SpellerMeta::default(),
             },
         )
         .expect_err("unknown FSA version must be rejected");
@@ -1298,7 +1581,7 @@ mod tests {
     }
 
     /// A minimal FSA5 (goto length 2, no node data, no suffix sharing) accepting exactly `entries`.
-    fn tiny_fsa5(entries: &[&[u8]]) -> Vec<u8> {
+    pub(crate) fn tiny_fsa5(entries: &[&[u8]]) -> Vec<u8> {
         #[derive(Default)]
         struct Node {
             kids: BTreeMap<u8, (bool, usize)>,
@@ -1356,6 +1639,7 @@ mod tests {
             encoder: Encoder::None,
             encoding: None,
             frequency_included: false,
+            speller: SpellerMeta::default(),
         };
         let dict = Dictionary::new(
             tiny_fsa5(&[b"ab+x+T1", b"ab+yy+T2", b"ab+", b"abc+z", b"b+q"]),
@@ -1383,6 +1667,7 @@ mod tests {
             encoder: Encoder::Suffix,
             encoding: None,
             frequency_included: false,
+            speller: SpellerMeta::default(),
         };
         assert!(Dictionary::new(b"\\fsa\x07\x00\x00\x00rest".to_vec(), meta.clone()).is_err());
         assert!(Dictionary::new(b"nope".to_vec(), meta).is_err());
@@ -1630,6 +1915,47 @@ mod tests {
                     let _ = dict.lookup(&key);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn speller_attributes_are_read_from_the_info_file() {
+        let info = "fsa.dict.separator=+\nfsa.dict.encoding=utf-8\nfsa.dict.encoder=suffix\n\
+                    fsa.dict.speller.locale=en_US\n\
+                    fsa.dict.speller.replacement-pairs=a ei, ei a, a ey,\\\n    f ph\n\
+                    fsa.dict.speller.equivalent-chars=x \\u017a, l \u{142}\n\
+                    ! a comment\n\
+                    fsa.dict.speller.ignore-camel-case : off\n\
+                    fsa.dict.output-conversion=ff \u{fb00}\n";
+        let meta: super::DictMeta = super::parse_info(info).expect("parses");
+        let sm = &meta.speller;
+        let u = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert_eq!(sm.locale.as_deref(), Some("en_us"));
+        assert_eq!(
+            sm.replacement_pairs,
+            [
+                (u("a"), vec![u("ei"), u("ey")]),
+                (u("ei"), vec![u("a")]),
+                (u("f"), vec![u("ph")]),
+            ]
+        );
+        assert_eq!(
+            sm.equivalent_chars,
+            [(0x78, vec![0x17a]), (0x6c, vec![0x142])]
+        );
+        assert!(!sm.ignore_camel_case);
+        assert!(
+            sm.ignore_all_uppercase,
+            "unset flags keep morfologik's default"
+        );
+        assert_eq!(sm.output_conversion, [(u("ff"), u("\u{fb00}"))]);
+        for bad in [
+            "fsa.dict.speller.convert-case=maybe",
+            "fsa.dict.speller.replacement-pairs=a  b",
+            "fsa.dict.speller.equivalent-chars=ab c",
+            "fsa.dict.input-conversion=a b, a c",
+        ] {
+            assert!(super::parse_info(bad).is_err(), "{bad}");
         }
     }
 }
