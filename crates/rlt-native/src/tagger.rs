@@ -149,18 +149,33 @@ impl Tagger {
 
     /// Fill `token.tags` and `token.lemmas` from its analyses (deduplicated, order-preserving —
     /// matching the vendored engine's behaviour). Resolves interned indices in place.
+    /// The entry of exactly `key` (no lower-case fallback).
+    fn exact_entry(&self, key: &str) -> Option<&[(u32, u32)]> {
+        let i = usize::try_from(self.fst.get(key.as_bytes())?).ok()?;
+        self.entries.get(i).map(Vec::as_slice)
+    }
+
+    /// The analyses of exactly `word` (no lower-case fallback), in dictionary order; empty if none.
+    #[must_use]
+    pub fn analyses_exact(&self, word: &str) -> Vec<WordData> {
+        self.exact_entry(word)
+            .unwrap_or_default()
+            .iter()
+            .map(|&(li, ti)| WordData {
+                lemma: self.lemmas[li as usize].clone(),
+                tag: self.tags[ti as usize].clone(),
+            })
+            .collect()
+    }
+
     /// Add the analyses of exactly `key` (no lower-case fallback) to `token`; whether it had any.
     pub fn tag_token_exact(&self, token: &mut Token, key: &str) -> bool {
-        let entry = self
-            .fst
-            .get(key.as_bytes())
-            .and_then(|i| usize::try_from(i).ok())
-            .and_then(|i| self.entries.get(i));
-        for &(li, ti) in entry.into_iter().flatten() {
+        let entry = self.exact_entry(key).unwrap_or_default();
+        for &(li, ti) in entry {
             push_unique(&mut token.tags, &self.tags[ti as usize]);
             push_unique(&mut token.lemmas, &self.lemmas[li as usize]);
         }
-        entry.is_some_and(|e| !e.is_empty())
+        !entry.is_empty()
     }
 
     pub fn tag_token(&self, token: &mut Token) {

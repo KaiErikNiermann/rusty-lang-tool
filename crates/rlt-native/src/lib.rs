@@ -232,8 +232,12 @@ impl Engine for NativeEngine {
                 // constituent's analyses (so e.g. German `Haustür` is tagged, not flagged unknown).
                 if token.tags.is_empty() {
                     if let Some(rules) = self.compounds {
+                        // LT's GermanTagger tries a compound split first and only then a
+                        // dash-linked word's last part.
                         if let Some(analyses) =
-                            compound::analyze_compound(&token.text, &self.tagger, rules)
+                            compound::analyze_compound(&token.text, &self.tagger, rules).or_else(
+                                || compound::analyze_hyphenated(&token.text, &self.tagger, rules),
+                            )
                         {
                             for wd in &analyses {
                                 push_unique(&mut token.tags, &wd.tag);

@@ -41,6 +41,88 @@ pub(crate) fn analyze_compound(
     )
 }
 
+/// Tag an out-of-lexicon dash-linked word by its last part, as LT's `GermanTagger` does (v6.8,
+/// `GermanTagger.java`): `sanitizeWord` (lines 210-234) takes the part after the last `-` (or that
+/// part's last compound constituent, capitalised when the word is) if the dictionary gives it a noun
+/// or adjective reading first, or it is an adjective written capitalised; the readings of that part
+/// then become the word's, each lemma prefixed with the rest of the word (`addStem`, lines 196-206;
+/// "SSL-Zertifikat" is SUB with lemma "SSL-Zertifikat"). Failing that, a capitalised adjective is
+/// looked up lower-cased (lines 465-468). `None` for a word without an inner `-`, one ending in `-`,
+/// one starting with a digit (line 449), or one no part of which is known.
+pub(crate) fn analyze_hyphenated(
+    word: &str,
+    tagger: &Tagger,
+    rules: &Compounding,
+) -> Option<Vec<WordData>> {
+    if !word.contains('-') || word.ends_with('-') || word.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let starts_upper = word.starts_with(char::is_uppercase);
+    // GermanCompoundTokenizer's last constituent, capitalised when `capitalise` (our compound split
+    // stands in for jwordsplitter's strict instance).
+    let last_constituent = |w: &str, capitalise: bool| match split(w, tagger, rules) {
+        Some(parts) => {
+            let last = parts.last().map_or(w, String::as_str);
+            if capitalise {
+                capitalize_first(last)
+            } else {
+                last.to_owned()
+            }
+        }
+        None => w.to_owned(),
+    };
+    let matches_uppercase_adjective = |w: &str| {
+        tagger
+            .analyses_exact(&lowercase_first(w))
+            .first()
+            .is_some_and(|wd| wd.tag.starts_with("ADJ"))
+    };
+    // sanitizeWord.
+    let after_dash = word
+        .rsplit('-')
+        .next()
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or(word);
+    let last_part = last_constituent(after_dash, starts_upper);
+    let sanitized = match tagger.analyses_exact(&last_part).first() {
+        Some(wd) if ["SUB", "ADJ"].iter().any(|p| wd.tag.starts_with(p)) => last_part,
+        Some(_) if matches_uppercase_adjective(&last_part) => last_part,
+        _ => word.to_owned(),
+    };
+    let stem = word
+        .len()
+        .checked_sub(sanitized.len())
+        .and_then(|n| word.get(..n))
+        .unwrap_or("");
+    let head = last_constituent(&sanitized, true);
+    let mut readings: Vec<WordData> = tagger
+        .analyses_exact(&head)
+        .into_iter()
+        .map(|wd| WordData {
+            lemma: if !stem.is_empty() && !stem.ends_with('-') && wd.tag.starts_with("SUB") {
+                format!("{stem}{}", wd.lemma.to_lowercase())
+            } else {
+                format!("{stem}{}", wd.lemma)
+            },
+            tag: wd.tag,
+        })
+        .collect();
+    if readings.is_empty() && matches_uppercase_adjective(&head) {
+        readings = tagger.analyses_exact(&lowercase_first(&head));
+    }
+    (!readings.is_empty()).then_some(readings)
+}
+
+/// `StringTools.lowercaseFirstChar`.
+fn lowercase_first(s: &str) -> String {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .map(|c| c.to_lowercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// Whether `word` splits into known constituents (used for L1 spelling — a compound is "known").
 pub(crate) fn is_compound(word: &str, tagger: &Tagger, rules: &Compounding) -> bool {
     split(word, tagger, rules).is_some()
@@ -162,5 +244,40 @@ mod tests {
         assert!(analyze_compound("xyzzyfoo", &tagger, &rules).is_none());
         // A single known word is not a compound (needs ≥2 parts).
         assert!(!is_compound("Haus", &tagger, &rules));
+    }
+
+    /// Tags and lemmas of `analyze_hyphenated`, or `None`.
+    fn hyphenated(word: &str, tagger: &Tagger) -> Option<Vec<(String, String)>> {
+        analyze_hyphenated(word, tagger, &de_rules())
+            .map(|v| v.into_iter().map(|wd| (wd.tag, wd.lemma)).collect())
+    }
+
+    #[test]
+    fn dash_linked_words_take_their_last_part_s_readings() {
+        let tagger = tagger_of(&[
+            ("Zertifikat", "Zertifikat", "SUB:NOM:SIN:NEU"),
+            ("Haus", "Haus", "SUB:NOM:SIN:NEU"),
+            ("Tür", "Tür", "SUB:NOM:SIN:FEM"),
+            ("laufen", "laufen", "VER:INF:NON"),
+            ("rot", "rot", "ADJ:PRD:GRU"),
+            ("Rot", "Rot", "SUB:NOM:SIN:NEU"),
+        ]);
+        let pair = |t: &str, l: &str| (t.to_owned(), l.to_owned());
+        // The stem keeps its dash, so the noun lemma keeps its case (addStem).
+        assert_eq!(
+            hyphenated("SSL-Zertifikat", &tagger),
+            Some(vec![pair("SUB:NOM:SIN:NEU", "SSL-Zertifikat")])
+        );
+        // The last part is itself a compound: its head is looked up, capitalised.
+        assert_eq!(
+            hyphenated("Test-Haustür", &tagger),
+            Some(vec![pair("SUB:NOM:SIN:FEM", "Test-Haustür")])
+        );
+        // A last part read first as a verb is not used; nothing else is known.
+        assert_eq!(hyphenated("Hin-laufen", &tagger), None);
+        // Not dash-linked, ending in a dash, or starting with a digit: not this path.
+        assert_eq!(hyphenated("Zertifikat", &tagger), None);
+        assert_eq!(hyphenated("SSL-", &tagger), None);
+        assert_eq!(hyphenated("3-Zertifikat", &tagger), None);
     }
 }
