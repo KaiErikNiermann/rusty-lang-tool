@@ -367,11 +367,24 @@ fn random_text_gives_ranges_on_character_boundaries_in_every_staged_language() {
             cases: 200,
             ..Config::default()
         });
-        // Arbitrary Unicode, and word-like text, which yields misspellings with suggestions so the
-        // fix invariants below get exercised.
+        // Arbitrary Unicode, and word-like text in the language's own spelling alphabet, which yields
+        // misspellings with suggestions so the fix invariants below get exercised (Latin letters
+        // alone never do for Arabic, whose speller checks only Arabic-script words).
+        let alphabet: String = rlt_lang::config(&code)
+            .expect("a staged language is configured")
+            .spell
+            .alphabet
+            .chars()
+            .flat_map(|c| {
+                let special = matches!(c, '\\' | '^' | '-' | '[' | ']');
+                special.then_some('\\').into_iter().chain([c])
+            })
+            .collect();
         let text = proptest::prop_oneof![
             proptest::string::string_regex("\\PC{0,120}").expect("regex"),
             proptest::string::string_regex("([a-zäöüßé]{1,9}[ ,.!?]{1,2}){1,14}").expect("regex"),
+            proptest::string::string_regex(&format!("([{alphabet}]{{1,9}}[ ,.!?]{{1,2}}){{1,14}}"))
+                .expect("regex"),
         ];
         let with_fixes = std::cell::Cell::new(0);
         runner
