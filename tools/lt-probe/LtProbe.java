@@ -2,9 +2,10 @@
 //
 // Reads one JSON object {"id", "text"} per line on stdin and prints one JSON line per sentence:
 //   {"id", "matches": [{"rule", "full_id", "java", "from", "to", "repl": [...]}],
-//    "tokens": [{"text", "readings": ["lemma/TAG", ...]}]}
+//    "tokens": [{"text", "readings": [[lemma, tag], ...], "chunks": [...]}]}
 // `java` is true for rules implemented in Java rather than as XML patterns. Readings are those left
-// after LT's disambiguation; an untagged reading prints as "null/null". The language is LT's default
+// after LT's disambiguation, each a [lemma, tag] pair, either of which may be null; "chunks" are the
+// token's chunk tags (`getChunkTags`, empty when the language has no chunker). The language is LT's default
 // variant of the short code given as the only argument (de -> de-DE, en -> en-US).
 //
 // Run with the runtime `cargo xtask coverage` resolves (see build.gradle):
@@ -61,8 +62,12 @@ public class LtProbe {
           o.put("text", t.getToken());
           ArrayNode r = o.putArray("readings");
           for (AnalyzedToken a : t.getReadings()) {
-            r.add(a.getLemma() + "/" + a.getPOSTag());
+            ArrayNode pair = r.addArray();
+            pair.add(a.getLemma());
+            pair.add(a.getPOSTag());
           }
+          ArrayNode chunks = o.putArray("chunks");
+          t.getChunkTags().forEach(c -> chunks.add(c.getChunkTag()));
         }
       }
       out.println(json.writeValueAsString(row));

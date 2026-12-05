@@ -58,8 +58,7 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str) -> Result<()> {
         &rules,
         &examples,
         &lt,
-        cfg.tagset.sent_start,
-        cfg.tagset.sent_end,
+        &cfg.tagset,
         synthesizer.as_ref(),
     );
 
