@@ -1934,6 +1934,7 @@ dependencies = [
  "arbitrary",
  "rkyv",
  "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

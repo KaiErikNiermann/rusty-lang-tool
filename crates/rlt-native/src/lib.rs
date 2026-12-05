@@ -208,6 +208,7 @@ impl Engine for NativeEngine {
                 },
                 tags: vec![self.tagset.sent_start.to_owned()],
                 lemmas: Vec::new(),
+                chunks: None,
             }];
             match self.word_tokenizer {
                 WordTokenizer::Generic => {
@@ -527,6 +528,7 @@ fn split_elision(token: Token, clitics: &[&str], out: &mut Vec<Token>) {
                     },
                     tags: Vec::new(),
                     lemmas: Vec::new(),
+                    chunks: None,
                 });
                 split_elision(
                     Token {
@@ -537,6 +539,7 @@ fn split_elision(token: Token, clitics: &[&str], out: &mut Vec<Token>) {
                         },
                         tags: Vec::new(),
                         lemmas: Vec::new(),
+                        chunks: None,
                     },
                     clitics,
                     out,
@@ -557,6 +560,7 @@ fn make_token(sentence: &str, start: usize, end: usize, base: usize) -> Token {
         },
         tags: Vec::new(),
         lemmas: Vec::new(),
+        chunks: None,
     }
 }
 
@@ -675,6 +679,7 @@ mod tests {
                 },
                 tags: Vec::new(),
                 lemmas: Vec::new(),
+                chunks: None,
             };
             push_structural_tags(&mut t, tagset);
             t.tags

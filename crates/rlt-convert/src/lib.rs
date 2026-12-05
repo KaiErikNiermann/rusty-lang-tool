@@ -29,8 +29,8 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
 use rlt_ir::{
-    BackRef, BackRefSynth, Case, Construct, ExceptionPat, ExceptionScope, RefToken, Rule, SugPart,
-    Suggestion, TokenPat,
+    BackRef, BackRefSynth, Case, ChunkPat, Construct, ExceptionPat, ExceptionScope, RefToken, Rule,
+    SugPart, Suggestion, TokenPat,
 };
 use xsd_parser_types::quick_xml::{DeserializeSync, SliceReader, XmlReader};
 
@@ -337,8 +337,7 @@ pub fn convert(grammar_path: &Path, out: &Path) -> Result<ConversionReport> {
         rules_opaque,
     };
 
-    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&rules)
-        .map_err(|e| anyhow!("rkyv serialize: {e}"))?;
+    let bytes = rlt_ir::serialize_rules(&rules).map_err(|e| anyhow!("rkyv serialize: {e}"))?;
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
@@ -1060,6 +1059,12 @@ fn lower_token(t: &pattern::TokenElementType, pattern_case_sensitive: bool) -> T
         case_sensitive: false, // resolved below
         space_before: space_before(&t.spacebefore),
         exceptions: excs.into_iter().map(lower_exception).collect(),
+        chunk: t
+            .chunk
+            .as_ref()
+            .map(|c| (chunk_tag(c).to_owned(), false))
+            .or_else(|| t.chunk_re.clone().map(|tag| (tag, true)))
+            .map(|(tag, regexp)| Box::new(ChunkPat { tag, regexp })),
     };
     resolve_case(
         &mut token,
@@ -1068,10 +1073,11 @@ fn lower_token(t: &pattern::TokenElementType, pattern_case_sensitive: bool) -> T
         &exceptions_explicit,
     );
     if t.chunk.is_some() || t.chunk_re.is_some() {
-        // We have no chunker, so a chunk constraint is not checked, with one exception: the
-        // sentence-start token never carries a chunk tag. LT's chunker skips tokens whose text is
-        // empty when it hands its tags back (`EnglishChunker.getAnalyzedTokenReadingsFor`, v6.8
-        // line 170), and SENT_START's text is empty, so a chunk-constrained token never matches it.
+        // The matcher checks `chunk` only on an analysis that has chunk tags; on one without, the
+        // constraint is not checked, with one exception kept here: the sentence-start token never
+        // carries a chunk tag. LT's chunker skips tokens whose text is empty when it hands its tags
+        // back (`EnglishChunker.getAnalyzedTokenReadingsFor`, v6.8 line 170), and SENT_START's text
+        // is empty, so a chunk-constrained token never matches it.
         token.exceptions.push(ExceptionPat {
             text: None,
             postag: Some(SENTENCE_START_TAG.to_owned()),
@@ -1086,6 +1092,39 @@ fn lower_token(t: &pattern::TokenElementType, pattern_case_sensitive: bool) -> T
         });
     }
     token
+}
+
+/// The spelling of a `chunk` attribute value, as the schema's deserializer reads it.
+fn chunk_tag(c: &pattern::TokenChunkType) -> &'static str {
+    use pattern::TokenChunkType as T;
+    match c {
+        T::BNpSingular => "B-NP-singular",
+        T::BNpPlural => "B-NP-plural",
+        T::INpSingular => "I-NP-singular",
+        T::INpPlural => "I-NP-plural",
+        T::ENpSingular => "E-NP-singular",
+        T::ENpPlural => "E-NP-plural",
+        T::BVp => "B-VP",
+        T::IVp => "I-VP",
+        T::BPp => "B-PP",
+        T::IPp => "I-PP",
+        T::BPrt => "B-PRT",
+        T::BAdjp => "B-ADJP",
+        T::IAdjp => "I-ADJP",
+        T::BAdvp => "B-ADVP",
+        T::IAdvp => "I-ADVP",
+        T::BDpt => "B-DPT",
+        T::IDpt => "I-DPT",
+        T::BLst => "B-LST",
+        T::BSbar => "B-SBAR",
+        T::O => "O",
+        T::ContainsTypewriterApostrophe => "containsTypewriterApostrophe",
+        T::ContainsTypographicApostrophe => "containsTypographicApostrophe",
+        T::Gv => "GV",
+        T::PTime => "PTime",
+        T::IncorrectVerb => "_incorrect_verb_",
+        T::MayMissingYo => "MayMissingYO",
+    }
 }
 
 /// LT's `JLanguageTool.SENTENCE_START_TAGNAME`, the tag of the zero-width token opening a sentence.

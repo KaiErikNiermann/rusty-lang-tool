@@ -548,6 +548,15 @@ struct TokenMatcher {
     words: Option<Vec<String>>,
     /// Which token this matcher is checked against when it is an exception (`scope` attribute).
     scope: ExceptionScope,
+    /// `chunk`/`chunk_re`; checked per position by [`Matcher::matches`], as LT does.
+    chunk: Option<ChunkTest>,
+}
+
+/// A compiled `chunk` (exact) or `chunk_re` (a regex matching a whole chunk tag).
+struct ChunkTest {
+    test: TagMatch,
+    /// The attribute as written: later members of an `<and>` compare it as a literal.
+    tag: String,
 }
 
 enum TextMatch {
@@ -1047,11 +1056,27 @@ fn compile_token(t: &TokenPat) -> Option<TokenMatcher> {
         t.postag_regexp,
         t.case_sensitive,
     )?;
-    Some(token_matcher(t, text, postag))
+    token_matcher(t, text, postag)
 }
 
-/// A [`TokenMatcher`] from `t`'s other attributes and its already compiled text and POS tests.
-fn token_matcher(t: &TokenPat, text: Option<TextMatch>, postag: Option<TagMatch>) -> TokenMatcher {
+/// A [`TokenMatcher`] from `t`'s other attributes and its already compiled text and POS tests;
+/// `None` if its `chunk_re` is not a valid regex.
+fn token_matcher(
+    t: &TokenPat,
+    text: Option<TextMatch>,
+    postag: Option<TagMatch>,
+) -> Option<TokenMatcher> {
+    let chunk = match t.chunk.as_deref() {
+        Some(c) => Some(ChunkTest {
+            test: if c.regexp {
+                TagMatch::Regex(anchored(&c.tag, false)?)
+            } else {
+                TagMatch::Literal(c.tag.clone())
+            },
+            tag: c.tag.clone(),
+        }),
+        None => None,
+    };
     // Exceptions: drop any whose regex fails to compile rather than discard the whole rule.
     let exceptions = t.exceptions.iter().filter_map(compile_exception).collect();
     // Only a text test compiled from `t.text` itself: a back-reference's template is no word.
@@ -1062,7 +1087,7 @@ fn token_matcher(t: &TokenPat, text: Option<TextMatch>, postag: Option<TagMatch>
             .and_then(|s| word_list(s, t.regexp, t.case_sensitive)),
         _ => None,
     };
-    TokenMatcher {
+    Some(TokenMatcher {
         text,
         postag,
         inflected: t.inflected,
@@ -1072,7 +1097,8 @@ fn token_matcher(t: &TokenPat, text: Option<TextMatch>, postag: Option<TagMatch>
         exceptions,
         words,
         scope: ExceptionScope::Current,
-    }
+        chunk,
+    })
 }
 
 /// The case-folded words a text test accepts, if it accepts only a fixed list of them: a literal,
@@ -1121,7 +1147,7 @@ fn compile_ref_token(r: &RefToken) -> Option<TokenMatcher> {
         t.case_sensitive,
     )?;
     let text = TextMatch::BackRef(Box::new(compile_back_ref(t, &r.back_ref)?));
-    Some(token_matcher(t, Some(text), postag))
+    token_matcher(t, Some(text), postag)
 }
 
 /// Compile a token's [`BackRef`]; `None` if one of its regexes does not compile.
@@ -1175,6 +1201,7 @@ fn compile_exception(e: &ExceptionPat) -> Option<TokenMatcher> {
         exceptions: Vec::new(),
         words: None,
         scope: e.scope,
+        chunk: None,
     })
 }
 
@@ -1232,9 +1259,16 @@ impl Matcher {
     /// Whether this position-matcher accepts `tokens[k]`.
     fn matches(&self, tokens: &[Token], k: usize, ctx: &RefCtx<'_>) -> bool {
         match self {
-            Matcher::One(m) => m.matches(tokens, k, ctx),
-            Matcher::Or(ms) => ms.iter().any(|m| m.matches(tokens, k, ctx)),
-            Matcher::And(ms) => ms.iter().all(|m| m.matches(tokens, k, ctx)),
+            Matcher::One(m) => m.matches(tokens, k, ctx) && m.chunk_holds(&tokens[k]),
+            Matcher::Or(ms) => {
+                ms.iter().any(|m| m.matches(tokens, k, ctx))
+                    && ms.first().is_none_or(|m| m.chunk_holds(&tokens[k]))
+            }
+            Matcher::And(ms) => {
+                ms.iter().all(|m| m.matches(tokens, k, ctx))
+                    && ms.first().is_none_or(|m| m.chunk_holds(&tokens[k]))
+                    && ms.iter().skip(1).all(|m| m.chunk_literal_holds(&tokens[k]))
+            }
         }
     }
 }
@@ -1270,6 +1304,26 @@ impl TokenMatcher {
             ExceptionScope::Previous => k > 0 && e.exception_hits(tokens, k - 1),
             ExceptionScope::Next => false,
         })
+    }
+
+    /// The chunk test of an element's first token (LT `AbstractPatternRulePerformer.testAllReadings`,
+    /// v6.8 lines 246-254): $(\exists c \in \text{chunks}: \text{test}(c)) \oplus \text{negate}$.
+    /// The first token of an `<or>`/`<and>` group carries the group's test; an `<or>`'s other
+    /// tokens' chunk tags are never read. Holds when the token has no chunk information.
+    fn chunk_holds(&self, token: &Token) -> bool {
+        match (&self.chunk, &token.chunks) {
+            (Some(c), Some(chunks)) => chunks.iter().any(|t| c.test.matches(t)) != self.negate,
+            _ => true,
+        }
+    }
+
+    /// The chunk test of a later `<and>` member (lines 256-262): its tag compared as written, even a
+    /// `chunk_re` (`ChunkTag.equals` compares the strings), inverted by the member's `negate`.
+    fn chunk_literal_holds(&self, token: &Token) -> bool {
+        match (&self.chunk, &token.chunks) {
+            (Some(c), Some(chunks)) => chunks.contains(&c.tag) != self.negate,
+            _ => true,
+        }
     }
 
     /// Whether this matcher, used as an exception, hits `tokens[k]` (with its `spacebefore`).
@@ -2249,6 +2303,7 @@ mod tests {
                 },
                 tags: tags.iter().map(|s| (*s).to_owned()).collect(),
                 lemmas: lemmas.iter().map(|s| (*s).to_owned()).collect(),
+                chunks: None,
             });
         }
         Analysis { tokens }
@@ -2295,6 +2350,7 @@ mod tests {
             span: Span { start: s, end: e },
             tags: Vec::new(),
             lemmas: Vec::new(),
+            chunks: None,
         };
         // "pan. No": pan[0,3] .[3,4] No[5,7] — a space precedes "No".
         let spaced = [tok(0, 3), tok(3, 4), tok(5, 7)];
@@ -3223,6 +3279,84 @@ mod tests {
         );
     }
 
+    /// A chunk test is checked only on tokens with chunk tags: exact, as a whole-tag regex, inverted
+    /// by `negate`, on an `<or>` by its first token only, and on later `<and>` members literally.
+    #[test]
+    fn chunk_constraints_follow_lt_on_chunked_tokens_and_are_skipped_without_chunks() {
+        let chunk = |tag: &str, regexp: bool| {
+            Some(Box::new(rlt_ir::ChunkPat {
+                tag: tag.to_owned(),
+                regexp,
+            }))
+        };
+        let tok = |text: Option<&str>, negate: bool, c| TokenPat {
+            text: text.map(str::to_owned),
+            negate,
+            chunk: c,
+            ..Default::default()
+        };
+        let fires = |pattern: Construct, chunks: Option<&[&str]>| {
+            let rule = Rule {
+                id: "CHUNK".to_owned(),
+                pattern: vec![pattern],
+                antipatterns: vec![],
+                message: String::new(),
+                suggestions: vec![IrSuggestion {
+                    parts: vec![SugPart::Text("x".to_owned())],
+                }],
+            };
+            let mut a = analyze("its", &[("its", &["PRP$"], &["its"])]);
+            a.tokens[0].chunks = chunks.map(|c| c.iter().map(|s| (*s).to_owned()).collect());
+            !IrMatcher::new(&[rule])
+                .grammar_diagnostics("its", &a)
+                .is_empty()
+        };
+        let one = |negate, c| Construct::Token(tok(Some("its"), negate, c));
+        assert!(fires(one(false, chunk("B-VP", false)), Some(&["B-VP"])));
+        assert!(!fires(one(false, chunk("B-VP", false)), Some(&["I-VP"])));
+        assert!(!fires(one(false, chunk("B-VP", false)), Some(&[])));
+        // No chunker ran: not checked.
+        assert!(fires(one(false, chunk("B-VP", false)), None));
+        // chunk_re matches a whole tag.
+        assert!(fires(
+            one(false, chunk("B-NP-.*", true)),
+            Some(&["B-NP-plural"])
+        ));
+        assert!(!fires(
+            one(false, chunk("NP", true)),
+            Some(&["B-NP-plural"])
+        ));
+        // negate inverts the chunk test too: "not its" fails on the text, but a token with another
+        // text and no chunk passes both.
+        assert!(fires(
+            Construct::Token(tok(Some("it"), true, chunk("B-VP", false))),
+            Some(&["O"])
+        ));
+        assert!(!fires(
+            Construct::Token(tok(Some("it"), true, chunk("B-VP", false))),
+            Some(&["B-VP"])
+        ));
+        // <or>: only the first token's chunk counts.
+        let or = |first, second| {
+            Construct::Or(vec![
+                tok(Some("its"), false, first),
+                tok(Some("its"), false, second),
+            ])
+        };
+        assert!(fires(or(None, chunk("B-VP", false)), Some(&["O"])));
+        assert!(!fires(or(chunk("B-VP", false), None), Some(&["O"])));
+        // <and>: a later member's chunk_re is compared as a literal string.
+        let and = |second| {
+            Construct::And(vec![
+                tok(Some("its"), false, None),
+                tok(None, false, second),
+            ])
+        };
+        assert!(fires(and(chunk("B-VP", false)), Some(&["B-VP"])));
+        assert!(!fires(and(chunk("B-.*", true)), Some(&["B-VP"])));
+        assert!(fires(and(chunk("B-.*", true)), Some(&["B-.*"])));
+    }
+
     #[test]
     fn exception_suppresses_match() {
         // Token matches any "run" EXCEPT when tagged NN.
@@ -3321,6 +3455,7 @@ mod tests {
             },
             tags: vec![],
             lemmas: vec![],
+            chunks: None,
         };
         let sentence_start = |at: usize| Token {
             tags: vec!["SENT_START".to_owned()],
@@ -3983,6 +4118,7 @@ mod tests {
                     span: Span { start, end: at },
                     tags: vec![],
                     lemmas: vec![],
+                    chunks: None,
                 }
             })
             .collect();

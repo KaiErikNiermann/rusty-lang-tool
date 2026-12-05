@@ -174,6 +174,7 @@ fn lower_token(t: &XToken, pattern_case_sensitive: bool) -> Option<TokenPat> {
         case_sensitive: false, // resolved below
         space_before: space_before(t.spacebefore.as_deref()),
         exceptions: t.exception.iter().map(lower_exception).collect(),
+        chunk: None,
     };
     let explicit = |v: Option<&str>| v.map(|v| is_yes(Some(v)));
     let exceptions_explicit: Vec<Option<bool>> = t

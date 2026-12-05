@@ -339,6 +339,7 @@ pub fn lt_analysis(text: &str, lt: &LtSentence, oov_tag: &str) -> Analysis {
                 span: Span { start, end },
                 tags,
                 lemmas,
+                chunks: None,
             }
         })
         .collect();
@@ -646,6 +647,7 @@ mod tests {
                             span: Span { start: s, end: i },
                             tags: vec!["X".to_owned()],
                             lemmas: vec![],
+                            chunks: None,
                         });
                         start = None;
                     }

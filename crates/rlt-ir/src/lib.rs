@@ -153,13 +153,113 @@ pub fn align_bytes(bytes: &[u8]) -> rkyv::util::AlignedVec<16> {
     aligned
 }
 
-/// Deserialize a `Vec<Rule>` from the rkyv artifact the converter produced.
+/// The grammar artifact: the rules, and their tokens' chunk constraints kept apart (see
+/// [`TokenPat::chunk`]).
+#[derive(Debug, Archive, Serialize, Deserialize)]
+struct GrammarArtifact {
+    rules: Vec<Rule>,
+    chunks: Vec<ChunkAt>,
+    /// The distinct constraints, which [`ChunkAt::chunk`] indexes (English has 157 for 4703 tokens).
+    chunk_tags: Vec<ChunkPat>,
+}
+
+/// One token's chunk constraint: the rule's index, the token's in [`Rule::tokens_mut`] order, and
+/// the constraint's in [`GrammarArtifact::chunk_tags`].
+#[derive(Debug, Archive, Serialize, Deserialize)]
+struct ChunkAt {
+    rule: u32,
+    token: u32,
+    chunk: u32,
+}
+
+impl Rule {
+    /// Every token pattern of the rule, in a fixed order: the pattern, then each antipattern; a
+    /// group's tokens in order.
+    fn tokens_mut(&mut self) -> impl Iterator<Item = &mut TokenPat> {
+        self.pattern
+            .iter_mut()
+            .chain(self.antipatterns.iter_mut().flatten())
+            .flat_map(|c| -> Box<dyn Iterator<Item = &mut TokenPat> + '_> {
+                match c {
+                    Construct::Token(t) => Box::new(std::iter::once(t)),
+                    Construct::RefToken(r) => Box::new(std::iter::once(&mut r.token)),
+                    Construct::Or(ts) | Construct::And(ts) => Box::new(ts.iter_mut()),
+                    _ => Box::new(std::iter::empty()),
+                }
+            })
+    }
+}
+
+/// Serialize rules as the grammar artifact [`deserialize_rules`] reads.
 ///
 /// # Errors
-/// Returns an error if `bytes` is not a valid archived `Vec<Rule>`.
-pub fn deserialize_rules(bytes: &[u8]) -> Result<Vec<Rule>, rkyv::rancor::Error> {
-    rkyv::from_bytes::<Vec<Rule>, rkyv::rancor::Error>(&align_bytes(bytes))
+/// Returns an error if rkyv fails, or a rule has more than `u32::MAX` rules or tokens.
+pub fn serialize_rules(rules: &[Rule]) -> Result<rkyv::util::AlignedVec, rkyv::rancor::Error> {
+    use rkyv::rancor::{Source, fail};
+    let mut rules = rules.to_vec();
+    let mut chunks = Vec::new();
+    let mut chunk_tags: Vec<ChunkPat> = Vec::new();
+    for (r, rule) in rules.iter_mut().enumerate() {
+        for (t, token) in rule.tokens_mut().enumerate() {
+            if let Some(chunk) = token.chunk.take() {
+                let i = chunk_tags
+                    .iter()
+                    .position(|c| *c == *chunk)
+                    .unwrap_or_else(|| {
+                        chunk_tags.push(*chunk);
+                        chunk_tags.len() - 1
+                    });
+                let (Ok(rule), Ok(token), Ok(chunk)) =
+                    (u32::try_from(r), u32::try_from(t), u32::try_from(i))
+                else {
+                    fail!(<rkyv::rancor::Error as Source>::new(TooMany));
+                };
+                chunks.push(ChunkAt { rule, token, chunk });
+            }
+        }
+    }
+    rkyv::to_bytes::<rkyv::rancor::Error>(&GrammarArtifact {
+        rules,
+        chunks,
+        chunk_tags,
+    })
 }
+
+/// More rules or tokens than the artifact's `u32` indexes hold.
+#[derive(Debug, thiserror::Error)]
+#[error("more than u32::MAX rules or tokens in a rule")]
+struct TooMany;
+
+/// Deserialize the rules of a grammar artifact [`serialize_rules`] wrote.
+///
+/// # Errors
+/// Returns an error if `bytes` is not a valid grammar artifact, or a chunk constraint names a rule or
+/// token that does not exist.
+pub fn deserialize_rules(bytes: &[u8]) -> Result<Vec<Rule>, rkyv::rancor::Error> {
+    use rkyv::rancor::{Source, fail};
+    let GrammarArtifact {
+        mut rules,
+        chunks,
+        chunk_tags,
+    } = rkyv::from_bytes::<GrammarArtifact, rkyv::rancor::Error>(&align_bytes(bytes))?;
+    for ChunkAt { rule, token, chunk } in chunks {
+        let tag = usize::try_from(chunk).ok().and_then(|c| chunk_tags.get(c));
+        let slot = usize::try_from(rule)
+            .ok()
+            .and_then(|r| rules.get_mut(r))
+            .and_then(|r| r.tokens_mut().nth(usize::try_from(token).ok()?));
+        let (Some(slot), Some(tag)) = (slot, tag) else {
+            fail!(<rkyv::rancor::Error as Source>::new(DanglingChunk));
+        };
+        slot.chunk = Some(Box::new(tag.clone()));
+    }
+    Ok(rules)
+}
+
+/// A chunk constraint naming a rule or token the artifact does not have.
+#[derive(Debug, thiserror::Error)]
+#[error("a chunk constraint names a rule or token the grammar artifact does not have")]
+struct DanglingChunk;
 
 /// The L3 confusion-pair model: easily-confused word pairs plus the pruned n-gram counts used to
 /// pick the contextually-more-probable member (real-word error detection, e.g. their/there).
@@ -565,6 +665,36 @@ pub struct TokenPat {
     pub space_before: Option<bool>,
     /// `<exception>` children: the token does *not* match if any exception matches it.
     pub exceptions: Vec<ExceptionPat>,
+    /// `chunk` / `chunk_re`: a chunk tag the token must carry. Not archived with the token: few
+    /// tokens have one, and a field on every token grew the English grammar artifact by 5 to 9 %.
+    /// [`serialize_rules`] moves it to a side table and [`deserialize_rules`] puts it back.
+    #[rkyv(with = rkyv::with::Skip)]
+    pub chunk: Option<Box<ChunkPat>>,
+}
+
+/// A token's `chunk` (`regexp` false) or `chunk_re` (`regexp` true) attribute: LT's `ChunkTag`.
+///
+/// LT tests it against the token's chunk tags (`AbstractPatternRulePerformer.testAllReadings`, v6.8
+/// lines 246-262): one of them equals [`tag`](Self::tag), or matches it in full as a regex, and the
+/// outcome is inverted by the token's `negate`.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Archive,
+    Serialize,
+    Deserialize,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct ChunkPat {
+    /// The chunk tag (`B-NP-singular`), or a regex over chunk tags.
+    pub tag: String,
+    /// `chunk_re`: [`tag`](Self::tag) is a regular expression.
+    pub regexp: bool,
 }
 
 /// A `<token>` with a `<match no="N"/>` child: its [`text`](TokenPat::text) holds the placeholder
@@ -781,12 +911,68 @@ mod tests {
             }],
         }];
 
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&rules).expect("serialize");
-        let back = rkyv::from_bytes::<Vec<Rule>, rkyv::rancor::Error>(&bytes).expect("deserialize");
+        let bytes = serialize_rules(&rules).expect("serialize");
+        let back = deserialize_rules(&bytes).expect("deserialize");
 
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].id, "TEST_RULE");
         assert!(back[0].is_opaque(), "filter rule must count as opaque");
+    }
+
+    /// Chunk constraints survive the artifact on the tokens they were on, in the pattern, inside a
+    /// group and in an antipattern, and a dangling side-table entry is an error.
+    #[test]
+    fn chunk_constraints_round_trip_through_the_side_table() {
+        let chunk = |tag: &str| {
+            Some(Box::new(ChunkPat {
+                tag: tag.to_owned(),
+                regexp: true,
+            }))
+        };
+        let tok = |c| TokenPat {
+            chunk: c,
+            ..Default::default()
+        };
+        let rule = |id: &str| Rule {
+            id: id.to_owned(),
+            pattern: vec![
+                Construct::Token(tok(None)),
+                Construct::Or(vec![tok(None), tok(chunk("B-VP"))]),
+            ],
+            antipatterns: vec![vec![Construct::Token(tok(chunk("E-NP.*")))]],
+            message: String::new(),
+            suggestions: vec![],
+        };
+        let rules = vec![rule("PLAIN"), rule("SECOND")];
+        let back = deserialize_rules(&serialize_rules(&rules).expect("serialize")).expect("load");
+        let tags = |r: &mut Rule| -> Vec<Option<String>> {
+            r.tokens_mut()
+                .map(|t| t.chunk.as_ref().map(|c| c.tag.clone()))
+                .collect()
+        };
+        for mut r in back {
+            assert_eq!(
+                tags(&mut r),
+                [
+                    None,
+                    None,
+                    Some("B-VP".to_owned()),
+                    Some("E-NP.*".to_owned())
+                ]
+            );
+        }
+        // The archive holds the constraints apart: a token-free rule list cannot take them.
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&GrammarArtifact {
+            rules: vec![],
+            chunks: vec![ChunkAt {
+                rule: 0,
+                token: 0,
+                chunk: 0,
+            }],
+            chunk_tags: vec![ChunkPat::default()],
+        })
+        .expect("serialize");
+        assert!(deserialize_rules(&bytes).is_err());
     }
 
     fn sample_confusion() -> ConfusionModel {

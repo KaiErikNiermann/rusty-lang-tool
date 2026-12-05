@@ -123,6 +123,7 @@ pub(crate) fn tokenize(
             },
             tags: Vec::new(),
             lemmas: Vec::new(),
+            chunks: None,
         });
     };
     let mut word_start: Option<usize> = None;

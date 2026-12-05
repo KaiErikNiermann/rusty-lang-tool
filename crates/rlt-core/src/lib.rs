@@ -183,6 +183,9 @@ pub struct Token {
     pub tags: Vec<String>,
     /// Lemmas (base forms) the tagger assigned — used by L2 `inflected` token matching.
     pub lemmas: Vec<String>,
+    /// Chunk tags (`B-NP-singular`, `I-VP`, …), or `None` when no chunker ran, in which case a
+    /// pattern's `chunk`/`chunk_re` constraint is not checked.
+    pub chunks: Option<Vec<String>>,
 }
 
 /// The result of running an [`Engine`] over a piece of text: the token graph downstream layers walk.
