@@ -147,7 +147,8 @@ pub fn parse_info(info: &str) -> Result<DictMeta> {
             "fsa.dict.encoder" => {
                 // Any case, as `EncoderType.valueOf(value.trim().toUpperCase(Locale.ROOT))`
                 // (`DictionaryAttribute.java:143`) reads it: morfologik's own tests write `suffix`.
-                encoder = Some(match value.trim().to_ascii_uppercase().as_str() {
+                // `Locale.ROOT` upper-cases all of Unicode, as `to_uppercase` does.
+                encoder = Some(match value.trim().to_uppercase().as_str() {
                     "SUFFIX" => Encoder::Suffix,
                     "NONE" => Encoder::None,
                     other => bail!("unsupported morfologik encoder {other:?} (only SUFFIX/NONE)"),
