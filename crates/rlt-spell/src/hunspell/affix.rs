@@ -792,12 +792,13 @@ impl Hunspell {
         // `forbiddenword` is never 0, so this check always runs.
         let part = self.dic.entry_word(rv);
         if i < word.len() && word[i..].starts_with(part) {
+            // Hunspell writes a NUL at `r_at` (`affixmgr.cxx:2113-2114`), which can be the string's
+            // own terminator, so the two checks below see `st` cut there. The slice does that
+            // here: `cpdwordpair_check` copies up to the NUL (line 1299) and `strncmp` reads only
+            // the first `r_at` bytes, none of which is a NUL (`compound_at` put `s[i]` back).
             let r_at = i + part.len();
-            let r = s[r_at];
-            s[r_at] = 0;
             if self.cpdwordpair_check(&s[..r_at], st) {
                 // `continue` in the striple loop, which ends it (`affixmgr.cxx:2116-2120`).
-                s[r_at] = r;
                 return Step::Next;
             }
             let rv2 = self
@@ -805,11 +806,11 @@ impl Hunspell {
                 .lookup(word)
                 .or_else(|| self.affix_check(word, 0, InCpd::Not, st));
             if rv2.is_some_and(|e| {
-                self.dic.test(e, a.forbidden) && strncmp_eq(self.dic.entry_word(e), s, r_at)
+                self.dic.test(e, a.forbidden)
+                    && strncmp_eq(self.dic.entry_word(e), &s[..r_at], r_at)
             }) {
                 return Step::Done(None);
             }
-            s[r_at] = r;
         }
         Step::Done(Some(rv_first))
     }

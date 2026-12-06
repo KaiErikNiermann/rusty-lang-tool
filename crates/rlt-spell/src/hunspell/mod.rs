@@ -498,6 +498,24 @@ mod tests {
         assert!(!h.spell("STRAßE"));
     }
 
+    /// A middle part whose dictionary root is longer than its surface and covers the rest of
+    /// the word: `cd` is `cdef` with `ef` stripped by an empty suffix, so `abcdef` is `ab` +
+    /// (`cd` + `ef`), and the forbidden-word check after the recursive `compound_check`
+    /// (`affixmgr.cxx:2109-2130`) compares a root that ends exactly at the end of the word.
+    /// Hunspell reads the string's NUL terminator there. The bundled native library accepts
+    /// `abcdef` and rejects `abcdefx`.
+    #[test]
+    fn compound_root_reaching_the_word_end() {
+        let aff = "SET UTF-8\nCOMPOUNDBEGIN x\nCOMPOUNDMIDDLE y\nCOMPOUNDEND z\n\
+            COMPOUNDPERMITFLAG c\nCOMPOUNDMIN 2\nBREAK 0\nSFX A Y 1\nSFX A ef 0/c ef\n";
+        let dic = "3\nab/x\ncdef/Ay\nef/z\n";
+        let h = Hunspell::new(aff.as_bytes(), dic.as_bytes()).unwrap();
+        assert!(h.spell("abcdef"));
+        assert!(!h.spell("abcdefx"));
+        assert!(h.spell("cdef"));
+        assert!(!h.spell("abcd"));
+    }
+
     /// The port against the native library LanguageTool 6.8 bundles, word by word:
     /// `target/spell-probe/de/words.hunspell.jsonl` holds the bare dictionary's `spell` verdicts
     /// that `tools/spell-probe/SpellProbe.java` writes (`just spell-probe de`), checked against
