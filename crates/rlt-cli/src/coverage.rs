@@ -145,6 +145,9 @@ pub enum GapCause {
     AnalysisOther,
     /// Not even on LT's analysis does the owning rule fire on the error.
     NoMatch,
+    /// Our matcher reproduces it on our own analysis, but the overlap cleanup
+    /// ([`rlt_core::overlap::clean_overlapping`]) drops that match for another one LT does not keep.
+    Overlap,
 }
 
 impl std::fmt::Display for RuleStatus {
@@ -175,6 +178,7 @@ impl std::fmt::Display for GapCause {
             Self::Tags => f.write_str("analysis: tags differ"),
             Self::AnalysisOther => f.write_str("analysis: lemmas differ"),
             Self::NoMatch => f.write_str("matcher: no match even on LT's analysis"),
+            Self::Overlap => f.write_str("overlap cleanup: dropped for another match"),
         }
     }
 }
@@ -228,6 +232,9 @@ pub struct Outcome {
     pub ours: bool,
     /// The same on LT's analysis.
     pub ours_on_lt: bool,
+    /// Positive: our matcher reproduces it, but the overlap cleanup drops the match (whether or not
+    /// LT reproduces it).
+    pub dropped_by_overlap: bool,
     /// Set for a positive LT reproduces and we do not.
     pub gap: Option<GapCause>,
     /// Set for a negative we fire on and LT does not.
@@ -418,6 +425,8 @@ struct Runs<'a> {
     ours_on_lt: Vec<Diagnostic>,
     /// The matcher's own output on LT's analysis, before the checker drops no-op suggestions.
     raw_on_lt: Vec<Diagnostic>,
+    /// The matcher's own output on our analysis, before the checker drops overlapping matches.
+    raw_ours: Vec<Diagnostic>,
     ours_analysis: &'a Analysis,
     lt_analysis: &'a Analysis,
 }
@@ -427,6 +436,9 @@ impl Context<'_> {
         let status = &self.statuses[r.ex.rule_index];
         if *status != RuleStatus::Compiled {
             return GapCause::NotCompiled(status.clone());
+        }
+        if reproduces(&r.raw_ours, &r.ex.corrections) {
+            return GapCause::Overlap;
         }
         if reproduces(&r.ours_on_lt, &r.ex.corrections) {
             return if surfaces(r.ours_analysis) != surfaces(r.lt_analysis) {
@@ -477,6 +489,7 @@ impl Context<'_> {
             lt_any: false,
             ours: false,
             ours_on_lt: false,
+            dropped_by_overlap: false,
             gap: None,
             false_positive: None,
         };
@@ -489,6 +502,7 @@ impl Context<'_> {
             o.lt_any = lt_reproduces(&r.lt.matches, &ex.corrections);
             o.ours = reproduces(&r.ours, &ex.corrections);
             o.ours_on_lt = reproduces(&r.ours_on_lt, &ex.corrections);
+            o.dropped_by_overlap = !o.ours && reproduces(&r.raw_ours, &ex.corrections);
             if o.lt && !o.ours {
                 o.gap = Some(self.gap_cause(r));
             }
@@ -587,6 +601,7 @@ pub fn compare<E: Engine>(
                 ours: grammar_only(&ours, &ex.text),
                 ours_on_lt: grammar_only(&on_lt, &ex.text),
                 raw_on_lt: raw.grammar_diagnostics(&ex.text, &lt_by_text[&ex.text]),
+                raw_ours: raw.grammar_diagnostics(&ex.text, &ours_by_text[&ex.text]),
                 ours_analysis: &ours_by_text[&ex.text],
                 lt_analysis: &lt_by_text[&ex.text],
             };
