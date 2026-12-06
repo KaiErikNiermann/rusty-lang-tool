@@ -17,8 +17,13 @@ permissions:
   contents: read
 
 jobs:
-  # --- Fast lane: no fetched LT data, runs on every push/PR -------------------------------------
+  # --- Fast lane: no fetched LT data; runs when Rust sources or their inputs change (see `changes`) --
   lint:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+          || github.event.before == '0000000000000000000000000000000000000000'
+          || needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -40,6 +45,11 @@ jobs:
         run: cargo deny check advisories
 
   test:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+          || github.event.before == '0000000000000000000000000000000000000000'
+          || needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -49,6 +59,11 @@ jobs:
         run: cargo test --workspace --locked
 
   wasm:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+          || github.event.before == '0000000000000000000000000000000000000000'
+          || needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -63,13 +78,36 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
+      rust: ${{ steps.filter.outputs.rust }}
       web: ${{ steps.filter.outputs.web }}
+      engine: ${{ steps.filter.outputs.engine }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
         id: filter
         with:
           filters: |
+            # What the Rust jobs (lint, test, wasm) read: the workspace, its toolchain and cargo config,
+            # deny.toml, and the repo files the code and tests open (data/en-closed-class.tsv,
+            # lang-manifests/ for lang-coherence, tests/fixtures/).
+            rust: &rust
+              - 'crates/**'
+              - 'xtask/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'deny.toml'
+              - 'data/**'
+              - 'tests/**'
+              - 'lang-manifests/**'
+              - '.github/actions/setup-rust/**'
+              - '.github/workflows/ci.yml'
+            # The engine gate also runs the web package's Node and browser tests and the Node wasm smoke.
+            engine:
+              - *rust
+              - 'web/**'
+              - 'scripts/**'
             # The web app (docs site, demo, package) and what it is built from: the wasm bundle compiles
             # the whole engine, so any crate change counts, as do the toolchain and this workflow.
             web:
@@ -122,6 +160,11 @@ jobs:
 
   # --- Engine gate: fetch LT, build the English artifacts, run the on-thesis oracle -------------
   engine-oracle:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+          || github.event.before == '0000000000000000000000000000000000000000'
+          || needs.changes.outputs.engine == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
