@@ -8,6 +8,18 @@
       "feeds": "tagger.rkyv",
       "optional": true
     },
+    "compound-cities.txt": {
+      "sha256": "c4bc8dde5d324df4227ce68eafa810f3a0cbf02b287402b36be46767df2fd28e",
+      "bytes": 4786,
+      "feeds": "compound-rule.txt",
+      "optional": false
+    },
+    "compounds.txt": {
+      "sha256": "38e435ae881c6ac11a7f464a737ad974b6c629468e65222e76d60ac4cba27b56",
+      "bytes": 199371,
+      "feeds": "compound-rule.txt",
+      "optional": false
+    },
     "confusion_sets.txt": {
       "sha256": "1ee553ca10ee34f6882e55c93cab694abff2eb8f67ddc6459459ee132b4c0f1d",
       "bytes": 40295,

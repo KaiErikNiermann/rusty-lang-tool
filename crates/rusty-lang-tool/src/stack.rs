@@ -2,7 +2,8 @@
 //!
 //! The cascade is the one the CLI and the wasm build run: sentence segmentation and tagging
 //! (`segment.srx`, `tagger.rkyv`, `disambig.rkyv`), the grammar matcher (`grammar.rkyv`, with the
-//! word-form synthesizer `synth.rkyv` where the language has one), the L3 confusion layer
+//! word-form synthesizer `synth.rkyv` and the compound rule's lists `compound-rule.txt` where the
+//! language has them), the L3 confusion layer
 //! (`confusion.rkyv`, a no-op when absent) and spelling.
 
 use std::sync::Arc;
@@ -26,6 +27,8 @@ pub struct LanguageBytes {
     pub grammar: Vec<u8>,
     pub synth: Vec<u8>,
     pub confusion: Vec<u8>,
+    /// `compound-rule.txt`, the lists of the language's compound rule (UTF-8).
+    pub compound_rule: Vec<u8>,
 }
 
 type Stack = Checker<WithConfusion<Composite<NativeEngine, IrMatcher>>>;
@@ -97,6 +100,15 @@ impl LanguageChecker {
             .map_err(|e| invalid(code, "grammar.rkyv", e))?;
         if let Some(clock) = clock {
             matcher = matcher.with_clock(clock.clone());
+        }
+        if !bytes.compound_rule.is_empty() {
+            let lists = std::str::from_utf8(&bytes.compound_rule)
+                .map_err(|e| invalid(code, "compound-rule.txt", e))?;
+            if let Some(rule) = rlt_native::compound_rule(cfg, lists)
+                .map_err(|e| invalid(code, "compound-rule.txt", e))?
+            {
+                matcher = matcher.with_compound_rule(Arc::new(rule));
+            }
         }
         let confusion = if bytes.confusion.is_empty() {
             ConfusionChecker::empty()

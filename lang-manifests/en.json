@@ -8,6 +8,12 @@
       "feeds": "tagger.rkyv",
       "optional": true
     },
+    "compounds.txt": {
+      "sha256": "be0a491fba8bf0b8c8c4d5e4b5b3f8c6cc4bef6264c69dc3a5d918691fc1657d",
+      "bytes": 142748,
+      "feeds": "compound-rule.txt",
+      "optional": false
+    },
     "confusion_sets.txt": {
       "sha256": "2d4affcb4a6c94311f90412c9634108822cf7598066303a68e00be329c18eda4",
       "bytes": 96230,

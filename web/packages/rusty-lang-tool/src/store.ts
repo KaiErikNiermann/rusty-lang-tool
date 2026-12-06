@@ -37,6 +37,8 @@ export interface LanguageBytes {
   grammar: Uint8Array;
   /** Empty when the language ships no word-form synthesizer. */
   synth: Uint8Array;
+  /** The compound rule's lists; empty when the language has no compound rule. */
+  compoundRule: string;
   /** Empty when the language has no confusion model. */
   confusion: Uint8Array;
 }
@@ -48,6 +50,7 @@ export interface StagedBytes {
   disambig: Promise<Uint8Array>;
   grammar: Promise<Uint8Array>;
   synth: Promise<Uint8Array>;
+  compoundRule: Promise<string>;
   confusion: Promise<Uint8Array>;
 }
 
@@ -194,7 +197,9 @@ export class ArtifactStore {
       this.cfg.manifest.shared["segment.srx"],
       files["tagger.rkyv"],
       files["grammar.rkyv"],
-      ...[files["disambig.rkyv"], files["confusion.rkyv"], files["synth.rkyv"]].filter((r) => r !== undefined),
+      ...[files["disambig.rkyv"], files["confusion.rkyv"], files["synth.rkyv"], files["compound-rule.txt"]].filter(
+        (r) => r !== undefined,
+      ),
     ];
   }
 
@@ -328,26 +333,31 @@ export class ArtifactStore {
     const progress = new Progress(this.cfg.state, code, lang.label, total);
     const get = (ref: Artifact | undefined): Promise<Uint8Array> =>
       ref ? this.artifact(ref, codec, progress, signal) : Promise.resolve(EMPTY);
-    const srx = (): Promise<string> =>
-      get(this.cfg.manifest.shared["segment.srx"]).then((b) => new TextDecoder().decode(b));
-    return { files: lang.files, get, srx };
+    const text = (ref: Artifact | undefined): Promise<string> => get(ref).then((b) => new TextDecoder().decode(b));
+    const srx = (): Promise<string> => text(this.cfg.manifest.shared["segment.srx"]);
+    return { files: lang.files, get, srx, text };
   }
 
   /** Every artifact of `code`, downloaded in parallel and returned together. */
   async all(code: string, codec: Codec, signal?: AbortSignal): Promise<LanguageBytes> {
     // One failed file fails the load: stop the other downloads instead of finishing them for nothing.
     const siblings = new AbortController();
-    const { files, get, srx } = this.begin(code, codec, signal ? AbortSignal.any([signal, siblings.signal]) : siblings.signal);
+    const { files, get, srx, text } = this.begin(
+      code,
+      codec,
+      signal ? AbortSignal.any([signal, siblings.signal]) : siblings.signal,
+    );
     try {
-      const [segmentSrx, tagger, grammar, disambig, synth, confusion] = await Promise.all([
+      const [segmentSrx, tagger, grammar, disambig, synth, compoundRule, confusion] = await Promise.all([
         srx(),
         get(files["tagger.rkyv"]),
         get(files["grammar.rkyv"]),
         get(files["disambig.rkyv"]),
         get(files["synth.rkyv"]),
+        text(files["compound-rule.txt"]),
         get(files["confusion.rkyv"]),
       ]);
-      return { segmentSrx, tagger, grammar, disambig, synth, confusion };
+      return { segmentSrx, tagger, grammar, disambig, synth, compoundRule, confusion };
     } catch (err) {
       siblings.abort();
       throw err;
@@ -356,11 +366,11 @@ export class ArtifactStore {
 
   /**
    * Every artifact of `code`, in priority order: what spelling needs (tagger, segmentation rules,
-   * disambiguation) first, then grammar, synthesizer and confusion in parallel once that is in, so
+   * disambiguation) first, then grammar, synthesizer, compound rule and confusion in parallel once that is in, so
    * the later files do not take bandwidth from the first layer.
    */
   staged(code: string, codec: Codec, signal?: AbortSignal): StagedBytes {
-    const { files, get, srx } = this.begin(code, codec, signal);
+    const { files, get, srx, text } = this.begin(code, codec, signal);
     const first = { srx: srx(), tagger: get(files["tagger.rkyv"]), disambig: get(files["disambig.rkyv"]) };
     const firstDone = Promise.all([first.srx, first.tagger, first.disambig]);
     const after = (ref: Artifact | undefined) => firstDone.then(() => get(ref));
@@ -368,6 +378,7 @@ export class ArtifactStore {
       ...first,
       grammar: after(files["grammar.rkyv"]),
       synth: after(files["synth.rkyv"]),
+      compoundRule: firstDone.then(() => text(files["compound-rule.txt"])),
       confusion: after(files["confusion.rkyv"]),
     };
     // The caller awaits these one by one and may stop at the first error, which it then reports.

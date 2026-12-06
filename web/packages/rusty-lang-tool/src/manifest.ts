@@ -38,6 +38,7 @@ const LanguageSchema = v.object({
     "disambig.rkyv": v.optional(ArtifactSchema),
     "confusion.rkyv": v.optional(ArtifactSchema),
     "synth.rkyv": v.optional(ArtifactSchema),
+    "compound-rule.txt": v.optional(ArtifactSchema),
   }),
 });
 
@@ -71,7 +72,7 @@ export interface LanguageEntry {
   label: string;
   totalBytes: number;
   files: { "tagger.rkyv": Artifact; "grammar.rkyv": Artifact } & Partial<
-    Record<"disambig.rkyv" | "confusion.rkyv" | "synth.rkyv", Artifact>
+    Record<"disambig.rkyv" | "confusion.rkyv" | "synth.rkyv" | "compound-rule.txt", Artifact>
   >;
 }
 
@@ -99,7 +100,7 @@ function liftLanguage(l: v.InferOutput<typeof LanguageSchema>): LanguageEntry {
     "tagger.rkyv": lift(l.files["tagger.rkyv"]),
     "grammar.rkyv": lift(l.files["grammar.rkyv"]),
   };
-  for (const key of ["disambig.rkyv", "confusion.rkyv", "synth.rkyv"] as const) {
+  for (const key of ["disambig.rkyv", "confusion.rkyv", "synth.rkyv", "compound-rule.txt"] as const) {
     const ref = l.files[key];
     if (ref) files[key] = lift(ref);
   }

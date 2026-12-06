@@ -299,6 +299,12 @@ fn read_resources(
         } else {
             Vec::new()
         },
+        // Likewise only where the language has a compound rule ported.
+        compound_rule: if config(code)?.compound_rule.is_some() {
+            read(lang.join("compound-rule.txt"), false)?
+        } else {
+            Vec::new()
+        },
     };
     let total = [
         &bytes.tagger,
@@ -306,6 +312,7 @@ fn read_resources(
         &bytes.disambig,
         &bytes.confusion,
         &bytes.synth,
+        &bytes.compound_rule,
     ]
     .iter()
     .map(|b| b.len() as u64)

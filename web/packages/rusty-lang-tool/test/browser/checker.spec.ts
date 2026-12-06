@@ -85,6 +85,28 @@ test("builds layers in turn on the fast track", async ({ page }) => {
   expect(layers).toEqual(["spelling", "grammar", "confusion"]);
 });
 
+for (const track of ["fast", "reliable"] as const) {
+  test(`runs the compound rule from its staged lists (${track} track)`, async ({ page }) => {
+    await open(page);
+    const found = await page.evaluate(
+      async ({ id, track }) => {
+        const { rlt } = globalThis as unknown as Fixture;
+        const c = await rlt.createChecker({ manifest: "/web-artifacts.json", sources: [`/t/${id}/artifacts/`], track });
+        await c.load("en");
+        const text = "I now have a part time job.";
+        const r = await c.check(text);
+        c.dispose();
+        return r.diagnostics.map((d: { code: string; range: { start: number; end: number } }) => [
+          d.code,
+          text.slice(d.range.start, d.range.end),
+        ]);
+      },
+      { id: testId(), track },
+    );
+    expect(found).toContainEqual(["EN_COMPOUNDS_PART_TIME", "part time"]);
+  });
+}
+
 test("serves a second load from Cache Storage and refetches a truncated entry", async ({ playwright, browserName, baseURL }, info) => {
   // A persistent profile: in Playwright's default (ephemeral) WebKit context a worker's Cache Storage
   // writes are invisible to the page and to later workers, which a real profile does not do (see

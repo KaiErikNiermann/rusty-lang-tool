@@ -1558,7 +1558,7 @@ fn manifest_inputs(
     cfg: &'static rlt_lang::LangConfig,
 ) -> Vec<(&'static str, String, &'static str, bool)> {
     let res = cfg.lt_resource_dir();
-    vec![
+    let mut inputs = vec![
         ("grammar.xml", cfg.grammar_xml_path(), "grammar.rkyv", false),
         (
             "disambiguation.xml",
@@ -1582,7 +1582,14 @@ fn manifest_inputs(
             "confusion.rkyv",
             true,
         ),
-    ]
+    ];
+    // The compound rule's lists, where the language has the rule ported.
+    if let Some(rule) = &cfg.compound_rule {
+        for &f in rule.files {
+            inputs.push((f, format!("{res}/{f}"), "compound-rule.txt", false));
+        }
+    }
+    inputs
 }
 
 /// Hex SHA-256 + byte length of a file, or `None` if it doesn't exist.
@@ -1806,7 +1813,7 @@ fn web_manifest(out: &Path, langs: &[String]) -> Result<()> {
 
     // 1. Enumerate every (source, flat-base) compression task: the one shared segment.srx, then each
     //    wanted language's tagger + grammar (required by `with_native`) and disambig + confusion +
-    //    synth (optional).
+    //    synth + compound rule (optional).
     let mut tasks = vec![EncodeTask {
         code: None,
         name: "segment.srx",
@@ -1825,8 +1832,12 @@ fn web_manifest(out: &Path, langs: &[String]) -> Result<()> {
             // Word-form synthesis for `<match postag>` suggestions (de). Only for languages that
             // configure it, so a stale file left in `resources/<code>/` is never shipped.
             ("synth.rkyv", false, cfg.synth_path()),
+            // The compound rule's lists (DE_COMPOUNDS, EN_COMPOUNDS), likewise only where ported.
+            ("compound-rule.txt", false, cfg.compound_rule_path()),
         ] {
-            if name == "synth.rkyv" && cfg.synth.is_none() {
+            if (name == "synth.rkyv" && cfg.synth.is_none())
+                || (name == "compound-rule.txt" && cfg.compound_rule.is_none())
+            {
                 continue;
             }
             tasks.push(EncodeTask {

@@ -57,7 +57,12 @@ pub struct Manifest {
 
 /// The files a language needs, and the ones it may ship.
 pub(crate) const REQUIRED_FILES: [&str; 2] = ["tagger.rkyv", "grammar.rkyv"];
-pub(crate) const OPTIONAL_FILES: [&str; 3] = ["disambig.rkyv", "confusion.rkyv", "synth.rkyv"];
+pub(crate) const OPTIONAL_FILES: [&str; 4] = [
+    "disambig.rkyv",
+    "confusion.rkyv",
+    "synth.rkyv",
+    "compound-rule.txt",
+];
 pub(crate) const SEGMENT_SRX: &str = "segment.srx";
 
 /// A v1 entry: gzip only, with the variant fields inline.

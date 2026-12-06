@@ -467,3 +467,41 @@ fn the_clock_decides_the_year_of_a_date_without_one() {
         "{in_2015:?}"
     );
 }
+
+#[test]
+fn reports_compounds_written_apart_from_the_staged_lists() {
+    let dir = staged_or_skip!();
+    if !staged_languages(&dir).iter().any(|c| c == "de") {
+        eprintln!("skip: German is not staged");
+        return;
+    }
+    let checker = Checker::builder()
+        .manifest_path(dir.join("web-artifacts.json"))
+        .source(ArtifactSource::Dir(dir.join("artifacts")))
+        .no_cache()
+        .languages(["de"])
+        .build()
+        .expect("builds");
+    checker.load("de").expect("loads");
+    // LT's own example for DE_COMPOUNDS (GermanCompoundRuleTest): only the compound rule's
+    // match, the overlapping XML rules dropped as LT drops them.
+    let r = checker
+        .check("Wenn es schlimmer wird, solltest Du zum HNO Arzt gehen.")
+        .expect("checks");
+    let compounds: Vec<(&str, &str, &[String])> = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.range.start < 44 && d.range.end > 40)
+        .map(|d| {
+            (
+                d.code.as_str(),
+                &r.text[d.range.clone()],
+                &d.suggestions[..],
+            )
+        })
+        .collect();
+    assert_eq!(
+        compounds,
+        [("DE_COMPOUNDS", "HNO Arzt", &["HNO-Arzt".to_owned()][..])]
+    );
+}

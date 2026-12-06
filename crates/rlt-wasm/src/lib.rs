@@ -110,7 +110,8 @@ impl RltChecker {
     /// artifact; `disambig` is `disambig.rkyv` (pass an empty buffer to skip disambiguation);
     /// `ir_blob` is the converter's grammar artifact; `synth` is `synth.rkyv`, the word-form
     /// synthesizer for suggestions that ask for inflected forms (pass an empty buffer when the
-    /// language ships none — such suggestions then render as without synthesis).
+    /// language ships none — such suggestions then render as without synthesis); `compound_rule` is
+    /// `compound-rule.txt`, the lists of the language's compound rule (empty: no compound rule).
     ///
     /// # Errors
     /// Returns a JS error if any artifact buffer is invalid.
@@ -121,11 +122,18 @@ impl RltChecker {
         disambig: &[u8],
         ir_blob: &[u8],
         synth: &[u8],
+        compound_rule: &str,
     ) -> Result<RltChecker, JsValue> {
         console_error_panic_hook::set_once();
         let (alphabet, spell_msg) = lang_spell(lang)?;
         let engine = load_native_engine(lang, segment_srx, tagger, disambig)?;
-        let ir = load_ir(lang, ir_blob, synth, engine.compound_splitter())?;
+        let ir = load_ir(
+            lang,
+            ir_blob,
+            synth,
+            compound_rule,
+            engine.compound_splitter(),
+        )?;
         Ok(Self {
             inner: Box::new(Checker::with_spell(
                 Composite::new(engine, ir),
@@ -142,6 +150,10 @@ impl RltChecker {
     ///
     /// # Errors
     /// Returns a JS error if any artifact buffer is invalid.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "wasm-bindgen flattens the artifact tuple"
+    )]
     pub fn with_native_confusion(
         lang: &str,
         segment_srx: &str,
@@ -149,12 +161,19 @@ impl RltChecker {
         disambig: &[u8],
         ir_blob: &[u8],
         synth: &[u8],
+        compound_rule: &str,
         confusion_blob: &[u8],
     ) -> Result<RltChecker, JsValue> {
         console_error_panic_hook::set_once();
         let (alphabet, spell_msg) = lang_spell(lang)?;
         let engine = load_native_engine(lang, segment_srx, tagger, disambig)?;
-        let ir = load_ir(lang, ir_blob, synth, engine.compound_splitter())?;
+        let ir = load_ir(
+            lang,
+            ir_blob,
+            synth,
+            compound_rule,
+            engine.compound_splitter(),
+        )?;
         let confusion = ConfusionChecker::from_rkyv_bytes(confusion_blob)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         Ok(Self {
@@ -181,6 +200,7 @@ impl RltChecker {
         disambig: &[u8],
         ir_blob: &[u8],
         synth: &[u8],
+        compound_rule: &str,
         l4_model: Vec<u8>,
         l4_tokenizer: &[u8],
         l4_labels: &[u8],
@@ -190,7 +210,13 @@ impl RltChecker {
         console_error_panic_hook::set_once();
         let (alphabet, spell_msg) = lang_spell(lang)?;
         let engine = load_native_engine(lang, segment_srx, tagger, disambig)?;
-        let ir = load_ir(lang, ir_blob, synth, engine.compound_splitter())?;
+        let ir = load_ir(
+            lang,
+            ir_blob,
+            synth,
+            compound_rule,
+            engine.compound_splitter(),
+        )?;
         let l4 = Tagger::from_bytes(l4_model, l4_tokenizer, l4_labels, l4_meta, l4_verb)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         Ok(Self {
@@ -248,11 +274,13 @@ fn load_native_engine(
 }
 
 /// Compile the IR grammar matcher from the grammar artifact bytes, with the language's word-form
-/// synthesizer when `synth` holds one (empty: none).
+/// synthesizer when `synth` holds one and its compound rule when `compound_rule` holds the lists
+/// (empty: none).
 fn load_ir(
     lang: &str,
     ir_blob: &[u8],
     synth: &[u8],
+    compound_rule: &str,
     compounds: Option<CompoundSplitter>,
 ) -> Result<IrMatcher, JsValue> {
     let synthesizer: Option<Arc<dyn Synthesizer>> = if synth.is_empty() {
@@ -267,9 +295,19 @@ fn load_ir(
             .with_compounds(compounds);
         Some(Arc::new(s))
     };
-    IrMatcher::from_rkyv_bytes_with(ir_blob, synthesizer)
-        .map(|ir| ir.with_clock(Arc::new(BrowserClock)))
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    let mut ir = IrMatcher::from_rkyv_bytes_with(ir_blob, synthesizer)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?
+        .with_clock(Arc::new(BrowserClock));
+    if !compound_rule.is_empty() {
+        let cfg = rlt_lang::config(lang)
+            .ok_or_else(|| JsValue::from_str(&format!("unknown language {lang:?}")))?;
+        if let Some(rule) = rlt_native::compound_rule(cfg, compound_rule)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?
+        {
+            ir = ir.with_compound_rule(Arc::new(rule));
+        }
+    }
+    Ok(ir)
 }
 
 /// Today's date from the browser's `Date` (local time, as LanguageTool's `Calendar.getInstance()`

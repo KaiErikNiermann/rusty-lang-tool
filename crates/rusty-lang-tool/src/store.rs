@@ -226,7 +226,7 @@ impl Store {
         }
     }
 
-    /// `[segment.srx, tagger, grammar, disambig, confusion, synth]` for `code`, `None` where absent.
+    /// `[segment.srx, tagger, grammar, disambig, confusion, synth, compound rule]` for `code`, `None` where absent.
     fn artifacts(&self, code: &str) -> Vec<Option<&Artifact>> {
         let lang = self.manifest.languages.get(code);
         let file = |name: &str| lang.and_then(|l| l.files.get(name));
@@ -316,6 +316,7 @@ impl Store {
             disambig: next(),
             confusion: next(),
             synth: next(),
+            compound_rule: next(),
         })
     }
 }

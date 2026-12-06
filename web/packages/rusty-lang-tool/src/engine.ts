@@ -174,8 +174,17 @@ export class Engine {
         code,
         build(code, () =>
           b.confusion.length > 0
-            ? W.with_native_confusion(code, b.segmentSrx, b.tagger, b.disambig, b.grammar, b.synth, b.confusion)
-            : W.with_native(code, b.segmentSrx, b.tagger, b.disambig, b.grammar, b.synth),
+            ? W.with_native_confusion(
+                code,
+                b.segmentSrx,
+                b.tagger,
+                b.disambig,
+                b.grammar,
+                b.synth,
+                b.compoundRule,
+                b.confusion,
+              )
+            : W.with_native(code, b.segmentSrx, b.tagger, b.disambig, b.grammar, b.synth, b.compoundRule),
         ),
       );
       onLayer("all");
@@ -188,9 +197,9 @@ export class Engine {
     this.install(code, build(code, () => W.with_native_spelling(code, srx, tagger, disambig)));
     onLayer("spelling");
 
-    const [grammar, synth] = await Promise.all([f.grammar, f.synth]);
+    const [grammar, synth, compoundRule] = await Promise.all([f.grammar, f.synth, f.compoundRule]);
     throwIfAborted(signal);
-    this.install(code, build(code, () => W.with_native(code, srx, tagger, disambig, grammar, synth)));
+    this.install(code, build(code, () => W.with_native(code, srx, tagger, disambig, grammar, synth, compoundRule)));
     onLayer("grammar");
 
     if (!lang.files["confusion.rkyv"]) return;
@@ -198,7 +207,7 @@ export class Engine {
     throwIfAborted(signal);
     this.install(
       code,
-      build(code, () => W.with_native_confusion(code, srx, tagger, disambig, grammar, synth, confusion)),
+      build(code, () => W.with_native_confusion(code, srx, tagger, disambig, grammar, synth, compoundRule, confusion)),
     );
     onLayer("confusion");
   }
