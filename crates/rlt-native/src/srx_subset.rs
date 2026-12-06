@@ -5,6 +5,8 @@
 //! 33 rule sets, of which English uses two. Compiling them all peaked at about 111 MB natively for
 //! any language, and in wasm a peak stays allocated, since linear memory never shrinks.
 //!
+//! [`non_capturing_beforebreaks`] then works around an `srx` bug (see its docs).
+//!
 //! The selection mirrors `srx` 0.1.4 (`SRX::language_rules`): each `<languagemap>` whose
 //! `languagepattern`, anchored as `^pattern$`, matches the language code adds its rule set, in
 //! document order, stopping after the first match unless the header says `cascade="yes"`.
@@ -146,9 +148,75 @@ pub(crate) fn subset(xml: &str, lang: &str) -> Result<String, NativeError> {
     Ok(out)
 }
 
+/// `xml` with every capturing group in a `<beforebreak>` made non-capturing.
+///
+/// `srx` 0.1.4 compiles a rule as `beforebreak(afterbreak)` and takes the start of capture group 1
+/// as the break position (`from_xml.rs:48-52`, `lib.rs:90-96`), so a group inside `beforebreak`
+/// takes its place: the rule then marks the wrong position, or none when that group did not take
+/// part, and the match is dropped. LanguageTool's English title rule
+/// `\b(Atty|…|L(ieu)?t|…)\.[\s\u00A0]` (segment.srx) never applied, so `Mr. Smith` was split
+/// after `Mr.`. A `beforebreak` that does not parse as a Rust regex (look-around) is left as it
+/// is; `srx` drops that rule anyway.
+pub(crate) fn non_capturing_beforebreaks(xml: &str) -> String {
+    const OPEN: &str = "<beforebreak>";
+    const CLOSE: &str = "</beforebreak>";
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(i) = rest.find(OPEN) {
+        let body_start = i + OPEN.len();
+        let Some(len) = rest[body_start..].find(CLOSE) else {
+            break;
+        };
+        out.push_str(&rest[..body_start]);
+        let body = &rest[body_start..body_start + len];
+        out.push_str(&rewrite_beforebreak(body).unwrap_or_else(|| body.to_owned()));
+        rest = &rest[body_start + len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The XML-escaped regex `body` with its capturing groups made non-capturing; `None` if it has
+/// none or does not parse.
+fn rewrite_beforebreak(body: &str) -> Option<String> {
+    use regex_syntax::ast;
+    let pattern = quick_xml::escape::unescape(body).ok()?;
+    let mut tree = ast::parse::Parser::new().parse(&pattern).ok()?;
+    if !uncapture(&mut tree) {
+        return None;
+    }
+    let mut printed = String::new();
+    ast::print::Printer::new().print(&tree, &mut printed).ok()?;
+    Some(quick_xml::escape::escape(&printed).into_owned())
+}
+
+/// Make every capturing group in `tree` non-capturing; whether there was one.
+fn uncapture(tree: &mut regex_syntax::ast::Ast) -> bool {
+    use regex_syntax::ast::{Ast, Flags, GroupKind};
+    match tree {
+        Ast::Group(g) => {
+            let was = matches!(
+                g.kind,
+                GroupKind::CaptureIndex(_) | GroupKind::CaptureName { .. }
+            );
+            if was {
+                g.kind = GroupKind::NonCapturing(Flags {
+                    span: g.span,
+                    items: Vec::new(),
+                });
+            }
+            uncapture(&mut g.ast) | was
+        }
+        Ast::Repetition(r) => uncapture(&mut r.ast),
+        Ast::Alternation(a) => a.asts.iter_mut().fold(false, |any, t| uncapture(t) | any),
+        Ast::Concat(c) => c.asts.iter_mut().fold(false, |any, t| uncapture(t) | any),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::subset;
+    use super::{non_capturing_beforebreaks, subset};
 
     const SRX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <srx xmlns="http://www.lisa.org/srx20" version="2.0">
@@ -236,6 +304,29 @@ mod tests {
         for lang in ["en", "zz", "de"] {
             let _ = subset(nested, lang);
         }
+    }
+
+    /// `srx` reads capture group 1 as the break position, so a group in `beforebreak` broke the
+    /// rule; with the groups made non-capturing the no-break rule holds again.
+    #[test]
+    fn beforebreak_groups_do_not_move_the_break() {
+        let xml = SRX.replace(
+            r"<beforebreak>Mr\.</beforebreak>",
+            r"<beforebreak>\b(Atty|L(ieu)?t|Mr)\.</beforebreak>",
+        );
+        let text = "Yes, Mr. Smith left. He came.";
+        let fixed = non_capturing_beforebreaks(&xml);
+        assert!(fixed.contains(r"<beforebreak>\b(?:Atty|L(?:ieu)?t|Mr)\.</beforebreak>"));
+        assert_eq!(splits(&fixed, "en", text), [0..20, 20..29]);
+        // The bug as `srx` 0.1.4 has it: the break after `Mr.` is kept.
+        assert_eq!(splits(&xml, "en", text), [0..8, 8..20, 20..29]);
+    }
+
+    #[test]
+    fn beforebreaks_without_groups_or_unparsable_stay_as_they_are() {
+        let xml = "<r><beforebreak>[\\.!?]&lt;x</beforebreak>\
+                   <beforebreak>a(?!b)</beforebreak><afterbreak>(c)</afterbreak></r>";
+        assert_eq!(non_capturing_beforebreaks(xml), xml);
     }
 
     #[test]

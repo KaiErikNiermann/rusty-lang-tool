@@ -371,9 +371,10 @@ impl Segmenter {
     /// # Errors
     /// Returns [`NativeError::Srx`] if the SRX XML does not parse.
     pub fn from_srx(srx_xml: &str, lang: &str) -> Result<Self, NativeError> {
-        let srx: srx::SRX = srx_subset::subset(srx_xml, lang)?
-            .parse()
-            .map_err(|e| NativeError::Srx(format!("{e:?}")))?;
+        let srx: srx::SRX =
+            srx_subset::non_capturing_beforebreaks(&srx_subset::subset(srx_xml, lang)?)
+                .parse()
+                .map_err(|e| NativeError::Srx(format!("{e:?}")))?;
         Ok(Self {
             rules: srx.language_rules(lang),
         })

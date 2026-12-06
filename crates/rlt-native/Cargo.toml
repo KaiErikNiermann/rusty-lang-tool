@@ -22,6 +22,7 @@ rlt-chunk.workspace = true
 rlt-spell.workspace = true
 # `Regex` is part of the `rlt_core::Synthesizer` interface.
 regex.workspace = true
+regex-syntax.workspace = true
 # LanguageTool sentence segmentation from segment.srx (pure Rust, wasm-ok).
 srx.workspace = true
 # Cuts segment.srx to one language's rule sets before `srx` compiles them (see srx_subset.rs).

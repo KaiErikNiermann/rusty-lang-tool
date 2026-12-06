@@ -2035,6 +2035,7 @@ dependencies = [
  "fst",
  "quick-xml",
  "regex",
+ "regex-syntax",
  "rkyv",
  "rlt-chunk",
  "rlt-convert",

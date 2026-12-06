@@ -36,6 +36,8 @@ xsd-parser = "1.6"
 # `quick-xml` feature enables the quick_xml + xml modules the generated deserializers use.
 xsd-parser-types = { version = "0.4", features = ["quick-xml"] }
 regex = "1"
+# Regex AST parse/print (rlt-native: make segment.srx beforebreak groups non-capturing).
+regex-syntax = "0.8"
 serde = { version = "1", features = ["derive"] }
 # Engine: vendored-via-dependency nlprule. default-features off + regex-fancy keeps it
 # pure-Rust so it compiles to wasm32 (the onig default pulls in a C lib that does not).
