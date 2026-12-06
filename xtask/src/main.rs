@@ -298,6 +298,9 @@ enum Task {
         /// the default space-separated list.
         #[arg(long)]
         json: bool,
+        /// Only the languages with an L3 confusion build (`build-confusion` accepts them).
+        #[arg(long)]
+        confusion: bool,
     },
     /// Package the per-language `with_native` artifacts (tagger/disambig/grammar + shared segment.srx)
     /// for the web demo: gzip each into a flat output dir and emit `web-artifacts.json` recording the
@@ -393,7 +396,7 @@ fn main() -> Result<()> {
         Task::LangManifest { lang } => lang_manifest(lang_cfg(&lang)?),
         Task::LangCoherence => lang_coherence(),
         Task::GenPriorities => priorities::write(Path::new(LT_CHECKOUT), LT_VERSION),
-        Task::LangCodes { json } => lang_codes(json),
+        Task::LangCodes { json, confusion } => lang_codes(json, confusion),
         Task::WebManifest { out, langs } => web_manifest(&out, &langs),
         Task::AuditRules { lang } => audit_rules(lang_cfg(&lang)?),
         Task::Coverage { lang } => coverage::run(lang_cfg(&lang)?, &lt_version()),
@@ -851,10 +854,14 @@ fn salient(note: &str) -> &str {
     pick.trim_start_matches(|c: char| c == '|' || c == '^' || c.is_whitespace())
 }
 
-/// The LT release to operate on: `$RLT_LT_VERSION` if set, else the pinned [`LT_VERSION`].
-/// Print every configured language code, space-separated or as a JSON array.
-fn lang_codes(json: bool) -> Result<()> {
-    let codes: Vec<&str> = rlt_lang::LANGUAGES.iter().map(|c| c.code).collect();
+/// Print every configured language code, space-separated or as a JSON array; with `confusion`,
+/// only the languages `build-confusion` can build an L3 model for.
+fn lang_codes(json: bool, confusion: bool) -> Result<()> {
+    let codes: Vec<&str> = rlt_lang::LANGUAGES
+        .iter()
+        .map(|c| c.code)
+        .filter(|&code| !confusion || has_confusion_build(code))
+        .collect();
     if json {
         println!("{}", serde_json::to_string(&codes)?);
     } else {
@@ -863,6 +870,7 @@ fn lang_codes(json: bool) -> Result<()> {
     Ok(())
 }
 
+/// The LT release to operate on: `$RLT_LT_VERSION` if set, else the pinned [`LT_VERSION`].
 fn lt_version() -> String {
     std::env::var("RLT_LT_VERSION").unwrap_or_else(|_| LT_VERSION.to_owned())
 }
@@ -2415,6 +2423,12 @@ fn confusion_corpus(code: &str) -> Option<(Option<&'static str>, &'static str)> 
     }
 }
 
+/// Whether `build-confusion` can build an L3 model for `code`: English from Norvig's counts, the
+/// others from [`confusion_corpus`].
+fn has_confusion_build(code: &str) -> bool {
+    code == "en" || confusion_corpus(code).is_some()
+}
+
 /// Build a language's L3 confusion model, dispatching by language. de/fr/es have LanguageTool's own
 /// tuned Lucene n-grams (best recall, via the JVM extractor) with a Leipzig fallback; ru uses Leipzig
 /// only (no LT n-grams exist for it). `source == "leipzig"` forces the corpus path (no JVM).
@@ -2470,6 +2484,14 @@ fn build_confusion_lt_ngrams(cfg: &'static rlt_lang::LangConfig, url: &str) -> R
     }
     let dir = format!("{}/ngrams", cfg.resource_dir());
     std::fs::create_dir_all(&dir)?;
+    // The dumped counts are all the model needs from the index: when both are present (resumed, or
+    // restored from a CI cache), skip the 1.6-1.8 GB download, the extraction and the dump.
+    let count_1w = format!("{dir}/count_1w.txt");
+    let count_2w = format!("{dir}/count_2w.txt");
+    let cached = |p: &str| Path::new(p).metadata().is_ok_and(|m| m.len() > 0);
+    if cached(&count_1w) && cached(&count_2w) {
+        return build_confusion_from_counts(cfg, &count_1w, &count_2w);
+    }
 
     // 1. Fetch + extract LT's 1-gram and 2-gram Lucene indexes (resumable; ~1.6–1.8 GB).
     let index_dir = format!("{dir}/lt-index");
@@ -2504,12 +2526,8 @@ fn build_confusion_lt_ngrams(cfg: &'static rlt_lang::LangConfig, url: &str) -> R
             ],
         )?;
     }
-    // 3. Dump each index to a Norvig-format TSV (resumable — the dump is the slow step, so skip it
-    //    when both TSVs are already present and non-empty).
-    let count_1w = format!("{dir}/count_1w.txt");
-    let count_2w = format!("{dir}/count_2w.txt");
-    let cached = |p: &str| Path::new(p).metadata().is_ok_and(|m| m.len() > 0);
-    if !(cached(&count_1w) && cached(&count_2w)) {
+    // 3. Dump each index to a Norvig-format TSV.
+    {
         let cp = "tools/lib/*:tools/out";
         run(
             "java",
