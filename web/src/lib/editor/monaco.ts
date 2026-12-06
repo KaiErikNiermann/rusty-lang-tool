@@ -21,17 +21,18 @@ export const RLT_THEME = "rlt-dark";
 /** Lazy-load Monaco, register the worker + theme exactly once. */
 export async function loadMonaco(): Promise<typeof Monaco> {
   monacoPromise ??= (async () => {
-    const monaco = await import("monaco-editor");
-    const editorWorkerUrl = new URL(
-      "monaco-editor/esm/vs/editor/editor.worker",
-      import.meta.url
-    );
+    // `?worker` makes Vite bundle the worker and hand back its constructor. A bare package path in
+    // `new URL(…, import.meta.url)` is not resolved by Vite and 404s, dev and production alike.
+    const [monaco, { default: EditorWorker }] = await Promise.all([
+      import("monaco-editor"),
+      import("monaco-editor/editor/editor.worker?worker"),
+    ]);
 
     // This global IS Monaco's configuration API: it reads `MonacoEnvironment` off the global to
     // find its workers, so there is no non-global way to configure them.
     // eslint-disable-next-line unicorn/no-global-object-property-assignment
     (globalThis as unknown as { MonacoEnvironment: Monaco.Environment }).MonacoEnvironment = {
-      getWorker: () => new Worker(editorWorkerUrl, { type: "module" }),
+      getWorker: () => new EditorWorker(),
     };
 
     monaco.editor.defineTheme(RLT_THEME, {
