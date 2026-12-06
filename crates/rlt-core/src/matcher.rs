@@ -302,20 +302,23 @@ impl IrMatcher {
                     }
                     let verdict = match &rule.filter {
                         None => Verdict::Keep(Vec::new()),
-                        Some(f) => f.evaluate(&Matched {
-                            tokens,
-                            lasts: last_tokens(&scratch.captures),
-                            today: self.clock.as_ref().and_then(|c| c.today()),
-                            lexicon: self.lexicon.as_ref(),
-                            range: start..end,
-                            marker_start: marker_token_range(
-                                rule.marker,
-                                &scratch.captures,
-                                start,
-                                end,
-                            )
-                            .map_or(start, |(s, _)| s),
-                        }),
+                        Some(f) => {
+                            let marker =
+                                marker_token_range(rule.marker, &scratch.captures, start, end);
+                            f.evaluate(&Matched {
+                                tokens,
+                                lasts: last_tokens(&scratch.captures),
+                                today: self.clock.as_ref().and_then(|c| c.today()),
+                                lexicon: self.lexicon.as_ref(),
+                                range: start..end,
+                                marker_start: marker.map_or(start, |(s, _)| s),
+                                underlined: marker
+                                    .and_then(|(s, e)| {
+                                        text.get(tokens[s].span.start..tokens[e - 1].span.end)
+                                    })
+                                    .unwrap_or_default(),
+                            })
+                        }
                     };
                     if matches!(verdict, Verdict::Reject) {
                         continue;
@@ -1831,6 +1834,22 @@ fn rewrite(
             (span, first.map_or(suggestions, only))
         }
         Rewrite::Suggestion(replacement) => (span, only(replacement.clone())),
+        Rewrite::Suggestions(all) => (
+            span,
+            all.iter()
+                .map(|r| Suggestion {
+                    replacement: r.clone(),
+                })
+                .collect(),
+        ),
+        Rewrite::SuppressMisspelled(filter) => (
+            span,
+            filter
+                .apply(suggestions.into_iter().map(|s| s.replacement).collect())
+                .into_iter()
+                .map(|replacement| Suggestion { replacement })
+                .collect(),
+        ),
         Rewrite::UnderlineSpaces { before, after } => (
             crate::suggestion_filter::underline_spaces(text, span, *before, *after),
             suggestions,

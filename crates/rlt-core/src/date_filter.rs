@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use crate::find_suggestions::{FindSuggestionsArgs, Found};
 use crate::insert_comma::InsertComma;
+use crate::spelling_filters::{self, SuppressMisspelled};
 use crate::{Lexicon, Span, Token};
 
 /// The filter classes this matcher implements.
@@ -36,6 +37,10 @@ enum Kind {
     UnderlineSpaces,
     FindSuggestions,
     InsertComma,
+    MultitokenSpeller,
+    RemoveUnknownCompounds,
+    PotentialCompound,
+    SuppressMisspelled,
 }
 
 /// The language a date filter reads its month and weekday names in.
@@ -83,6 +88,11 @@ pub(crate) enum Rewrite {
     /// The rendered suggestions are rewritten by where a comma belongs (see
     /// [`crate::insert_comma`]).
     InsertComma(InsertComma),
+    /// These are the suggestions, in place of the rule's.
+    Suggestions(Vec<String>),
+    /// The rendered suggestions the spelling rule rejects are dropped (see
+    /// [`crate::spelling_filters::SuppressMisspelled`]).
+    SuppressMisspelled(SuppressMisspelled),
 }
 
 /// A match a filter built in place of the original.
@@ -112,6 +122,8 @@ pub(crate) struct Matched<'a> {
     pub(crate) range: std::ops::Range<usize>,
     /// The match's first marker token (the match's first token if it has no marker).
     pub(crate) marker_start: usize,
+    /// The text the match underlines (LT `RuleMatch.getOriginalErrorStr`).
+    pub(crate) underlined: &'a str,
 }
 
 impl Matched<'_> {
@@ -151,6 +163,19 @@ impl CompiledFilter {
             "org.languagetool.rules.UnderlineSpacesFilter" => (Kind::UnderlineSpaces, Lang::En),
             "org.languagetool.rules.en.FindSuggestionsFilter" => (Kind::FindSuggestions, Lang::En),
             "org.languagetool.rules.de.InsertCommaFilter" => (Kind::InsertComma, Lang::De),
+            // Shared by en and de; no date tables are read, so the language does not matter.
+            "org.languagetool.rules.spelling.multitoken.MultitokenSpellerFilter" => {
+                (Kind::MultitokenSpeller, Lang::En)
+            }
+            "org.languagetool.rules.de.RemoveUnknownCompoundsFilter" => {
+                (Kind::RemoveUnknownCompounds, Lang::De)
+            }
+            "org.languagetool.rules.de.PotentialCompoundFilter" => {
+                (Kind::PotentialCompound, Lang::De)
+            }
+            "org.languagetool.rules.en.EnglishSuppressMisspelledSuggestionsFilter" => {
+                (Kind::SuppressMisspelled, Lang::En)
+            }
             _ => return None,
         };
         let args = args
@@ -161,6 +186,14 @@ impl CompiledFilter {
             Kind::FindSuggestions => Some(FindSuggestionsArgs::compile(&args)?),
             _ => None,
         };
+        // `suppressMatch` is required (`getRequired`, line 47); `SuppressPostag` (line 48) needs a
+        // tagger over the suggestions and is not ported, so a rule that sets it is skipped.
+        if kind == Kind::SuppressMisspelled
+            && (!args.iter().any(|(k, _)| k == "suppressMatch")
+                || args.iter().any(|(k, _)| k == "SuppressPostag"))
+        {
+            return None;
+        }
         Some(Self {
             kind,
             lang,
@@ -173,7 +206,11 @@ impl CompiledFilter {
     pub(crate) fn supplies_suggestions(&self) -> bool {
         matches!(
             self.kind,
-            Kind::DateCheck | Kind::Adverb | Kind::FindSuggestions
+            Kind::DateCheck
+                | Kind::Adverb
+                | Kind::FindSuggestions
+                | Kind::MultitokenSpeller
+                | Kind::PotentialCompound
         )
     }
 
@@ -188,6 +225,14 @@ impl CompiledFilter {
             Kind::UnderlineSpaces => self.underline_spaces(),
             Kind::FindSuggestions => self.find_suggestions(m),
             Kind::InsertComma => insert_comma(m),
+            Kind::MultitokenSpeller => multitoken_speller(m),
+            Kind::RemoveUnknownCompounds => self.remove_unknown_compounds(m),
+            Kind::PotentialCompound => self.potential_compound(m),
+            Kind::SuppressMisspelled => m.lexicon.map(|l| {
+                Verdict::Rewrite(Rewrite::SuppressMisspelled(SuppressMisspelled::new(
+                    Arc::clone(l),
+                )))
+            }),
         };
         // LT lets a malformed date crash only where it says so; elsewhere "another rule is
         // responsible". Either way no match is reported here.
@@ -237,6 +282,30 @@ impl CompiledFilter {
         let i = args.word_index(&m.range, m.marker_start, |i| m.is_sentence_start(i))?;
         let found = args.find(&m.tokens[i].text, m.lexicon?.as_ref())?;
         Some(Verdict::Rewrite(Rewrite::FindSuggestions(found)))
+    }
+
+    /// `RemoveUnknownCompoundsFilter`: see [`spelling_filters::keeps_unknown_compound`].
+    fn remove_unknown_compounds(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let keep = spelling_filters::keeps_unknown_compound(
+            m.lexicon?.as_ref(),
+            &self.resolved("part1", m)?,
+            &self.resolved("part2", m)?,
+        )?;
+        Some(if keep {
+            Verdict::Keep(Vec::new())
+        } else {
+            Verdict::Reject
+        })
+    }
+
+    /// `PotentialCompoundFilter`: see [`spelling_filters::potential_compound`].
+    fn potential_compound(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let suggestions = spelling_filters::potential_compound(
+            m.lexicon?.as_ref(),
+            &self.resolved("part1", m)?,
+            &self.resolved("part2", m)?,
+        )?;
+        Some(Verdict::Rewrite(Rewrite::Suggestions(suggestions)))
     }
 
     fn adverb(&self, m: &Matched<'_>) -> Option<Verdict> {
@@ -690,6 +759,24 @@ fn adjust_german_suggestion(sugg: &str) -> String {
 
 /// `InsertCommaFilter`: what the filter reads about the match, kept for after rendering (see
 /// [`crate::insert_comma`]). Rejected without a lexicon, as the rule cannot run then.
+/// `MultitokenSpellerFilter`: see [`spelling_filters::multitoken`]. LT's `patternTokenPos` is the
+/// match's first token, counted from its sentence's start token.
+fn multitoken_speller(m: &Matched<'_>) -> Option<Verdict> {
+    let start = m.range.start;
+    let sentence = (0..=start).rev().find(|&i| m.is_sentence_start(i))?;
+    let texts: Vec<&str> = m.tokens[sentence..=start]
+        .iter()
+        .map(|t| t.text.as_str())
+        .collect();
+    let first = spelling_filters::starts_sentence_words(&texts, start - sentence);
+    let suggestions = spelling_filters::multitoken(m.lexicon?.as_ref(), m.underlined, first)?;
+    Some(if suggestions.is_empty() {
+        Verdict::Reject
+    } else {
+        Verdict::Rewrite(Rewrite::Suggestions(suggestions))
+    })
+}
+
 fn insert_comma(m: &Matched<'_>) -> Option<Verdict> {
     let lexicon = Arc::clone(m.lexicon?);
     let start = m.range.start;

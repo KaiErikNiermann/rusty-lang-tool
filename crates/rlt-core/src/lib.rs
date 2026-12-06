@@ -26,6 +26,7 @@ mod lookaround;
 mod matcher;
 mod regex_cache;
 mod spell;
+mod spelling_filters;
 pub mod string_tools;
 mod suggestion_filter;
 mod synth;

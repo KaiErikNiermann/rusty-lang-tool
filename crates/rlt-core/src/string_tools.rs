@@ -4,6 +4,8 @@
 //! Java's `Character.isLetter` is read as [`char::is_alphabetic`], which also counts a few marks
 //! and letter numbers as letters; the words these run on do not contain them.
 
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
 /// `isAllUppercase` (lines 180-188): no letter is lower-case.
 #[must_use]
 pub fn is_all_uppercase(s: &str) -> bool {
@@ -31,6 +33,27 @@ pub fn is_capitalized_word(s: &str) -> bool {
 #[must_use]
 pub fn is_mixed_case(s: &str) -> bool {
     !is_all_uppercase(s) && !is_capitalized_word(s) && is_not_all_lowercase(s)
+}
+
+/// `isPunctuationMark` (lines 87, 743-745): one character of Unicode category P, or `'`.
+#[must_use]
+pub fn is_punctuation_mark(s: &str) -> bool {
+    let mut chars = s.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => {
+            c == '\'' || c.general_category_group() == GeneralCategoryGroup::Punctuation
+        }
+        _ => false,
+    }
+}
+
+/// `isNotWordString` (lines 90, 887-889): non-empty, and no character of Unicode category L.
+#[must_use]
+pub fn is_not_word_string(s: &str) -> bool {
+    !s.is_empty()
+        && !s
+            .chars()
+            .any(|c| c.general_category_group() == GeneralCategoryGroup::Letter)
 }
 
 /// `uppercaseFirstChar` (lines 291-293 and `changeFirstCharCase`, 383-399): upper-case the first
@@ -67,6 +90,22 @@ pub fn uppercase_first_char(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn punctuation_and_non_word_strings() {
+        for p in ["\"", "'", "„", "-", "…"] {
+            assert!(is_punctuation_mark(p), "{p}");
+        }
+        for p in ["", "..", "a", "$", "1"] {
+            assert!(!is_punctuation_mark(p), "{p}");
+        }
+        for w in ["1984", "--", "$", " "] {
+            assert!(is_not_word_string(w), "{w}");
+        }
+        for w in ["", "a1", "ß", "日"] {
+            assert!(!is_not_word_string(w), "{w}");
+        }
+    }
 
     #[test]
     fn case_tests_follow_string_tools() {
