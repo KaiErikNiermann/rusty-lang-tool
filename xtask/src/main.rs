@@ -7,6 +7,7 @@
 //! - `fetch-engine` — download nlprule's prebuilt English tokenizer/rules binaries (resumable).
 //! - `build-blob` — run the offline converter to produce the runtime rkyv artifact.
 //! - `build-tagger` — build the native engine's POS dictionary from AGID + LT's `remap.awk` (resumable).
+//! - `build-chunker` — build the English chunker artifact from LT's OpenNLP model jars.
 //! - `bench` — criterion benchmark of the native engine vs the nlprule baseline.
 //! - `build-wasm` — package the WASM surface via `wasm-pack` (Node target) + run the Node smoke test.
 //! - `run-oracle` — run the `<example>` differential-oracle test suite.
@@ -17,6 +18,7 @@
 //! - `fuzz` — run a libFuzzer target via `cargo-fuzz` (thin passthrough; lists targets with no arg).
 
 mod bench;
+mod chunker;
 mod coverage;
 mod fuzz_seeds;
 
@@ -132,6 +134,17 @@ enum Task {
         /// Language ISO code (e.g. `de`).
         #[arg(long, default_value = "de")]
         lang: String,
+    },
+    /// Build the English chunker artifact (`resources/en/chunker.rkyv`) from the OpenNLP 1.5 model
+    /// jars of LanguageTool's runtime (resolved with Gradle like `coverage`, unless `--runtime` names
+    /// a directory holding them).
+    BuildChunker {
+        /// Language ISO code; only `en` has a chunker.
+        #[arg(long, default_value = "en")]
+        lang: String,
+        /// Directory with `opennlp-{tokenize,postag,chunk}-models-1.5.jar`.
+        #[arg(long)]
+        runtime: Option<std::path::PathBuf>,
     },
     /// Build all per-language artifacts for `--lang` (tagger + disambig + grammar blob, and the
     /// synthesizer where the language has one).
@@ -307,6 +320,9 @@ fn main() -> Result<()> {
         Task::BuildTagger { lang } => build_tagger(lang_cfg(&lang)?),
         Task::BuildDisambig { lang } => build_disambig(lang_cfg(&lang)?),
         Task::BuildSynth { lang } => build_synth(lang_cfg(&lang)?),
+        Task::BuildChunker { lang, runtime } => {
+            chunker::build(lang_cfg(&lang)?, &lt_version(), runtime)
+        }
         Task::BuildLang { lang } => {
             let cfg = lang_cfg(&lang)?;
             build_tagger(cfg)?;

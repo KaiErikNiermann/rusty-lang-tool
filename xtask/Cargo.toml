@@ -29,6 +29,9 @@ rlt-lang.workspace = true
 # coverage: compare with LanguageTool (the comparison logic lives in rlt-cli's library).
 rlt-cli.workspace = true
 rlt-ir.workspace = true
+# build-chunker: the English chunker artifact from LT's OpenNLP model jars (zip archives in zips).
+rlt-chunk = { workspace = true, features = ["build"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # fuzz-seeds: cut small real artifacts (rkyv slices, morfologik keys) for the fuzz corpora.
 rkyv.workspace = true
 rlt-morfologik.workspace = true
