@@ -39,6 +39,10 @@ pub struct Rule {
     pub message: String,
     /// Correction templates rendered against the matched tokens to produce replacements.
     pub suggestions: Vec<Suggestion>,
+    /// LanguageTool's priority for the rule (`Language.getRulePriority`), plus
+    /// `rlt_lang::PICKY_OFFSET` for a `picky` rule: of two overlapping matches, the one with the
+    /// higher priority is reported (`CleanOverlappingFilter`).
+    pub priority: i32,
 }
 
 /// Opens an inline `<suggestion>` in a [`Rule::message`]: `START k FALLBACK SEP text END`, where
@@ -972,6 +976,7 @@ mod tests {
             suggestions: vec![Suggestion {
                 parts: vec![SugPart::Text("color".to_owned())],
             }],
+            priority: 0,
         }];
 
         let bytes = serialize_rules(&rules).expect("serialize");
@@ -1005,6 +1010,7 @@ mod tests {
             antipatterns: vec![vec![Construct::Token(tok(chunk("E-NP.*")))]],
             message: String::new(),
             suggestions: vec![],
+            priority: 0,
         };
         let rules = vec![rule("PLAIN"), rule("SECOND")];
         let back = deserialize_rules(&serialize_rules(&rules).expect("serialize")).expect("load");

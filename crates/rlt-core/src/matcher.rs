@@ -91,15 +91,21 @@ impl IrMatcher {
         let mut first_reps = Vec::new();
         let mut first_keys: HashMap<String, usize> = HashMap::new();
         let mut regexp_rules = Vec::new();
-        for r in rules {
+        for (order, r) in rules.iter().enumerate() {
             if r.pattern
                 .iter()
                 .any(|c| matches!(c, Construct::Regexp { .. }))
             {
-                regexp_rules.extend(compile_regexp_rule(r));
+                regexp_rules.extend(compile_regexp_rule(r).map(|rr| CompiledRegexpRule {
+                    order: order + 1,
+                    ..rr
+                }));
                 continue;
             }
-            let Some(rule) = compile_rule(r, synthesis) else {
+            let Some(rule) = compile_rule(r, synthesis).map(|cr| CompiledRule {
+                order: order + 1,
+                ..cr
+            }) else {
                 continue;
             };
             let idx = compiled.len();
@@ -196,7 +202,7 @@ impl IrMatcher {
     }
 
     fn diagnostics(&self, text: &str, tokens: &[Token]) -> Vec<Diagnostic> {
-        let mut out: Vec<Diagnostic> = Vec::new();
+        let mut out: Vec<(usize, Diagnostic)> = Vec::new();
         let lower: Vec<String> = tokens
             .iter()
             .map(|t| crate::fold_case(&t.text).collect())
@@ -227,12 +233,16 @@ impl IrMatcher {
         for rr in &self.regexp_rules {
             rr.diagnostics(text, &mut out);
         }
-        // De-duplicate identical (span, rule) hits produced at overlapping start positions.
-        out.sort_by(|a, b| {
-            (a.span.start, a.span.end, &a.code).cmp(&(b.span.start, b.span.end, &b.code))
-        });
-        out.dedup_by(|a, b| a.span == b.span && a.code == b.code);
-        out
+        // LT runs one rule after another and then sorts the matches by start position only
+        // (`Collections.sort` is stable), so of two matches starting together the earlier rule's
+        // comes first; that decides which one `SameRuleGroupFilter` keeps. Identical (span, rule)
+        // hits, produced at overlapping start positions, are reported once.
+        out.sort_by_key(|(order, d)| (d.span.start, *order));
+        let mut seen = std::collections::HashSet::new();
+        out.into_iter()
+            .map(|(_, d)| d)
+            .filter(|d| seen.insert((d.span, d.code.clone())))
+            .collect()
     }
 
     /// The pattern rules' matches starting in the tokens `sentence` of `tokens`, appended to
@@ -252,7 +262,7 @@ impl IrMatcher {
         words: &TextWords,
         scratch: &mut MatchScratch,
         first_ok: &mut [u8],
-        out: &mut Vec<Diagnostic>,
+        out: &mut Vec<(usize, Diagnostic)>,
     ) {
         let synth = self.synthesizer.as_deref();
         let possible = |ri: &usize| words.allows(&self.rules[*ri].required);
@@ -334,7 +344,7 @@ impl IrMatcher {
                         self.synthesizer.as_deref(),
                         verdict,
                     ) {
-                        out.push(d);
+                        out.push((rule.order, d));
                     }
                 }
             }
@@ -352,6 +362,11 @@ impl GrammarChecker for IrMatcher {
 /// antipatterns that suppress it.
 struct CompiledRule {
     id: String,
+    /// [`rlt_ir::Rule::priority`].
+    priority: i32,
+    /// One more than the rule's index in the rule list: LT runs its rules in this order, after
+    /// its Java rules (order 0).
+    order: usize,
     /// Case-folded words a text needs for the rule to match: each clause needs one of its words
     /// among the text's tokens. See [`CompiledRule::required_words`].
     required: Vec<Vec<String>>,
@@ -750,6 +765,8 @@ fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
         .collect();
     Some(CompiledRule {
         id: r.id.clone(),
+        priority: r.priority,
+        order: 0,
         required: CompiledRule::required_words(&elements),
         message: r.message.clone(),
         elements,
@@ -852,6 +869,11 @@ fn compile_token_part(
 /// A compiled rule-level `<regexp>` rule, matched as a regex over the sentence text.
 struct CompiledRegexpRule {
     id: String,
+    /// [`rlt_ir::Rule::priority`].
+    priority: i32,
+    /// One more than the rule's index in the rule list: LT runs its rules in this order, after
+    /// its Java rules (order 0).
+    order: usize,
     message: String,
     regex: TextRegex,
     /// `RegexAntiPatternFilter`: matches here that overlap a match of one of these are dropped.
@@ -863,7 +885,8 @@ struct CompiledRegexpRule {
 
 impl CompiledRegexpRule {
     /// Append a diagnostic for each regex match over `text`.
-    fn diagnostics(&self, text: &str, out: &mut Vec<Diagnostic>) {
+    /// Each is paired with the rule's [`CompiledRegexpRule::order`].
+    fn diagnostics(&self, text: &str, out: &mut Vec<(usize, Diagnostic)>) {
         // LT's filter drops a match that touches (even at one end) a match of an antipattern.
         let anti: Vec<(usize, usize)> = self
             .anti
@@ -903,18 +926,22 @@ impl CompiledRegexpRule {
             if suggestions.is_empty() {
                 continue;
             }
-            out.push(Diagnostic {
-                span: Span {
-                    start: m_start,
-                    end: m_end,
+            out.push((
+                self.order,
+                Diagnostic {
+                    span: Span {
+                        start: m_start,
+                        end: m_end,
+                    },
+                    code: self.id.clone(),
+                    message: render_message(&self.message, &rendered, |n| {
+                        caps.get(n).map(str::to_owned)
+                    }),
+                    suggestions,
+                    source: Source::Grammar,
+                    priority: self.priority,
                 },
-                code: self.id.clone(),
-                message: render_message(&self.message, &rendered, |n| {
-                    caps.get(n).map(str::to_owned)
-                }),
-                suggestions,
-                source: Source::Grammar,
-            });
+            ));
         }
     }
 }
@@ -941,6 +968,8 @@ fn compile_regexp_rule(r: &Rule) -> Option<CompiledRegexpRule> {
     let suggestions = compile_suggestions(&r.suggestions, false)?;
     Some(CompiledRegexpRule {
         id: r.id.clone(),
+        priority: r.priority,
+        order: 0,
         message: r.message.clone(),
         regex,
         anti,
@@ -1800,6 +1829,7 @@ fn render(
             message: rep.message.unwrap_or_else(|| message(&rep.subst)),
             suggestions,
             source: Source::Grammar,
+            priority: rule.priority,
         });
     }
     let suggestions = dedup_suggestions(rendered.iter().zip(&rule.suggestions).map(|(r, t)| {
@@ -1821,6 +1851,7 @@ fn render(
         message: message(subst),
         suggestions,
         source: Source::Grammar,
+        priority: rule.priority,
     })
 }
 
@@ -2811,6 +2842,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("should have".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
 
@@ -2860,6 +2892,7 @@ mod tests {
                     transform: None,
                 }],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
 
@@ -2928,6 +2961,7 @@ mod tests {
             antipatterns: vec![],
             message: String::new(),
             suggestions: vec![IrSuggestion { parts }],
+            priority: 0,
         }
     }
 
@@ -3051,6 +3085,7 @@ mod tests {
             antipatterns: vec![],
             message: String::new(),
             suggestions: vec![IrSuggestion { parts }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let run = |text: &str, words: &[&str]| {
@@ -3122,6 +3157,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("x".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let plain = analyze(
@@ -3166,6 +3202,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("x".to_owned())],
             }],
+            priority: 0,
         }
     }
 
@@ -3353,6 +3390,7 @@ mod tests {
             antipatterns: vec![],
             message: String::new(),
             suggestions: vec![sug],
+            priority: 0,
         };
         let literal = IrMatcher::new(&[rule(
             "LIT",
@@ -3434,6 +3472,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("should have".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         assert_eq!(matcher.general, [] as [usize; 0]);
@@ -3528,6 +3567,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("x".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let hit = analyze("c b", &[("c", &[], &[]), ("b", &[], &[])]);
@@ -3564,6 +3604,7 @@ mod tests {
                 suggestions: vec![IrSuggestion {
                     parts: vec![SugPart::Text("x".to_owned())],
                 }],
+                priority: 0,
             };
             let mut a = analyze("its", &[("its", &["PRP$"], &["its"])]);
             a.tokens[0].chunks = chunks.map(|c| c.iter().map(|s| (*s).to_owned()).collect());
@@ -3635,6 +3676,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("x".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
 
@@ -3664,6 +3706,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("led".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let filler = vec![("x", &["NN"][..], &["x"][..]); 300];
@@ -3705,6 +3748,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("done, please".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let token = |text: &str, at: usize| Token {
@@ -3761,6 +3805,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("led".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
 
@@ -3811,6 +3856,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("pet".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         assert_eq!(
@@ -3852,6 +3898,7 @@ mod tests {
                     transform: Some(("s$".to_owned(), String::new())),
                 }],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let diags =
@@ -3892,6 +3939,7 @@ mod tests {
                         transform: Some((pattern.to_owned(), replacement.to_owned())),
                     }],
                 }],
+                priority: 0,
             };
             let matcher = IrMatcher::new(&[rule]);
             assert_eq!(matcher.rule_count(), 1, "{pattern} must compile");
@@ -3923,6 +3971,7 @@ mod tests {
                     },
                 ],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let text = "I have 50 dollars left";
@@ -3957,6 +4006,7 @@ mod tests {
                     },
                 ],
             }],
+            priority: 0,
         };
         let none = Analysis { tokens: vec![] };
         let render = |m: &IrMatcher, text: &str| -> Vec<String> {
@@ -3991,6 +4041,7 @@ mod tests {
                     transform: None,
                 }],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let analysis = analyze("dutch", &[("dutch", &[], &[])]);
@@ -4017,6 +4068,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("x".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         // "run" tagged VB → matches; tagged NN → does not.
@@ -4060,6 +4112,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("x".to_owned())],
             }],
+            priority: 0,
         }
     }
 
@@ -4301,6 +4354,7 @@ mod tests {
             antipatterns: vec![],
             message: String::new(),
             suggestions: vec![IrSuggestion { parts: vec![] }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[delete]);
         let analysis = analyze("dog", &[("dog", &[], &[])]);
@@ -4325,6 +4379,7 @@ mod tests {
                     transform: None,
                 }],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[optional]);
         assert_eq!(replacements(&matcher, "dog", &analysis), [] as [String; 0]);
@@ -4464,6 +4519,7 @@ mod tests {
                     },
                 ],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         let analysis = |text: &str| plain(text);
@@ -4542,6 +4598,7 @@ mod tests {
             } else {
                 vec![IrSuggestion { parts }]
             },
+            priority: 0,
         }
     }
 
@@ -4902,6 +4959,7 @@ mod tests {
             suggestions: vec![IrSuggestion {
                 parts: vec![SugPart::Text("x".to_owned())],
             }],
+            priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
         assert_eq!(hits(&matcher, "I have 5$ for you"), 1);

@@ -111,6 +111,7 @@ mod tests {
             message: "m".into(),
             suggestions: vec![],
             source: rlt_core::Source::Spelling,
+            priority: 0,
         }
     }
 

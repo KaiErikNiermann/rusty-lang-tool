@@ -25,6 +25,7 @@ mod java_regex;
 mod lexicon;
 mod lookaround;
 mod matcher;
+pub mod overlap;
 mod regex_cache;
 mod spell;
 mod spelling_filters;
@@ -133,7 +134,7 @@ pub fn safe_slice(text: &str, start: usize, end: usize) -> &str {
 }
 
 /// A half-open byte range `[start, end)` into the checked text.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct Span {
     /// Byte offset of the first byte in the span.
@@ -176,6 +177,11 @@ pub struct Diagnostic {
     pub suggestions: Vec<Suggestion>,
     /// Which cascade layer produced this finding.
     pub source: Source,
+    /// LanguageTool's priority for the rule behind it (`rlt_lang::rule_priority`): of two
+    /// overlapping diagnostics the one with the higher priority is kept (see [`overlap`]). Internal
+    /// to the checker: not serialized.
+    #[serde(skip)]
+    pub priority: i32,
 }
 
 /// A single analysed token: surface text, its span, POS tags and lemmas.
@@ -267,8 +273,10 @@ impl<B: Engine + GrammarChecker> Checker<B> {
         }
     }
 
-    /// Run the full cascade (L1 spelling + L2 grammar) over `text` and return all diagnostics,
-    /// ordered by start position.
+    /// Run the full cascade (L1 spelling + L2 grammar) over `text` and return its diagnostics,
+    /// ordered by start position, with the overlapping ones LanguageTool would drop removed
+    /// ([`overlap::clean_overlapping`]). L1 spelling diagnostics take part with priority 0; LT's
+    /// German speller has -3 (`GERMAN_SPELLER_RULE`, `German.java:444`).
     #[must_use]
     pub fn check(&self, text: &str) -> Vec<Diagnostic> {
         let analysis = self.backend.analyze(text);
@@ -281,7 +289,7 @@ impl<B: Engine + GrammarChecker> Checker<B> {
         diagnostics.extend(self.backend.grammar_diagnostics(text, &analysis));
         strip_noop_suggestions(text, &mut diagnostics);
         diagnostics.sort_by_key(|d| d.span.start);
-        diagnostics
+        overlap::clean_overlapping(text, diagnostics)
     }
 }
 
@@ -403,6 +411,7 @@ mod noop_guard_tests {
                 })
                 .collect(),
             source: Source::Grammar,
+            priority: 0,
         }
     }
 

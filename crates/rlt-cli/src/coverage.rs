@@ -680,6 +680,7 @@ mod tests {
             suggestions: vec![Suggestion {
                 parts: vec![SugPart::Text(fix.to_owned())],
             }],
+            priority: 0,
         }
     }
 

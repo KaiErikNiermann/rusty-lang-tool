@@ -498,6 +498,16 @@ type Phrases = std::collections::HashMap<String, Vec<Construct>>;
 /// Walk the parsed document into a flat list of lowered rules.
 fn lower_document(doc: &rules::RulesElementType) -> Vec<Rule> {
     let phrases = collect_phrases(doc);
+    let picky = |t: Option<&rules::Tags>| matches!(t, Some(rules::Tags::Picky));
+    // `Language.getRulePriority` by the rule's (or its group's) id and its category; tags add up
+    // over category, group and rule (`PatternRuleHandler.java:773-776`).
+    let prioritized = |mut rule: Rule, cat: &rules::CategoryElementType, picky: bool| {
+        rule.priority = rlt_lang::rule_priority(&doc.lang, &rule.id, &cat.id);
+        if picky {
+            rule.priority = rule.priority.saturating_add(rlt_lang::PICKY_OFFSET);
+        }
+        rule
+    };
     let mut out = Vec::new();
     for item in &doc.content {
         let rules::RulesElementTypeContent::Category(cat) = item else {
@@ -509,7 +519,11 @@ fn lower_document(doc: &rules::RulesElementType) -> Vec<Rule> {
         for c in &cat.content {
             match c {
                 rules::CategoryElementTypeContent::Rule(r) if rule_enabled(r.default.as_ref()) => {
-                    out.push(lower_rule(r, None, &[], &phrases));
+                    out.push(prioritized(
+                        lower_rule(r, None, &[], &phrases),
+                        cat,
+                        picky(cat.tags.as_ref()) || picky(r.tags.as_ref()),
+                    ));
                 }
                 rules::CategoryElementTypeContent::Rulegroup(g)
                     if group_enabled(g.default.as_ref()) =>
@@ -524,7 +538,15 @@ fn lower_document(doc: &rules::RulesElementType) -> Vec<Rule> {
                         g.rule
                             .iter()
                             .filter(|r| rule_enabled(r.default.as_ref()))
-                            .map(|r| lower_rule(r, Some(&g.id), &group_aps, &phrases)),
+                            .map(|r| {
+                                prioritized(
+                                    lower_rule(r, Some(&g.id), &group_aps, &phrases),
+                                    cat,
+                                    picky(cat.tags.as_ref())
+                                        || picky(g.tags.as_ref())
+                                        || picky(r.tags.as_ref()),
+                                )
+                            }),
                     );
                 }
                 // `default="off"`/`"temp_off"` rules and groups are disabled in LT — skip them.
@@ -676,6 +698,7 @@ fn lower_rule(
         antipatterns,
         message,
         suggestions,
+        priority: 0,
     }
 }
 
