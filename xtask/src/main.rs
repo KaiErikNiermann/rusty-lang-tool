@@ -21,6 +21,7 @@ mod bench;
 mod chunker;
 mod coverage;
 mod fuzz_seeds;
+mod priorities;
 mod spell;
 
 use std::path::Path;
@@ -38,6 +39,8 @@ use xsd_parser::{Config, generate};
 /// `$RLT_LT_VERSION` env var (used by `adapt-sweep` to run the harness across past releases).
 const LT_VERSION: &str = "v6.8";
 const LT_REPO: &str = "https://github.com/languagetool-org/languagetool.git";
+/// Where `fetch-lt` clones it.
+const LT_CHECKOUT: &str = "resources/lt/_repo";
 const LT_DEST: &str = "resources/lt";
 
 /// Sparse paths to pull from the LT monorepo: the core rule schemas + each supported language's
@@ -278,6 +281,9 @@ enum Task {
     /// and the convert/oracle test names — so adding a language can't leave one system out of sync.
     /// Exits non-zero on any required gap.
     LangCoherence,
+    /// Write LanguageTool's per-language `id2prio` rule-priority maps (read from the language classes
+    /// in the LT checkout at `LT_VERSION`) to `crates/rlt-lang/src/priority_tables.rs`.
+    GenPriorities,
     /// Print the canonical language codes (from `rlt_lang::LANGUAGES`) so shell/CI can derive the
     /// language set + count dynamically instead of hardcoding a list that can drift.
     LangCodes {
@@ -378,6 +384,7 @@ fn main() -> Result<()> {
         Task::LangStatus { lang } => lang_status(lang.as_deref()),
         Task::LangManifest { lang } => lang_manifest(lang_cfg(&lang)?),
         Task::LangCoherence => lang_coherence(),
+        Task::GenPriorities => priorities::write(Path::new(LT_CHECKOUT), LT_VERSION),
         Task::LangCodes { json } => lang_codes(json),
         Task::WebManifest { out, langs } => web_manifest(&out, &langs),
         Task::AuditRules { lang } => audit_rules(lang_cfg(&lang)?),
@@ -2186,6 +2193,29 @@ fn report_orphan_lang_configs() -> Result<usize> {
     Ok(orphans.len())
 }
 
+/// Whether `crates/rlt-lang/src/priority_tables.rs` is what `gen-priorities` writes for the pinned
+/// LT version; skipped (with a note) when the LT checkout is not there.
+fn report_priority_table() -> Result<usize> {
+    if !Path::new(LT_CHECKOUT).exists() {
+        println!(
+            "- rule-priority table not checked: no LT checkout (run `cargo xtask fetch-lt`)\n"
+        );
+        return Ok(0);
+    }
+    let want = priorities::generate(Path::new(LT_CHECKOUT), LT_VERSION)?;
+    let have = std::fs::read_to_string(priorities::OUT).unwrap_or_default();
+    if want == have {
+        println!("\u{2713} rule-priority table matches LT {LT_VERSION}\n");
+        Ok(0)
+    } else {
+        println!(
+            "\u{2717} {} differs from LT {LT_VERSION}: run `cargo xtask gen-priorities`\n",
+            priorities::OUT
+        );
+        Ok(1)
+    }
+}
+
 /// Verify every configured language is wired into the non-Rust / cross-file sites that can't derive
 /// from [`rlt_lang::LANGUAGES`]. Required failures gate CI; recommended ones only warn. (Sites that
 /// *can* derive — the CLI/xtask error strings, the fuzz rotation, the nightly oracle matrix — aren't
@@ -2205,6 +2235,7 @@ fn lang_coherence() -> Result<()> {
     let mut failures = 0usize;
 
     failures += report_orphan_lang_configs()?;
+    failures += report_priority_table()?;
 
     for cfg in rlt_lang::LANGUAGES {
         let code = cfg.code;

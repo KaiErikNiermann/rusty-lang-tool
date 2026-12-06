@@ -12,6 +12,11 @@
 
 #![forbid(unsafe_code)]
 
+mod priority;
+mod priority_tables;
+
+pub use priority::{PICKY_OFFSET, priority_for_id, rule_priority};
+
 /// Everything that distinguishes one language from another.
 #[derive(Debug, Clone, Copy)]
 pub struct LangConfig {
