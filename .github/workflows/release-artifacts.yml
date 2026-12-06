@@ -85,6 +85,8 @@ jobs:
           key: ${{ steps.ngram-key.outputs.key }}
       - name: Build the L3 confusion models
         run: |
+          # en builds through rlt-cli, which tokenizes the counts with nlprule's English binary.
+          cargo run -p xtask -- fetch-engine
           cargo run -p xtask -- fetch-ngrams
           for code in $(cargo run -q -p xtask -- lang-codes --confusion); do
             echo "::group::build-confusion $code"
