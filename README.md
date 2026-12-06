@@ -9,13 +9,6 @@ A **fully local, web-native grammar and spell checker** that reuses
 [LanguageTool](https://github.com/languagetool-org/languagetool)'s open rule corpus but runs
 entirely client-side (native or WebAssembly).
 
-The bet: the value in this domain is LanguageTool's ~20 years of hand-authored multilingual rule
-data, *not* engine code. Every prior Rust reuse of it (notably
-[nlprule](https://github.com/bminixhofer/nlprule)) went dormant because its converter was welded
-to one LT release's format. `rlt`'s answer is a **self-maintaining converter**: generate the XML
-parser from LT's own XSD schemas, and use LT's ~22,666 bundled `<example>` sentences as a
-differential oracle — so tracking a new LT release is "run the harness, triage the red".
-
 ## Acknowledgements
 
 This project stands entirely on the shoulders of others:
