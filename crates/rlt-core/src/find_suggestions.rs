@@ -5,8 +5,8 @@
 //! AbstractFindSuggestionsFilter.java` (line numbers below are into that file), as English's
 //! `FindSuggestionsFilter` (`languagetool-language-modules/en/.../rules/en/FindSuggestionsFilter.java`)
 //! configures it: the speller is `findSimilarWords` over the POS dictionary, and there is no
-//! synthesizer (`getSynthesizer` returns `null`, line 229), so the synthesizer branch (lines 98-121)
-//! and the `replacements2` fallback it feeds (lines 170-177) never run and are not ported.
+//! synthesizer (`getSynthesizer` returns `null`, lines 254-256), so the synthesizer branch (lines 143-167)
+//! and the `replacements2` fallback it feeds (lines 217-224) never run and are not ported.
 //! `Mode:diacritics` and `wordFrom:inmarker` are not ported either: a rule that uses them is not
 //! compiled ([`FindSuggestionsArgs::compile`]).
 
@@ -17,7 +17,7 @@ use regex::Regex;
 use crate::Lexicon;
 use crate::string_tools::{is_all_uppercase, is_capitalized_word, uppercase_first_char};
 
-/// `MAX_SUGGESTIONS` (line 49).
+/// `MAX_SUGGESTIONS` (line 40).
 const MAX_SUGGESTIONS: usize = 10;
 
 /// Which matched token the filter reads (`wordFrom`, resolved by `RuleFilter.getPosition`).
@@ -57,7 +57,7 @@ fn full_match(pattern: &str) -> Option<Arc<Regex>> {
 }
 
 impl FindSuggestionsArgs {
-    /// Compile the arguments (lines 18-27), or `None` for a missing `wordFrom`/`desiredPostag`, an
+    /// Compile the arguments (lines 60-70), or `None` for a missing `wordFrom`/`desiredPostag`, an
     /// invalid regex, or an option this port does not cover.
     pub(crate) fn compile(args: &[(String, String)]) -> Option<Self> {
         let get = |key: &str| args.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
@@ -105,21 +105,21 @@ impl FindSuggestionsArgs {
     }
 
     /// The speller's suggestions for `word` that the tagger gives a desired tag, cased like `word`
-    /// (lines 42-96). `None` if the lexicon has no speller.
+    /// (lines 86-142). `None` if the lexicon has no speller.
     pub(crate) fn find(&self, word: &str, lexicon: &dyn Lexicon) -> Option<Found> {
         let capitalized = is_capitalized_word(word);
         let all_upper = is_all_uppercase(word);
         let mut replacements: Vec<String> = Vec::new();
         let mut priority_pos = 0;
         for suggestion in lexicon.similar_words(word)? {
-            // Lines 69-71: the `break` leaves the loop over this suggestion's readings, and every
+            // Lines 115-117: the `break` leaves the loop over this suggestion's readings, and every
             // later suggestion hits it too.
             if replacements.len() >= 2 * MAX_SUGGESTIONS {
                 break;
             }
             let tags = lexicon.word_tags(&suggestion);
             let has = |re: &Regex| tags.iter().any(|t| re.is_match(t));
-            // Lines 73-78: the duplicate test compares the suggestion as found, though what is
+            // Lines 119-124: the duplicate test compares the suggestion as found, though what is
             // stored may have been re-cased.
             if suggestion == word
                 || !has(&self.desired)
@@ -153,10 +153,10 @@ impl FindSuggestionsArgs {
     }
 }
 
-/// The match's final suggestions from its rendered ones (lines 127-191): `{suggestion}`,
+/// The match's final suggestions from its rendered ones (lines 173-239): `{suggestion}`,
 /// `{Suggestion}` and `{SUGGESTION}` in a suggestion expand to each found word; without such a
 /// placeholder the found words follow the rule's own suggestions. `original` (the matched text) is
-/// removed once. Empty when the match is suppressed (lines 132-134).
+/// removed once. Empty when the match is suppressed (lines 178-180).
 pub(crate) fn finish(found: &Found, rendered: Vec<String>, original: &str) -> Vec<String> {
     let finished = rendered
         .iter()
@@ -190,7 +190,7 @@ pub(crate) fn finish(found: &Found, rendered: Vec<String>, original: &str) -> Ve
                 Some(true) => uppercase_first_char(word),
                 Some(false) => word.to_uppercase(),
             };
-            // Lines 150-160: the duplicate test is on the word, not on the expanded suggestion.
+            // Lines 196-208: the duplicate test is on the word, not on the expanded suggestion.
             if !out.contains(&word) {
                 out.push(s.replace(placeholder, &word));
             }
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(
             finish(&found, Vec::new(), "thick"),
             ["think", "trick"],
-            "line 188 removes the matched text"
+            "line 235 removes the matched text"
         );
         let suppressed = Found {
             replacements: Vec::new(),
@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(
             finish(&suppressed, vec!["kept".into()], "y"),
             ["kept"],
-            "a finished suggestion keeps the match (line 132)"
+            "a finished suggestion keeps the match (line 178)"
         );
     }
 
