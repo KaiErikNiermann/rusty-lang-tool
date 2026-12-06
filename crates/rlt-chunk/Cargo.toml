@@ -1,0 +1,32 @@
+[package]
+name = "rlt-chunk"
+description = "Port of LanguageTool's English chunker (OpenNLP 1.9.4 TokenizerME, POSTaggerME, ChunkerME with the 1.5 en models, plus EnglishChunkFilter), giving the chunk tags LanguageTool 6.8 assigns."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# `align_bytes` — shared rkyv alignment helper, so loading is robust to any input alignment.
+rlt-ir.workspace = true
+rkyv.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# Predicate and tag-dictionary lookup tables built at load time over the artifact's interned strings.
+hashbrown = { version = "0.17", default-features = false }
+rustc-hash = { version = "2", default-features = false }
+# `build`: reading OpenNLP's tag dictionary (XML) when the artifact is built.
+quick-xml = { workspace = true, optional = true }
+
+[features]
+# Builds the artifact from OpenNLP model entries (used by `cargo xtask build-chunker`).
+build = ["dep:quick-xml"]
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json.workspace = true
+
+[lints]
+workspace = true
