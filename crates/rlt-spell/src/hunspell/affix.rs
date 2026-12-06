@@ -7,11 +7,12 @@
 //! affix parser rejects the others (`COMPOUNDFLAG`, `COMPOUNDRULE`, `CHECKCOMPOUND*`,
 //! `COMPOUNDROOT`, `FORCEUCASE`, `COMPOUNDWORDMAX`, `SIMPLIFIEDTRIPLE`, `COMPOUNDMORESUFFIXES`,
 //! `COMPOUNDFORBIDFLAG`), so their branches are left out. Hunspell also gives up on a compound
-//! after `TIMELIMIT` of CPU time (`affixmgr.cxx:1605-1611`, tested at 1637); the port never does.
+//! after `TIMELIMIT` of CPU time (`affixmgr.cxx:1603-1611`, tested at 1636-1637); the port gives
+//! up after a fixed number of split positions instead (`COMPOUND_STEPS` in the parent module).
 
 use super::aff::{AffEntry, is_rev_subset, is_subset};
 use super::dic::Entry;
-use super::{Flag, Hunspell, ONLYUPCASE};
+use super::{Flag, Hunspell, ONLYUPCASE, Work};
 
 /// `in_compound` values (`affixmgr.hxx`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,11 +23,13 @@ pub(super) enum InCpd {
 }
 
 /// The affix manager's mutable fields `pfx` and `sfx`, which `compound_check` reads after a check
-/// ("BUG: pfx not stateless" in Hunspell's comments).
+/// ("BUG: pfx not stateless" in Hunspell's comments), and the `spell` call's budget for
+/// `compound_check`, which stands in for Hunspell's `timelimit` (see `COMPOUND_STEPS`).
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct St {
     pub pfx: Option<usize>,
     pub sfx: Option<usize>,
+    pub work: Work,
 }
 
 /// `TESTAFF` on a sorted flag list.
@@ -667,6 +670,13 @@ impl Hunspell {
             if i >= cmax {
                 return None;
             }
+            // `if (timelimit == 0) return 0;` (`affixmgr.cxx:1636-1637`), with a count of
+            // iterations in place of the clock.
+            if st.work.steps_left == 0 {
+                return None;
+            }
+            st.work.steps_left -= 1;
+            st.work.steps = st.work.steps.saturating_add(1);
             let ch = s[i];
             if let Step::Done(found) = self.compound_at(word, &mut s, i, wordnum, st) {
                 return found;

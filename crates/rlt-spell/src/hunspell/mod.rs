@@ -13,8 +13,9 @@
 //! and case table, its hash table and homonym chains, and the order it tries affixes in, since
 //! each of these decides some verdicts. Directives `de_DE.aff` does not use are rejected when the
 //! affix file is read, so a dictionary that needs more of Hunspell fails to load instead of being
-//! checked differently. Hunspell's CPU-time limit in compound checking (`TIMELIMIT`) is left out:
-//! the port always finishes the search.
+//! checked differently. Hunspell's CPU-time limit in compound checking (`TIMELIMIT`) becomes a
+//! fixed count of split positions per `spell` call ([`COMPOUND_STEPS`]), so verdicts do not depend
+//! on the machine and a long word of short parts cannot keep the search going for long.
 //!
 //! Hunspell is licensed MPL-1.1 OR GPL-2.0-or-later OR LGPL-2.1-or-later; this module and its
 //! submodules are a derived work of `src/hunspell/{hunspell,affixmgr,affentry,hashmgr,csutil}.cxx`
@@ -51,11 +52,43 @@ const MAXWORDUTF8LEN: usize = 300;
 const MAXSHARPS: usize = 5;
 
 /// The `info` bits `spell` and `checkword` pass around and read (`SPELL_FORBIDDEN`,
-/// `SPELL_INITCAP`); the others are only written.
+/// `SPELL_INITCAP`); the others are only written. `work` rides along so `checkword` can charge
+/// its compound search to the whole `spell` call.
 #[derive(Debug, Default, Clone, Copy)]
 struct Info {
     forbidden: bool,
     initcap: bool,
+    work: Work,
+}
+
+/// How many split positions one `spell` call may try in `compound_check`, over every case
+/// variant and every `BREAK` sub-word it checks.
+///
+/// Hunspell bounds the search by CPU time instead: a top-level `compound_check` call
+/// (`wordnum == 0`) starts a clock, a nested call past `TIMELIMIT` (1/20 s, `atypes.hxx:104`)
+/// clears it (`affixmgr.cxx:1603-1611`), and every split-loop iteration then returns NULL
+/// (lines 1636-1637), so the word is not a compound. A time limit makes verdicts depend on the
+/// machine, so the port counts the iterations it tests at instead, and gives the same answer
+/// once the count is spent. The count is per `spell` call rather than per top-level
+/// `compound_check`, so the up to nine `BREAK` splits `check_breaks` tries cannot multiply it.
+///
+/// The largest count measured (2026-12-06) was 1,318 (`MAX_STEPS_SEEN` in the tests): 1,235 over the 135,107
+/// German probe words, and 1,318 over every `de_DE.dic` stem and word-list entry in three cases
+/// (1,176,182 words, `Dr.-K.-E.-Zachariae-von-Lingenthal-Straße`). The cap is about 76 times
+/// that. Without it, a word of overlapping parts such as `Einbau` + `einbau`×k + `xq` takes 4
+/// times as many steps for every 12 bytes (9.4 s at 128 bytes in a release build); with it,
+/// such a word stops after the cap, in tens of milliseconds.
+const COMPOUND_STEPS: u32 = 100_000;
+
+/// What a `spell` call has spent.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Work {
+    /// Split positions `compound_check` may still try.
+    pub(crate) steps_left: u32,
+    /// Split positions tried.
+    pub(crate) steps: u32,
+    /// `spell_internal` calls, the word itself and every `BREAK` part.
+    pub(crate) calls: u32,
 }
 
 /// A loaded dictionary.
@@ -76,13 +109,31 @@ impl Hunspell {
     /// `Hunspell_spell` and `HunspellImpl::spell` (`hunspell.cxx:437-450`). The Java binding
     /// passes the word as a NUL-terminated UTF-8 string, so a NUL ends it.
     pub(crate) fn spell(&self, word: &str) -> bool {
+        self.spell_budgeted(word, COMPOUND_STEPS).0
+    }
+
+    /// [`Hunspell::spell`] with `steps` split positions to spend, and what it spent.
+    pub(crate) fn spell_budgeted(&self, word: &str, steps: u32) -> (bool, Work) {
         let bytes = word.as_bytes();
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-        self.spell_internal(&bytes[..end])
+        let mut spent = Work {
+            steps_left: steps,
+            ..Work::default()
+        };
+        let ok = self.spell_internal(&bytes[..end], &mut spent);
+        #[cfg(test)]
+        tests::MOST_WORK.with(|cell| {
+            let mut most = cell.get();
+            most.steps = most.steps.max(spent.steps);
+            most.calls = most.calls.max(spent.calls);
+            cell.set(most);
+        });
+        (ok, spent)
     }
 
     /// `HunspellImpl::spell_internal` (`hunspell.cxx:452-770`).
-    fn spell_internal(&self, word: &[u8]) -> bool {
+    fn spell_internal(&self, word: &[u8], spent: &mut Work) -> bool {
+        spent.calls = spent.calls.saturating_add(1);
         if word == SPELL_XML {
             return true;
         }
@@ -95,8 +146,12 @@ impl Hunspell {
         if is_number(&w.scw) {
             return true;
         }
-        let mut info = Info::default();
+        let mut info = Info {
+            work: *spent,
+            ..Info::default()
+        };
         let rv = self.check_cases(&mut w, &mut info);
+        *spent = info.work;
         if rv.is_some() {
             // `WARN` is not set in `de_DE.aff`, so a hit is always correct.
             return true;
@@ -104,7 +159,7 @@ impl Hunspell {
         if self.aff.breaks.is_empty() || info.forbidden {
             return false;
         }
-        self.check_breaks(&mut w.scw)
+        self.check_breaks(&mut w.scw, spent)
     }
 
     /// The `switch (captype)` of `spell_internal` (`hunspell.cxx:521-660`).
@@ -263,7 +318,7 @@ impl Hunspell {
     /// The `BREAK` handling at the end of `spell_internal` (`hunspell.cxx:674-767`). Every
     /// `BREAK` entry is one byte (the parser refuses others), so the `^`/`$` patterns of
     /// `hunspell.cxx:691-709` never apply and the LANG_hu dash rule is off.
-    fn check_breaks(&self, scw: &mut Vec<u8>) -> bool {
+    fn check_breaks(&self, scw: &mut Vec<u8>, spent: &mut Work) -> bool {
         let breaks = &self.aff.breaks;
         #[allow(clippy::naive_bytecount, reason = "words are short")]
         let nbr: usize = breaks
@@ -292,11 +347,11 @@ impl Hunspell {
                         }
                     }
                 }
-                if !self.spell_internal(&scw[found + plen..]) {
+                if !self.spell_internal(&scw[found + plen..], spent) {
                     continue;
                 }
                 let suffix = scw.split_off(found);
-                if self.spell_internal(scw) {
+                if self.spell_internal(scw, spent) {
                     return true;
                 }
                 scw.extend_from_slice(&suffix);
@@ -346,7 +401,10 @@ impl Hunspell {
         // One call, any number of parts (`hunspell.cxx:859-861`). Hunspell 1.7.2 first tries
         // two parts only and rejects a longer compound that has a simple suggestion; the library
         // LanguageTool bundles does not.
-        self.compound_check(word, 0, &mut st)
+        st.work = info.work;
+        let he = self.compound_check(word, 0, &mut st);
+        info.work = st.work;
+        he
     }
 }
 
@@ -514,6 +572,105 @@ mod tests {
         assert!(!h.spell("abcdefx"));
         assert!(h.spell("cdef"));
         assert!(!h.spell("abcd"));
+    }
+
+    /// The most split positions any word measured needed (see [`COMPOUND_STEPS`]).
+    const MAX_STEPS_SEEN: u32 = 1318;
+
+    thread_local! {
+        /// The largest `steps` and `calls` any `spell` call on this thread has used.
+        pub(super) static MOST_WORK: std::cell::Cell<Work> = std::cell::Cell::new(Work::default());
+    }
+
+    /// The most work any German probe word takes, through `GermanSpellerRule`'s path (which
+    /// asks Hunspell about derived forms too) and through the bare dictionary. It must stay
+    /// within [`MAX_STEPS_SEEN`], the number [`COMPOUND_STEPS`] was chosen against.
+    #[test]
+    fn de_probe_words_stay_within_the_compound_budget() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let artifact = root.join("resources/de/spell.rkyv");
+        let words = root.join("target/spell-probe/de/words.java.jsonl");
+        let (Ok(bytes), Ok(lines)) = (std::fs::read(&artifact), std::fs::read_to_string(&words))
+        else {
+            eprintln!(
+                "skip: {} or {} is missing",
+                artifact.display(),
+                words.display()
+            );
+            return;
+        };
+        let spelling = crate::LtSpelling::from_bytes(&bytes).unwrap();
+        let data = crate::artifact::from_bytes(&bytes).unwrap();
+        let file = |p: &str| data.file(p).unwrap();
+        let h = Hunspell::new(file(crate::german::AFF), file(crate::german::DIC)).unwrap();
+        MOST_WORK.with(|m| m.set(Work::default()));
+        let mut n = 0;
+        for line in lines.lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let word = row["w"].as_str().unwrap();
+            let _ = spelling.is_misspelled(word);
+            let _ = h.spell(word);
+            n += 1;
+        }
+        let most = MOST_WORK.with(std::cell::Cell::get);
+        eprintln!(
+            "de compound budget: {n} words, most split positions {}, most spell_internal calls {}",
+            most.steps, most.calls
+        );
+        assert!(
+            most.steps <= MAX_STEPS_SEEN,
+            "{} > {MAX_STEPS_SEEN}",
+            most.steps
+        );
+    }
+
+    /// Parts that overlap (`ein`, `bau`, `einbau`) give a word of k repeats 2^k splits; with
+    /// no end part the search tries them all, as Hunspell would until `TIMELIMIT`.
+    const OVERLAP_AFF: &str = "SET UTF-8\nCOMPOUNDBEGIN x\nCOMPOUNDMIDDLE y\nCOMPOUNDEND z\n\
+        COMPOUNDMIN 2\nBREAK 2\nBREAK -\nBREAK .\n";
+    const OVERLAP_DIC: &str = "4\nein/xy\nbau/xy\neinbau/xy\nhaus/xyz\n";
+
+    #[test]
+    fn compound_search_stops_at_the_budget() {
+        let h = Hunspell::new(OVERLAP_AFF.as_bytes(), OVERLAP_DIC.as_bytes()).unwrap();
+        // Well within the budget, the search still finds a compound.
+        let (ok, spent) = h.spell_budgeted(&format!("{}haus", "einbau".repeat(3)), COMPOUND_STEPS);
+        assert!(ok);
+        assert!(spent.steps < COMPOUND_STEPS);
+        // 296 bytes, just under `MAXWORDUTF8LEN`: about 2^49 splits, cut off by the budget.
+        let word = format!("{}xq", "einbau".repeat(49));
+        let start = std::time::Instant::now();
+        let (ok, spent) = h.spell_budgeted(&word, COMPOUND_STEPS);
+        eprintln!(
+            "{} bytes: {:?}, {} steps",
+            word.len(),
+            start.elapsed(),
+            spent.steps
+        );
+        assert!(!ok);
+        assert_eq!(spent.steps, COMPOUND_STEPS);
+        assert_eq!(spent.calls, 1);
+    }
+
+    /// `check_breaks` checks the parts around each `BREAK` with `spell` again, so a costly part
+    /// is searched once per split it ends up in; the budget is shared by all of them.
+    #[test]
+    fn break_parts_share_the_budget() {
+        let h = Hunspell::new(OVERLAP_AFF.as_bytes(), OVERLAP_DIC.as_bytes()).unwrap();
+        let word = format!("{}{}xq", "haus-".repeat(8), "einbau".repeat(19));
+        let start = std::time::Instant::now();
+        let (ok, spent) = h.spell_budgeted(&word, COMPOUND_STEPS);
+        eprintln!(
+            "{} bytes: {:?}, {} steps over {} spell_internal calls",
+            word.len(),
+            start.elapsed(),
+            spent.steps,
+            spent.calls
+        );
+        assert!(!ok);
+        assert!(spent.calls > 1);
+        assert_eq!(spent.steps, COMPOUND_STEPS);
+        assert!(h.spell(&"haus-".repeat(8)[..39]));
     }
 
     /// The port against the native library LanguageTool 6.8 bundles, word by word:
