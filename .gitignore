@@ -66,7 +66,7 @@ node_modules/
 /tools/lib/
 /tools/out/
 # LanguageTool runtime resolved by `cargo xtask coverage` (Maven jars, per version and language)
-/tools/lt-runtime/
+/tools/lt-runtime
 /tools/lt-probe/.gradle/
 /tools/lt-probe/build/
 
