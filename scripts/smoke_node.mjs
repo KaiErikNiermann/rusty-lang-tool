@@ -82,6 +82,7 @@ if (srx && taggerRkyv && irBlob) {
     loadOpt("en/disambig.rkyv") ?? new Uint8Array(),
     irBlob,
     new Uint8Array(), // no word-form synthesizer for en
+    loadText("en/compound-rule.txt") ?? "", // EN_COMPOUNDS lists; empty leaves the rule out
   );
   const nvInput = "I should of went their yesterday. I recieve teh msg.";
   const nvDiags = native.check(nvInput);
