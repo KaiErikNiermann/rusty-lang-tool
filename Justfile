@@ -117,6 +117,10 @@ audit lang="en":
 coverage lang="de":
     cargo run --release -p xtask -- coverage --lang {{lang}}
 
+# Build the rlt-spell artifact (resources/<lang>/spell.rkyv; en or de; needs the coverage runtime)
+build-spell lang="de":
+    cargo run --release -p xtask -- build-spell --lang {{lang}}
+
 # Score the example-corpus oracle for both backends (the on-thesis gate; needs built artifacts)
 oracle:
     cargo test -p rlt-cli --test oracle --release -- --ignored --nocapture --test-threads 1

@@ -35,6 +35,9 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # fuzz-seeds: cut small real artifacts (rkyv slices, morfologik keys) for the fuzz corpora.
 rkyv.workspace = true
 rlt-morfologik.workspace = true
+# build-spell: the spelling artifact, and the German synthesizer's verb forms it stores.
+rlt-spell.workspace = true
+regex.workspace = true
 unicode-properties = "0.1.4"
 sha2 = "0.11.0"
 # web-manifest: gzip the served artifacts (the browser decompresses via the native DecompressionStream).

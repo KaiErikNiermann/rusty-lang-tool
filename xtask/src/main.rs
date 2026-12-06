@@ -21,6 +21,7 @@ mod bench;
 mod chunker;
 mod coverage;
 mod fuzz_seeds;
+mod spell;
 
 use std::path::Path;
 use std::process::Command;
@@ -143,6 +144,17 @@ enum Task {
         #[arg(long, default_value = "en")]
         lang: String,
         /// Directory with `opennlp-{tokenize,postag,chunk}-models-1.5.jar`.
+        #[arg(long)]
+        runtime: Option<std::path::PathBuf>,
+    },
+    /// Build the spelling artifact (`resources/<lang>/spell.rkyv`) for `rlt-spell`: LT's speller
+    /// resources for `--lang` (`en` for en-US, `de` for de-DE), copied out of the LT jars of the
+    /// Maven runtime the coverage probe uses, plus the German verb forms the word lists expand.
+    BuildSpell {
+        /// Language ISO code: `en` or `de`.
+        #[arg(long)]
+        lang: String,
+        /// A directory holding the LT runtime jars (default: the one `coverage` resolves).
         #[arg(long)]
         runtime: Option<std::path::PathBuf>,
     },
@@ -322,6 +334,9 @@ fn main() -> Result<()> {
         Task::BuildSynth { lang } => build_synth(lang_cfg(&lang)?),
         Task::BuildChunker { lang, runtime } => {
             chunker::build(lang_cfg(&lang)?, &lt_version(), runtime)
+        }
+        Task::BuildSpell { lang, runtime } => {
+            spell::build(&lang, runtime.as_deref(), &lt_version()).map(drop)
         }
         Task::BuildLang { lang } => {
             let cfg = lang_cfg(&lang)?;
