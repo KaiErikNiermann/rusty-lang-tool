@@ -2149,12 +2149,22 @@ pub struct Disambiguator {
 /// A disambiguation rule compiled for matching: pattern elements, the marked element range (the
 /// tokens the action mutates), the antipatterns that suppress it, and the action.
 struct CompiledDisambig {
+    /// The LT rule id, for tracing.
+    id: String,
     elements: Vec<Elem>,
     /// Words a text needs for the rule to match ([`CompiledRule::required_words`]). Actions change
     /// only tags and lemmas, never a token's text, so this holds throughout disambiguation.
     required: Vec<Vec<String>>,
     marker: Option<(usize, usize)>,
+    /// The antipatterns, those without `chunk`/`chunk_re` constraints first.
     antipatterns: Vec<Vec<Elem>>,
+    /// How many of `antipatterns` have no chunk constraint: the ones that apply to a sentence
+    /// without chunk tags.
+    chunk_free_antipatterns: usize,
+    /// The pattern has a `chunk`/`chunk_re` constraint, so the rule runs only on a sentence that
+    /// carries chunk tags. Without them it stays inert and its chunk-constrained antipatterns are
+    /// left out, rather than either running unconstrained.
+    needs_chunks: bool,
     action: CompiledAction,
 }
 
@@ -2206,15 +2216,25 @@ impl Disambiguator {
     /// rule sees earlier rules' edits — matching LanguageTool's pipeline.
     pub fn disambiguate(&self, tokens: &mut [Token]) {
         let words = TextWords::new(tokens);
-        for rule in self.rules.iter().filter(|r| words.allows(&r.required)) {
-            apply_disambig_rule(rule, tokens);
+        let chunked = tokens.first().is_some_and(|t| t.chunks.is_some());
+        for rule in self
+            .rules
+            .iter()
+            .filter(|r| (chunked || !r.needs_chunks) && words.allows(&r.required))
+        {
+            let antipatterns = if chunked {
+                &rule.antipatterns[..]
+            } else {
+                &rule.antipatterns[..rule.chunk_free_antipatterns]
+            };
+            apply_disambig_rule(rule, antipatterns, tokens);
         }
     }
 }
 
 /// Scan `tokens` for every (non-overlapping) match of `rule`, then apply its action to each match's
 /// marked tokens. Matches are collected before mutating so the scan can borrow `tokens` immutably.
-fn apply_disambig_rule(rule: &CompiledDisambig, tokens: &mut [Token]) {
+fn apply_disambig_rule(rule: &CompiledDisambig, antipatterns: &[Vec<Elem>], tokens: &mut [Token]) {
     let mut hits: Vec<(usize, usize)> = Vec::new();
     let mut scratch = MatchScratch::default();
     let mut ti = 0;
@@ -2222,7 +2242,7 @@ fn apply_disambig_rule(rule: &CompiledDisambig, tokens: &mut [Token]) {
         scratch.reset(&rule.elements, tokens, ti);
         match match_elements(&rule.elements, 0, tokens, ti, &mut scratch, None) {
             Some(end) if end > ti => {
-                if antipatterns_suppress(&rule.antipatterns, tokens, ti, end, None) {
+                if antipatterns_suppress(antipatterns, tokens, ti, end, None) {
                     ti += 1; // suppressed here — let a later, non-excluded position match
                 } else {
                     if let Some(range) = marker_token_range(rule.marker, &scratch.captures, ti, end)
@@ -2236,6 +2256,7 @@ fn apply_disambig_rule(rule: &CompiledDisambig, tokens: &mut [Token]) {
         }
     }
     for (start, end) in hits {
+        tracing::trace!(rule = %rule.id, start, end, "disambiguation rule applies");
         // LT's FILTER acts on the first marked token only (`fromPos`); the other actions on all.
         let end = if matches!(rule.action, CompiledAction::Filter { .. }) {
             start + 1
@@ -2317,17 +2338,36 @@ fn compile_disambig(r: &DisambigRule) -> Option<CompiledDisambig> {
     }
     // Drop (don't skip the rule for) any antipattern with an unmatchable construct — a missing
     // antipattern only costs precision, same policy as the grammar matcher.
-    let antipatterns = r
+    let (chunk_free, chunked): (Vec<_>, Vec<_>) = r
         .antipatterns
         .iter()
-        .filter_map(|ap| compile_elements(ap))
+        .filter_map(|ap| Some((uses_chunks(ap), compile_elements(ap)?)))
+        .partition(|(chunks, _)| !chunks);
+    let chunk_free_antipatterns = chunk_free.len();
+    let antipatterns = chunk_free
+        .into_iter()
+        .chain(chunked)
+        .map(|(_, ap)| ap)
         .collect();
     (!elements.is_empty()).then_some(CompiledDisambig {
+        id: r.id.clone(),
         required: CompiledRule::required_words(&elements),
         elements,
         marker,
         antipatterns,
+        chunk_free_antipatterns,
+        needs_chunks: uses_chunks(&r.pattern),
         action,
+    })
+}
+
+/// Whether any token of `pattern` has a `chunk`/`chunk_re` constraint.
+fn uses_chunks(pattern: &[Construct]) -> bool {
+    pattern.iter().any(|c| match c {
+        Construct::Token(t) => t.chunk.is_some(),
+        Construct::RefToken(r) => r.token.chunk.is_some(),
+        Construct::Or(ts) | Construct::And(ts) => ts.iter().any(|t| t.chunk.is_some()),
+        _ => false,
     })
 }
 
@@ -2458,6 +2498,67 @@ mod tests {
             !has_space_before(&adjacent, 2),
             "'No' is adjacent to '.' — no space"
         );
+    }
+
+    #[test]
+    fn chunk_constrained_disambiguation_runs_only_on_chunk_tagged_sentences() {
+        use rlt_ir::{ChunkPat, DisambigRule, TagAction};
+
+        let in_np = |word: &str| {
+            Construct::Token(TokenPat {
+                text: Some(word.to_owned()),
+                chunk: Some(Box::new(ChunkPat {
+                    tag: "I-NP.*".to_owned(),
+                    regexp: true,
+                })),
+                ..Default::default()
+            })
+        };
+        let remove = |tag: &str| TagAction::Remove {
+            postags: vec![tag.to_owned()],
+            lemmas: vec![],
+            postag_regexp: false,
+        };
+        let dis = Disambiguator::new(&[
+            // Pattern needs a chunk: inert without chunk tags.
+            DisambigRule {
+                id: "P".to_owned(),
+                pattern: vec![in_np("working")],
+                antipatterns: vec![],
+                action: remove("VBG"),
+            },
+            // Chunk-constrained antipattern: left out without chunk tags.
+            DisambigRule {
+                id: "A".to_owned(),
+                pattern: vec![lit("working")],
+                antipatterns: vec![vec![in_np("working")]],
+                action: remove("JJ"),
+            },
+        ]);
+        let sentence = |chunks: Option<&[&str]>| {
+            vec![
+                Token {
+                    chunks: chunks.map(|_| Vec::new()),
+                    ..Default::default()
+                },
+                Token {
+                    text: "working".to_owned(),
+                    tags: vec!["JJ".to_owned(), "VBG".to_owned()],
+                    chunks: chunks.map(|c| c.iter().map(|&t| t.to_owned()).collect()),
+                    ..Default::default()
+                },
+            ]
+        };
+        let tags = |mut s: Vec<Token>| {
+            dis.disambiguate(&mut s);
+            s.swap_remove(1).tags
+        };
+        // No chunker: P does not run, A runs without its antipattern.
+        assert_eq!(tags(sentence(None)), ["VBG"]);
+        // In a noun phrase: P removes VBG, A's antipattern suppresses it.
+        assert_eq!(tags(sentence(Some(&["I-NP-singular"]))), ["JJ"]);
+        // Outside one: P does not match, A runs.
+        assert_eq!(tags(sentence(Some(&["B-VP"]))), ["VBG"]);
     }
 
     #[test]

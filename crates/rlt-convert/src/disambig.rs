@@ -8,11 +8,14 @@
 //! for grammar rules.
 //!
 //! Constructs we can't faithfully run become [`TagAction::Unsupported`] (a `<match>` postag-synthesis,
-//! `<unify>`, `filterall`, `ignore_spelling`, or a `chunk_re` token needing a chunker we don't have):
+//! `<unify>`, `filterall`, `ignore_spelling`). `chunk`/`chunk_re` constraints are lowered; the
+//! disambiguator runs a rule that has them only on a sentence that carries chunk tags:
 //! the rule is kept and named, but inert — so coverage stays a computed number, not a silent drop.
 
 use anyhow::{Context, Result, anyhow};
-use rlt_ir::{Construct, DisambigRule, ExceptionPat, ExceptionScope, TagAction, TokenPat};
+use rlt_ir::{
+    ChunkPat, Construct, DisambigRule, ExceptionPat, ExceptionScope, TagAction, TokenPat,
+};
 use serde::Deserialize;
 
 use crate::expand_entities;
@@ -113,7 +116,7 @@ fn lower_rule(rule: &XRule, group_id: Option<&str>) -> DisambigRule {
 }
 
 /// Lower an ordered list of pattern items into constructs, returning `false` if any is unsupported
-/// (a `<match>`/`chunk_re` token, `<unify>`) — in which case the rule must not run.
+/// (a `<match>` token, `<unify>`) — in which case the rule must not run.
 fn lower_items(items: &[XPatItem], out: &mut Vec<Construct>, case_sensitive: bool) -> bool {
     for item in items {
         match item {
@@ -136,7 +139,7 @@ fn lower_items(items: &[XPatItem], out: &mut Vec<Construct>, case_sensitive: boo
                 Some(alts) => out.push(Construct::Or(alts)),
                 None => return false,
             },
-            // No chunker / unification support — the rule can't run faithfully.
+            // No unification support — the rule can't run faithfully.
             XPatItem::Unify(_) | XPatItem::Feature(_) => return false,
         }
     }
@@ -153,11 +156,10 @@ fn lower_group(g: &XGroup, case_sensitive: bool) -> Option<Vec<TokenPat>> {
     alts.filter(|a| !a.is_empty())
 }
 
-/// Lower a `<token>` to a [`TokenPat`], or `None` if it carries a `<match>` back-reference or a
-/// `chunk`/`chunk_re` constraint we can't evaluate. `pattern_case_sensitive` is the enclosing
-/// pattern's `case_sensitive`.
+/// Lower a `<token>` to a [`TokenPat`], or `None` if it carries a `<match>` back-reference.
+/// `pattern_case_sensitive` is the enclosing pattern's `case_sensitive`.
 fn lower_token(t: &XToken, pattern_case_sensitive: bool) -> Option<TokenPat> {
-    if !t.r#match.is_empty() || t.chunk_re.is_some() || t.chunk.is_some() {
+    if !t.r#match.is_empty() {
         return None;
     }
     let mut token = TokenPat {
@@ -174,7 +176,12 @@ fn lower_token(t: &XToken, pattern_case_sensitive: bool) -> Option<TokenPat> {
         case_sensitive: false, // resolved below
         space_before: space_before(t.spacebefore.as_deref()),
         exceptions: t.exception.iter().map(lower_exception).collect(),
-        chunk: None,
+        chunk: t
+            .chunk
+            .clone()
+            .map(|tag| (tag, false))
+            .or_else(|| t.chunk_re.clone().map(|tag| (tag, true)))
+            .map(|(tag, regexp)| Box::new(ChunkPat { tag, regexp })),
     };
     let explicit = |v: Option<&str>| v.map(|v| is_yes(Some(v)));
     let exceptions_explicit: Vec<Option<bool>> = t
@@ -418,6 +425,36 @@ struct XWd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `chunk` and `chunk_re` are lowered on plain tokens and inside `<and>` (E_NP_VBP, en).
+    #[test]
+    fn chunk_constraints_are_lowered() {
+        let xml = "<rules><rule id=\"X\"><pattern>\
+                   <and><token chunk=\"E-NP-plural\"/><token postag=\"NNS\"/></and>\
+                   <marker><token chunk_re=\"B-VP|I-VP\"/></marker></pattern>\
+                   <disambig postag=\"VBP\"/></rule></rules>";
+        let parsed: XRules = quick_xml::de::from_str(xml).expect("parse");
+        let rule = lower_rule(&parsed.rule[0], None);
+        let chunks: Vec<Option<(String, bool)>> = rule
+            .pattern
+            .iter()
+            .flat_map(|c| match c {
+                Construct::Token(t) => vec![t],
+                Construct::And(ts) => ts.iter().collect(),
+                _ => vec![],
+            })
+            .map(|t| t.chunk.as_ref().map(|c| (c.tag.clone(), c.regexp)))
+            .collect();
+        assert_eq!(
+            chunks,
+            [
+                Some(("E-NP-plural".to_owned(), false)),
+                None,
+                Some(("B-VP|I-VP".to_owned(), true)),
+            ]
+        );
+        assert!(!matches!(rule.action, TagAction::Unsupported));
+    }
 
     /// Regression: `<pattern case_sensitive="yes">` in disambiguation.xml must make its tokens
     /// case-sensitive (98 such patterns in en, 284 in de) — else uppercase regexes mis-tag.
