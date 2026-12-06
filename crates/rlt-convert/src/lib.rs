@@ -783,27 +783,41 @@ fn lower_suggestion(s: &rules::SuggestionElementType, rule_suppress: bool) -> Su
             _ => None,
         };
         let case = map_case(m.case_conversion.as_ref());
-        parts.push(match &m.postag {
-            Some(postag) => SugPart::Synth {
+        let following = matches!(m.include_skipped, pattern::IncludeSelectorType::Following);
+        if following {
+            parts.push(SugPart::Skipped {
                 no: m.no,
-                case,
-                transform,
-                postag: postag.clone(),
-                postag_regexp: is_yes(&m.postag_regexp),
-                postag_replace: m.postag_replace.clone(),
-                lemma: m
-                    .text
-                    .as_ref()
-                    .map(|t| t.0.trim().to_owned())
-                    .filter(|l| !l.is_empty()),
-                suppress_misspelled: suppress,
-            },
-            None => SugPart::Token {
-                no: m.no,
-                case,
-                transform,
-            },
-        });
+                following,
+            });
+        } else {
+            parts.push(match &m.postag {
+                Some(postag) => SugPart::Synth {
+                    no: m.no,
+                    case,
+                    transform,
+                    postag: postag.clone(),
+                    postag_regexp: is_yes(&m.postag_regexp),
+                    postag_replace: m.postag_replace.clone(),
+                    lemma: m
+                        .text
+                        .as_ref()
+                        .map(|t| t.0.trim().to_owned())
+                        .filter(|l| !l.is_empty()),
+                    suppress_misspelled: suppress,
+                },
+                None => SugPart::Token {
+                    no: m.no,
+                    case,
+                    transform,
+                },
+            });
+            if matches!(m.include_skipped, pattern::IncludeSelectorType::All) {
+                parts.push(SugPart::Skipped {
+                    no: m.no,
+                    following,
+                });
+            }
+        }
         if let Some(after) = &item.match_.text_after {
             push_text(&mut parts, &after.0);
         }

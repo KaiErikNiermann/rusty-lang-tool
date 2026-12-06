@@ -471,6 +471,11 @@ enum CompiledPart {
         case: Case,
         synth: CompiledSynth,
     },
+    /// The tokens the Nth element skipped past (see [`SugPart::Skipped`]).
+    Skipped {
+        no: usize,
+        following: bool,
+    },
 }
 
 impl CompiledRule {
@@ -813,6 +818,10 @@ fn compile_suggestion(s: &IrSuggestion, synthesis: bool) -> Option<CompiledSugge
                     parts.push(compile_token_part(*no, *case, transform.as_ref())?);
                 }
             }
+            SugPart::Skipped { no, following } => parts.push(CompiledPart::Skipped {
+                no: *no,
+                following: *following,
+            }),
             _ => return None,
         }
     }
@@ -980,6 +989,8 @@ fn render_regexp_suggestion(sug: &CompiledSuggestion, caps: &Groups<'_>) -> Opti
             }
             // Never compiled for a rule matched over text (compiled without synthesis).
             CompiledPart::Synth { .. } => return None,
+            // A regex match has no pattern elements, so nothing was skipped.
+            CompiledPart::Skipped { .. } => {}
         }
     }
     Some(out)
@@ -1968,7 +1979,11 @@ fn render_suggestion(
             CompiledPart::Token { no, .. } | CompiledPart::Synth { no, .. }
                 if is_unmatched_optional(*no, captures) =>
             {
-                skip_leading_space = drop_extra_space(&mut out, sug.parts.get(i + 1));
+                // The element's own skipped tokens (`include_skipped`) render nothing either.
+                let next = sug.parts[i + 1..]
+                    .iter()
+                    .find(|p| !matches!(p, CompiledPart::Skipped { no: n, .. } if n == no));
+                skip_leading_space = drop_extra_space(&mut out, next);
             }
             CompiledPart::Token { no, case, regex } => {
                 let Some(surface) = captured_surface(*no, text, tokens, captures) else {
@@ -2001,7 +2016,46 @@ fn render_suggestion(
                     .flat_map(|prefix| forms.iter().map(move |f| format!("{prefix}{f}")))
                     .collect();
             }
+            CompiledPart::Skipped { no, following } => {
+                let skipped = skipped_surface(*no, *following, text, tokens, captures);
+                for o in &mut out {
+                    o.push_str(&skipped);
+                }
+            }
         }
+    }
+    out
+}
+
+/// The tokens between the `no`-th element's match and the next element that matched, as LT's
+/// `MatchState.setToken` joins them (`MatchState.java:92-103`, v6.8): each token's text, after a
+/// space where whitespace precedes it, except before the first one when `following`. Empty when
+/// the element matched nothing, skipped nothing, or no later element matched.
+fn skipped_surface(
+    no: usize,
+    following: bool,
+    text: &str,
+    tokens: &[Token],
+    captures: &[Option<(usize, usize)>],
+) -> String {
+    let Some(i) = capture_index(no, captures) else {
+        return String::new();
+    };
+    let (Some((_, end)), Some((next, _))) = (
+        captures[i],
+        captures[i + 1..].iter().flatten().next().copied(),
+    ) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for k in end..next {
+        let gap = text
+            .get(tokens[k - 1].span.end..tokens[k].span.start)
+            .unwrap_or_default();
+        if gap.chars().any(char::is_whitespace) && !(following && k == end) {
+            out.push(' ');
+        }
+        out.push_str(&tokens[k].text);
     }
     out
 }
@@ -3848,6 +3902,114 @@ mod tests {
         matcher
             .grammar_diagnostics(words, &analyze(words, &tagged))
             .len()
+    }
+
+    #[test]
+    fn include_skipped_appends_the_tokens_an_element_skipped_past() {
+        // <token skip="-1">hoffe</token><token>geht</token> with
+        // <match no="1" include_skipped="all"/> <match no="2"/> (and "following" for the second).
+        let skipping = Construct::Token(TokenPat {
+            text: Some("hoffe".to_owned()),
+            skip: Some(-1),
+            ..Default::default()
+        });
+        let token = |no| SugPart::Token {
+            no,
+            case: Case::Keep,
+            transform: None,
+        };
+        let skipped = |following| SugPart::Skipped { no: 1, following };
+        let space = || SugPart::Text(" ".to_owned());
+        let mut rule = ref_rule(vec![skipping, lit("geht")], vec![]);
+        rule.suggestions = vec![
+            IrSuggestion {
+                parts: vec![token(1), skipped(false), space(), token(2)],
+            },
+            IrSuggestion {
+                parts: vec![skipped(true), space(), token(2)],
+            },
+        ];
+        let matcher = IrMatcher::new(&[rule]);
+        let render = |words: &str| -> Vec<String> {
+            let tagged: Vec<(&str, &[&str], &[&str])> =
+                words.split(' ').map(|w| (w, &[][..], &[][..])).collect();
+            matcher
+                .grammar_diagnostics(words, &analyze(words, &tagged))
+                .into_iter()
+                .flat_map(|d| d.suggestions)
+                .map(|s| s.replacement)
+                .collect()
+        };
+        assert_eq!(
+            render("ich hoffe Ihnen sehr geht"),
+            ["hoffe Ihnen sehr geht", "Ihnen sehr geht"]
+        );
+        // Nothing skipped: "all" adds nothing, "following" leaves the match itself out.
+        assert_eq!(render("ich hoffe geht"), ["hoffe geht", " geht"]);
+    }
+
+    #[test]
+    fn an_unmatched_optional_with_include_skipped_still_takes_one_space_with_it() {
+        // APPLY_TO (en grammar.xml): `\1 for <match no='3' include_skipped='all'/>
+        // <match no='4' include_skipped='all'/> \5`, where elements 3 and 4 are optional.
+        let optional = |word: &str| {
+            Construct::Token(TokenPat {
+                text: Some(word.to_owned()),
+                min: Some(0),
+                ..Default::default()
+            })
+        };
+        let token = |no| SugPart::Token {
+            no,
+            case: Case::Keep,
+            transform: None,
+        };
+        let text = |t: &str| SugPart::Text(t.to_owned());
+        let mut rule = ref_rule(
+            vec![
+                lit("apply"),
+                lit("to"),
+                optional("the"),
+                optional("more"),
+                lit("welfare"),
+            ],
+            vec![],
+        );
+        rule.suggestions = vec![IrSuggestion {
+            parts: vec![
+                token(1),
+                text(" for "),
+                token(3),
+                SugPart::Skipped {
+                    no: 3,
+                    following: false,
+                },
+                text(" "),
+                token(4),
+                SugPart::Skipped {
+                    no: 4,
+                    following: false,
+                },
+                text(" "),
+                token(5),
+            ],
+        }];
+        let matcher = IrMatcher::new(&[rule]);
+        let render = |words: &str| -> Vec<String> {
+            let tagged: Vec<(&str, &[&str], &[&str])> =
+                words.split(' ').map(|w| (w, &[][..], &[][..])).collect();
+            matcher
+                .grammar_diagnostics(words, &analyze(words, &tagged))
+                .into_iter()
+                .flat_map(|d| d.suggestions)
+                .map(|s| s.replacement)
+                .collect()
+        };
+        assert_eq!(render("you apply to welfare"), ["apply for welfare"]);
+        assert_eq!(
+            render("you apply to more welfare"),
+            ["apply for more welfare"]
+        );
     }
 
     #[test]

@@ -105,6 +105,18 @@ pub enum SugPart {
         /// which synthesis finds nothing is dropped rather than shown as `(word)`.
         suppress_misspelled: bool,
     },
+    /// The tokens the Nth pattern element skipped past (`skip`) before the next element matched,
+    /// each after a space where it has whitespace before it: what `include_skipped` on a
+    /// `<match no="N">` appends to that match's forms (LT v6.8 `MatchState.java:92-103` and
+    /// 294-305). `include_skipped="all"` is the match followed by this part;
+    /// `include_skipped="following"` is this part alone, without the space before its first token
+    /// (`MatchState.java:89-91` empties the match itself).
+    Skipped {
+        /// 1-based index into the pattern's tokens.
+        no: usize,
+        /// `include_skipped="following"`: no space before the first skipped token.
+        following: bool,
+    },
 }
 
 /// Case transform applied when rendering a [`SugPart::Token`] (LT `case_conversion`).
