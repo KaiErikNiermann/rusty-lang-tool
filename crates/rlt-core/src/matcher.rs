@@ -25,6 +25,7 @@ use rlt_ir::{
 
 use crate::clock::Clock;
 use crate::date_filter::{CompiledFilter, Matched, Rewrite, Verdict};
+use crate::disambig_filter::{DisambigFilter, FilterLexicons};
 use crate::lookaround::{Groups, TextRegex};
 use crate::synth::CompiledSynth;
 use crate::{
@@ -1269,6 +1270,11 @@ fn compile_constraint(
 }
 
 /// Compile a whole-token-anchored regex (optionally case-insensitive). `None` on regex error.
+/// A Java regex that must match a whole string (`String.matches`), case-sensitive.
+pub(crate) fn anchored_regex(pattern: &str) -> Option<Arc<Regex>> {
+    anchored(pattern, false)
+}
+
 fn anchored(pattern: &str, case_insensitive: bool) -> Option<Arc<Regex>> {
     let prefix = if case_insensitive { "(?i)" } else { "" };
     let pattern = crate::java_regex::translate(pattern);
@@ -2163,6 +2169,8 @@ fn apply_case(s: &str, case: Case, sample: &str) -> String {
 /// exact pattern-matching engine the grammar matcher uses.
 pub struct Disambiguator {
     rules: Vec<CompiledDisambig>,
+    /// The taggers the rules' filters tag single words with.
+    lexicons: FilterLexicons,
 }
 
 /// A disambiguation rule compiled for matching: pattern elements, the marked element range (the
@@ -2184,6 +2192,8 @@ struct CompiledDisambig {
     /// carries chunk tags. Without them it stays inert and its chunk-constrained antipatterns are
     /// left out, rather than either running unconstrained.
     needs_chunks: bool,
+    /// The rule's `<filter>`, which may reject a match.
+    filter: Option<DisambigFilter>,
     action: CompiledAction,
 }
 
@@ -2214,7 +2224,28 @@ impl Disambiguator {
             rules: crate::regex_cache::scoped(|| {
                 rules.iter().filter_map(compile_disambig).collect()
             }),
+            lexicons: FilterLexicons::default(),
         }
+    }
+
+    /// Give the rules' filters the language's own tagger (`PartialPosTagFilter`), as single-word
+    /// lookups. Without it those rules never apply.
+    pub fn set_lexicon(&mut self, own: Arc<dyn Lexicon>) {
+        self.lexicons.own = Some(own);
+    }
+
+    /// Whether some rule's filter needs LT's en-US tagger ([`set_english_lexicon`](Self::set_english_lexicon)).
+    #[must_use]
+    pub fn needs_english(&self) -> bool {
+        self.rules
+            .iter()
+            .any(|r| matches!(r.filter, Some(DisambigFilter::IsEnglishWord { .. })))
+    }
+
+    /// Give the rules' filters LT's en-US tagger (`IsEnglishWordFilter`, used by de, fr and es).
+    /// Without it those rules never apply, as in LT without English.
+    pub fn set_english_lexicon(&mut self, english: Arc<dyn Lexicon>) {
+        self.lexicons.english = Some(english);
     }
 
     /// Compile from the rkyv artifact produced by the converter.
@@ -2246,14 +2277,19 @@ impl Disambiguator {
             } else {
                 &rule.antipatterns[..rule.chunk_free_antipatterns]
             };
-            apply_disambig_rule(rule, antipatterns, tokens);
+            apply_disambig_rule(rule, antipatterns, &self.lexicons, tokens);
         }
     }
 }
 
 /// Scan `tokens` for every (non-overlapping) match of `rule`, then apply its action to each match's
 /// marked tokens. Matches are collected before mutating so the scan can borrow `tokens` immutably.
-fn apply_disambig_rule(rule: &CompiledDisambig, antipatterns: &[Vec<Elem>], tokens: &mut [Token]) {
+fn apply_disambig_rule(
+    rule: &CompiledDisambig,
+    antipatterns: &[Vec<Elem>],
+    lexicons: &FilterLexicons,
+    tokens: &mut [Token],
+) {
     let mut hits: Vec<(usize, usize)> = Vec::new();
     let mut scratch = MatchScratch::default();
     let mut ti = 0;
@@ -2261,7 +2297,13 @@ fn apply_disambig_rule(rule: &CompiledDisambig, antipatterns: &[Vec<Elem>], toke
         scratch.reset(&rule.elements, tokens, ti);
         match match_elements(&rule.elements, 0, tokens, ti, &mut scratch, None) {
             Some(end) if end > ti => {
-                if antipatterns_suppress(antipatterns, tokens, ti, end, None) {
+                let rejected = || {
+                    rule.filter.as_ref().is_some_and(|f| {
+                        let texts = |i: usize| tokens.get(i).map(|t| t.text.clone());
+                        !f.accepts(&texts, ti, &last_tokens(&scratch.captures), lexicons)
+                    })
+                };
+                if antipatterns_suppress(antipatterns, tokens, ti, end, None) || rejected() {
                     ti += 1; // suppressed here — let a later, non-excluded position match
                 } else {
                     if let Some(range) = marker_token_range(rule.marker, &scratch.captures, ti, end)
@@ -2342,6 +2384,7 @@ fn apply_action(action: &CompiledAction, token: &mut Token) {
 /// contains an unmatchable construct.
 fn compile_disambig(r: &DisambigRule) -> Option<CompiledDisambig> {
     let action = compile_action(&r.action)?;
+    let mut filter = None;
     let mut elements = Vec::new();
     let mut marker_start = None;
     let mut marker = None;
@@ -2351,6 +2394,10 @@ fn compile_disambig(r: &DisambigRule) -> Option<CompiledDisambig> {
             Construct::MarkerEnd => marker = marker_start.map(|s| (s, elements.len())),
             Construct::Token(_) | Construct::RefToken(_) | Construct::Or(_) | Construct::And(_) => {
                 elements.push(compile_construct(c)?);
+            }
+            // A filter not ported leaves the rule inert rather than applying it unfiltered.
+            Construct::Opaque { class, args } => {
+                filter = Some(DisambigFilter::compile(class, args)?);
             }
             _ => return None,
         }
@@ -2376,6 +2423,7 @@ fn compile_disambig(r: &DisambigRule) -> Option<CompiledDisambig> {
         antipatterns,
         chunk_free_antipatterns,
         needs_chunks: uses_chunks(&r.pattern),
+        filter,
         action,
     })
 }

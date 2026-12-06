@@ -109,11 +109,33 @@ impl NativeEngine {
         self
     }
 
-    /// Attach a disambiguation pass (run after tagging, before the result is returned).
+    /// Attach a disambiguation pass (run after tagging, before the result is returned). Its rules'
+    /// filters tag single words with this engine's tagger.
     #[must_use]
-    pub fn with_disambiguator(mut self, disambiguator: Disambiguator) -> Self {
+    pub fn with_disambiguator(mut self, mut disambiguator: Disambiguator) -> Self {
+        disambiguator.set_lexicon(Arc::new(self.lexicon(None, None)));
         self.disambiguator = Some(disambiguator);
         self
+    }
+
+    /// Give the disambiguation rules' `IsEnglishWordFilter` LT's en-US tagger (see
+    /// [`english_lexicon`]); without it those rules (de, fr, es) never apply. Does nothing without
+    /// a disambiguator.
+    #[must_use]
+    pub fn with_english_lexicon(mut self, english: Arc<dyn rlt_core::Lexicon>) -> Self {
+        if let Some(d) = &mut self.disambiguator {
+            d.set_english_lexicon(english);
+        }
+        self
+    }
+
+    /// Whether the attached disambiguation rules need LT's en-US tagger
+    /// ([`with_english_lexicon`](Self::with_english_lexicon)).
+    #[must_use]
+    pub fn needs_english(&self) -> bool {
+        self.disambiguator
+            .as_ref()
+            .is_some_and(Disambiguator::needs_english)
     }
 
     /// Attach LanguageTool's chunker, which gives tokens the chunk tags `chunk`/`chunk_re`
@@ -227,10 +249,25 @@ impl NativeEngine {
             &std::fs::read(tagger)?,
         )?;
         if let Some(path) = disambig {
-            engine.disambiguator = Some(
+            engine = engine.with_disambiguator(
                 Disambiguator::from_rkyv_bytes(&std::fs::read(path)?)
                     .map_err(|e| NativeError::Disambig(e.to_string()))?,
             );
+            if engine.needs_english() {
+                let en = rlt_lang::config("en").ok_or_else(|| {
+                    NativeError::Disambig("no English language config".to_owned())
+                })?;
+                let path = en.tagger_path();
+                // Without the English tagger the rules that need it stay inert, as in LT without
+                // English (`IsEnglishWordFilter.java:55`).
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        engine = engine.with_english_lexicon(Arc::new(english_lexicon(&bytes)?));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
         if let Some(path) = chunker {
             engine.chunker = Some(Arc::new(EnglishChunker::from_bytes(&std::fs::read(path)?)?));
@@ -347,6 +384,31 @@ impl Segmenter {
     pub fn sentence_ranges(&self, text: &str) -> Vec<Range<usize>> {
         self.rules.split_ranges(text)
     }
+}
+
+/// LT's en-US tagger as single-word lookups, from the English tagger artifact (`tagger.rkyv`), for
+/// the disambiguation filter `IsEnglishWordFilter` of other languages.
+///
+/// # Errors
+/// Returns [`NativeError`] if the artifact is malformed.
+pub fn english_lexicon(tagger: &[u8]) -> Result<NativeLexicon, NativeError> {
+    let en = rlt_lang::config("en")
+        .ok_or_else(|| NativeError::Disambig("no English language config".to_owned()))?;
+    Ok(NativeLexicon::new(
+        WordAnalyzer {
+            tagger: Arc::new(Tagger::from_bytes(tagger)?),
+            word_tagger: en.word_tagger,
+            compounds: en.compounds.as_ref(),
+            normalization: en.normalization,
+        },
+        words::LexiconParts {
+            word_tokenizer: en.word_tokenizer,
+            elision: en.elision,
+            first_word_lowercase: en.sentence_start_lowercase,
+            pos_dict: None,
+            spelling: None,
+        },
+    ))
 }
 
 /// Add the tokenizer-level **structural** tags LanguageTool's tagger assigns by token *shape* — the

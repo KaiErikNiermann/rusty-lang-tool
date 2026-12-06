@@ -89,6 +89,14 @@ fn lower_rule(rule: &XRule, group_id: Option<&str>) -> DisambigRule {
         Some(p) => lower_items(&p.items, &mut pattern, is_yes(p.case_sensitive.as_deref())),
         None => false,
     };
+    // The filter goes last, as in a grammar rule; the matcher applies the ones it ports and leaves a
+    // rule with any other inert.
+    if let Some(f) = &rule.filter {
+        pattern.push(Construct::Opaque {
+            class: f.class.clone(),
+            args: f.args.clone(),
+        });
+    }
     let action = if supported_pattern && !pattern.is_empty() {
         rule.disambig
             .as_ref()
@@ -297,7 +305,17 @@ struct XRule {
     pattern: Option<XPattern>,
     #[serde(default)]
     antipattern: Vec<XPattern>,
+    filter: Option<XFilter>,
     disambig: Option<XDisambig>,
+}
+
+/// A rule's `<filter class="…" args="…"/>`.
+#[derive(Debug, Deserialize)]
+struct XFilter {
+    #[serde(rename = "@class")]
+    class: String,
+    #[serde(rename = "@args", default)]
+    args: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -453,6 +471,24 @@ mod tests {
                 Some(("B-VP|I-VP".to_owned(), true)),
             ]
         );
+        assert!(!matches!(rule.action, TagAction::Unsupported));
+    }
+
+    /// A rule's `<filter>` is kept as the pattern's last construct (IGNORE_ENGLISH_WORDS2, de).
+    #[test]
+    fn filters_are_kept() {
+        let xml = "<rules><rule id=\"X\"><pattern><token postag=\"_english_ignore_\"/>\
+                   <marker><token regexp=\"yes\">[a-z]+</token></marker></pattern>\
+                   <filter class=\"org.languagetool.rules.IsEnglishWordFilter\" \
+                   args=\"formPositions:2\"/>\
+                   <disambig action=\"add\"><wd pos=\"_english_ignore_\"/></disambig></rule></rules>";
+        let parsed: XRules = quick_xml::de::from_str(xml).expect("parse");
+        let rule = lower_rule(&parsed.rule[0], None);
+        assert!(matches!(
+            rule.pattern.last(),
+            Some(Construct::Opaque { class, args })
+                if class == "org.languagetool.rules.IsEnglishWordFilter" && args == "formPositions:2"
+        ));
         assert!(!matches!(rule.action, TagAction::Unsupported));
     }
 
