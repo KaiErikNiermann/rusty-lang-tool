@@ -109,7 +109,7 @@ fn grammar_seeds(
             .cloned()
             .collect::<Vec<_>>()
             .join(" ");
-        let blob = to_bytes(&slice)?;
+        let blob = rlt_ir::serialize_rules(&slice)?.to_vec();
         if blob.len() <= MAX_SLICE {
             put("ir_rkyv", n.to_string(), &text, &blob)?;
         }
@@ -144,7 +144,12 @@ fn disambig_seeds(
             .map(|s| s.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        put("disambig_rkyv", n.to_string(), &text, &to_bytes(&slice)?)?;
+        put(
+            "disambig_rkyv",
+            n.to_string(),
+            &text,
+            &rlt_ir::serialize_disambig(&slice)?,
+        )?;
     }
     Ok(())
 }
@@ -327,17 +332,4 @@ fn strongest<'a>(rows: impl Iterator<Item = &'a (u32, u32, u32)>) -> Vec<(u32, u
     rows.sort_unstable_by_key(|r| std::cmp::Reverse(r.2));
     rows.truncate(COUNTS_PER_KIND);
     rows
-}
-
-fn to_bytes<T>(value: &T) -> Result<Vec<u8>>
-where
-    T: for<'a> rkyv::Serialize<
-            rkyv::api::high::HighSerializer<
-                rkyv::util::AlignedVec,
-                rkyv::ser::allocator::ArenaHandle<'a>,
-                rkyv::rancor::Error,
-            >,
-        >,
-{
-    Ok(rkyv::to_bytes::<rkyv::rancor::Error>(value)?.to_vec())
 }

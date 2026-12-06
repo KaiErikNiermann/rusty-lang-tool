@@ -63,14 +63,14 @@ pub fn convert_disambiguation(
     out: &std::path::Path,
 ) -> Result<DisambigReport> {
     let report = lower_disambiguation(disambig_path)?;
-    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&report.rules)
+    let bytes = rlt_ir::serialize_disambig(&report.rules)
         .map_err(|e| anyhow!("serializing disambiguation rules: {e}"))?;
     std::fs::write(out, &bytes).with_context(|| format!("writing {}", out.display()))?;
     Ok(report)
 }
 
 /// Lower one `<rule>` into a [`DisambigRule`]. The action is [`TagAction::Unsupported`] if the pattern
-/// uses a construct we can't run (a `<match>`/`chunk_re` token, `<unify>`) or the `<disambig>` action
+/// uses a construct we can't run (a `<match>` token, `<unify>`) or the `<disambig>` action
 /// isn't one we apply.
 fn lower_rule(rule: &XRule, group_id: Option<&str>) -> DisambigRule {
     let id = rule
