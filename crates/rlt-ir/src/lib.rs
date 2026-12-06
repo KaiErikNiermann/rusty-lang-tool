@@ -910,6 +910,9 @@ pub enum TagAction {
         /// Whether `postags` are regexes (`postag_regexp="yes"`).
         postag_regexp: bool,
     },
+    /// `action="immunize"`: mark the tokens so that no grammar-rule pattern token matches them and
+    /// the spelling check passes over them (LT's `DisambiguationPatternRuleReplacer`, `IMMUNIZE`).
+    Immunize,
     /// `action="unify"/"filterall"/"ignore_spelling"`, `<match>` postag synthesis, or a `chunk_re`
     /// token (no chunker) — recognized but not applied. The rule is kept (named) but inert.
     Unsupported,

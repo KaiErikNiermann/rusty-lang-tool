@@ -200,6 +200,10 @@ pub struct Token {
     /// Chunk tags (`B-NP-singular`, `I-VP`, …), or `None` when no chunker ran, in which case a
     /// pattern's `chunk`/`chunk_re` constraint is not checked.
     pub chunks: Option<Vec<String>>,
+    /// Set by a disambiguation rule with `action="immunize"` (LT's
+    /// `AnalyzedTokenReadings.immunize`): no grammar-rule pattern token matches it, and the spelling
+    /// check and the compound rule pass over it.
+    pub immunized: bool,
 }
 
 /// The result of running an [`Engine`] over a piece of text: the token graph downstream layers walk.

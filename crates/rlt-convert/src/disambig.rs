@@ -266,6 +266,7 @@ fn lower_action(d: &XDisambig) -> TagAction {
             postags,
             postag_regexp: true,
         },
+        "immunize" => TagAction::Immunize,
         _ => TagAction::Unsupported, // filterall, unify, ignore_spelling
     }
 }

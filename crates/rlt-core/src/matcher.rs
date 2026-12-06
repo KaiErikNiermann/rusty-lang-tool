@@ -222,8 +222,12 @@ impl IrMatcher {
             .map(|t| crate::fold_case(&t.text).collect())
             .collect();
         // Reused across every (start, rule) pair so the capture slots and failure marks are not
-        // reallocated for each of the thousands of rule attempts per token.
-        let mut scratch = MatchScratch::default();
+        // reallocated for each of the thousands of rule attempts per token. Grammar rules do not
+        // match immunized tokens.
+        let mut scratch = MatchScratch {
+            skip_immunized: true,
+            ..MatchScratch::default()
+        };
         // Per start position, each first-element test's outcome: 0 not run yet, 1 holds, 2 fails.
         let mut first_ok = vec![0u8; self.first_reps.len()];
         // A rule can only match a sentence that contains every word it requires, so it is tried
@@ -1501,6 +1505,10 @@ fn eq(a: &str, b: &str, case_sensitive: bool) -> bool {
 #[derive(Default)]
 struct MatchScratch {
     captures: Vec<Option<(usize, usize)>>,
+    /// No element matches a token with [`Token::immunized`] set: true for grammar rules, whose
+    /// matcher checks this (`PatternRuleMatcher.testAllReadings`, LT v6.8, line 110); false for
+    /// disambiguation rules and anti-patterns, whose matcher does not.
+    skip_immunized: bool,
     /// `failed[(ei * width + (ti - start)) * first_dim + first_slot] == stamp` marks a known
     /// failure for this attempt.
     failed: Vec<u32>,
@@ -1631,7 +1639,12 @@ fn match_elements(
         elem.min
     };
     for count in min..=max {
-        if count > 0 && !(ti..ti + count).all(|k| elem.matcher.matches(tokens, k, &ctx)) {
+        if count > 0
+            && !(ti..ti + count).all(|k| {
+                !(scratch.skip_immunized && tokens[k].immunized)
+                    && elem.matcher.matches(tokens, k, &ctx)
+            })
+        {
             break; // contiguous run broken — larger counts cannot match either
         }
         if count > 0
@@ -2250,7 +2263,8 @@ struct CompiledDisambig {
     action: CompiledAction,
 }
 
-/// A compiled [`TagAction`]: postag/lemma edits applied to a matched token's flattened tag/lemma lists.
+/// A compiled [`TagAction`]: postag/lemma edits applied to a matched token's flattened tag/lemma
+/// lists, or its immunization.
 enum CompiledAction {
     Replace {
         postags: Vec<String>,
@@ -2267,6 +2281,8 @@ enum CompiledAction {
     Filter {
         tags: Vec<TagMatch>,
     },
+    /// Set [`Token::immunized`].
+    Immunize,
 }
 
 impl Disambiguator {
@@ -2424,6 +2440,7 @@ fn apply_action(action: &CompiledAction, token: &mut Token) {
                 token.lemmas.retain(|l| !lemmas.iter().any(|rm| rm == l));
             }
         }
+        CompiledAction::Immunize => token.immunized = true,
         CompiledAction::Filter { tags } => {
             // LT only filters when some reading matches; otherwise the token is left as it is.
             if token.tags.iter().any(|t| tags.iter().any(|m| m.matches(t))) {
@@ -2528,6 +2545,7 @@ fn compile_action(a: &TagAction) -> Option<CompiledAction> {
         } => CompiledAction::Filter {
             tags: tag_matches(postags, *postag_regexp)?,
         },
+        TagAction::Immunize => CompiledAction::Immunize,
         _ => return None, // TagAction::Unsupported (and any future variant)
     })
 }
@@ -2556,6 +2574,7 @@ mod tests {
                 tags: tags.iter().map(|s| (*s).to_owned()).collect(),
                 lemmas: lemmas.iter().map(|s| (*s).to_owned()).collect(),
                 chunks: None,
+                immunized: false,
             });
         }
         Analysis { tokens }
@@ -2603,6 +2622,7 @@ mod tests {
             tags: Vec::new(),
             lemmas: Vec::new(),
             chunks: None,
+            immunized: false,
         };
         // "pan. No": pan[0,3] .[3,4] No[5,7] — a space precedes "No".
         let spaced = [tok(0, 3), tok(3, 4), tok(5, 7)];
@@ -2679,6 +2699,51 @@ mod tests {
         assert_eq!(tags(sentence(Some(&["I-NP-singular"]))), ["JJ"]);
         // Outside one: P does not match, A runs.
         assert_eq!(tags(sentence(Some(&["B-VP"]))), ["VBG"]);
+    }
+
+    #[test]
+    fn immunized_tokens_match_no_grammar_rule_but_later_disambiguation_rules() {
+        use rlt_ir::{DisambigRule, TagAction};
+
+        // de disambiguation.xml EARL_GREY immunizes "Earl Grey"; a later rule still sees the
+        // tokens (DisambiguationPatternRuleReplacer has no immunization check), grammar rules do
+        // not (PatternRuleMatcher.testAllReadings, LT v6.8, line 110).
+        let dis = Disambiguator::new(&[
+            DisambigRule {
+                id: "EARL_GREY".to_owned(),
+                pattern: vec![lit("Earl"), lit("Grey")],
+                antipatterns: vec![],
+                action: TagAction::Immunize,
+            },
+            DisambigRule {
+                id: "LATER".to_owned(),
+                pattern: vec![lit("Grey")],
+                antipatterns: vec![],
+                action: TagAction::Add {
+                    postags: vec!["X".to_owned()],
+                    lemmas: vec![],
+                },
+            },
+        ]);
+        let matcher = IrMatcher::new(&[
+            rule_of("GREY", vec![lit("Grey")]),
+            rule_of("TEA", vec![lit("Tea")]),
+        ]);
+        let text = "Earl Grey Tea";
+        let mut analysis = plain(text);
+        let codes = |a: &Analysis| -> Vec<String> {
+            matcher
+                .grammar_diagnostics(text, a)
+                .into_iter()
+                .map(|d| d.code)
+                .collect()
+        };
+        assert_eq!(codes(&analysis), ["GREY", "TEA"]);
+        dis.disambiguate(&mut analysis.tokens);
+        let flags: Vec<bool> = analysis.tokens.iter().map(|t| t.immunized).collect();
+        assert_eq!(flags, [true, true, false]);
+        assert_eq!(analysis.tokens[1].tags, ["X"]);
+        assert_eq!(codes(&analysis), ["TEA"]);
     }
 
     #[test]
@@ -3782,6 +3847,7 @@ mod tests {
             tags: vec![],
             lemmas: vec![],
             chunks: None,
+            immunized: false,
         };
         let sentence_start = |at: usize| Token {
             tags: vec!["SENT_START".to_owned()],
@@ -4565,6 +4631,7 @@ mod tests {
                     tags: vec![],
                     lemmas: vec![],
                     chunks: None,
+                    immunized: false,
                 }
             })
             .collect();

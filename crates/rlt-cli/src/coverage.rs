@@ -340,6 +340,7 @@ pub fn lt_analysis(text: &str, lt: &LtSentence, oov_tag: &str) -> Analysis {
                 tags,
                 lemmas,
                 chunks: Some(t.chunks.clone()),
+                immunized: false,
             }
         })
         .collect();
@@ -673,6 +674,7 @@ mod tests {
                             tags: vec!["X".to_owned()],
                             lemmas: vec![],
                             chunks: None,
+                            immunized: false,
                         });
                         start = None;
                     }

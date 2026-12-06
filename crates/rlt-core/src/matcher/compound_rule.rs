@@ -7,8 +7,8 @@
 //! `StringTools.toId` (`.../tools/StringTools.java:713-728`). The language's settings and
 //! anti-patterns come from its `GermanCompoundRule` / `CompoundRule` class, by way of the caller.
 //!
-//! Tokens immunized by the language's disambiguation rules (`action="immunize"`) are not seen
-//! here: the disambiguator does not apply that action.
+//! Tokens immunized by the language's disambiguation rules (`action="immunize"`) are passed over
+//! like the ones its anti-patterns immunize.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -259,7 +259,10 @@ impl CompoundRule {
                 push_bounded(&mut queue, token);
                 continue;
             }
-            if immune.get(i).copied().unwrap_or(false) {
+            // Line 127: tokens a disambiguation rule or one of the rule's anti-patterns immunized.
+            if immune.get(i).copied().unwrap_or(false)
+                || sentence.get(i).is_some_and(|t| t.immunized)
+            {
                 continue;
             }
             if let Some(d) = self.check_queue(text, &queue, lexicon) {

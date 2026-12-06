@@ -174,6 +174,7 @@ impl Engine for VendoredEngine {
                     tags,
                     lemmas,
                     chunks: None,
+                    immunized: false,
                 });
             }
         }
