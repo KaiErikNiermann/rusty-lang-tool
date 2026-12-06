@@ -2352,6 +2352,7 @@ fn build_confusion_from_counts(
         Path::new(cfg.segment_srx_path()),
         &std::path::PathBuf::from(cfg.tagger_path()),
         None,
+        None,
     )
     .map_err(|e| anyhow::anyhow!("loading {} native engine: {e}", cfg.code))?;
     let out = cfg.confusion_path();

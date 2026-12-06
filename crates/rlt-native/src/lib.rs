@@ -27,9 +27,10 @@ pub use synth::{
 pub use tagger::{Tagger, TaggerError, WordData, build_artifact, build_from_triples};
 
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rlt_chunk::{EnglishChunker, LtToken};
 use rlt_core::string_tools as case;
 use rlt_core::{Analysis, Disambiguator, Engine, Span, Token, push_unique};
 use rlt_lang::{LangConfig, Normalization, TagSet, WordTagger, WordTokenizer};
@@ -48,6 +49,9 @@ pub enum NativeError {
     /// The disambiguation artifact could not be loaded.
     #[error("loading disambiguation rules: {0}")]
     Disambig(String),
+    /// The chunker artifact (`chunker.rkyv`) is malformed.
+    #[error("chunker: {0}")]
+    Chunker(#[from] rlt_chunk::ChunkError),
     /// The POS dictionary could not be read as a morfologik automaton.
     #[error("loading the POS dictionary: {0}")]
     PosDict(String),
@@ -64,6 +68,8 @@ pub struct NativeEngine {
     /// splitter ([`compound_splitter`](Self::compound_splitter)) and the [`lexicon`](Self::lexicon).
     words: WordAnalyzer,
     disambiguator: Option<Disambiguator>,
+    /// LanguageTool's chunker (English), run after tagging and before disambiguation.
+    chunker: Option<Arc<EnglishChunker>>,
     /// The structural tagset this language's grammar anchors on (Penn vs STTS).
     tagset: &'static TagSet,
     /// Elision clitics that split off a leading apostrophe-word (French/Italian); empty otherwise.
@@ -88,6 +94,7 @@ impl NativeEngine {
                 normalization: Normalization::None,
             },
             disambiguator: None,
+            chunker: None,
             tagset: &rlt_lang::EN.tagset,
             elision: &[],
             sentence_start_lowercase: false,
@@ -107,6 +114,25 @@ impl NativeEngine {
     pub fn with_disambiguator(mut self, disambiguator: Disambiguator) -> Self {
         self.disambiguator = Some(disambiguator);
         self
+    }
+
+    /// Attach LanguageTool's chunker, which gives tokens the chunk tags `chunk`/`chunk_re`
+    /// constraints read. Without one, tokens carry no chunk tags and those constraints go unchecked.
+    #[must_use]
+    pub fn with_chunker(mut self, chunker: Arc<EnglishChunker>) -> Self {
+        self.chunker = Some(chunker);
+        self
+    }
+
+    /// `cfg`'s chunker artifact (`resources/<code>/chunker.rkyv`, built by `cargo xtask
+    /// build-chunker`) when it exists; only English has one.
+    #[must_use]
+    pub fn default_chunker_path(cfg: &LangConfig) -> Option<PathBuf> {
+        Some(PathBuf::from(format!(
+            "{}/chunker.rkyv",
+            cfg.resource_dir()
+        )))
+        .filter(|p| p.exists())
     }
 
     /// The language's compound splitter over this engine's dictionary, for the synthesizer's compound
@@ -159,6 +185,7 @@ impl NativeEngine {
                 normalization: cfg.normalization,
             },
             disambiguator: None,
+            chunker: None,
             tagset: &cfg.tagset,
             elision: cfg.elision,
             sentence_start_lowercase: cfg.sentence_start_lowercase,
@@ -167,7 +194,9 @@ impl NativeEngine {
     }
 
     /// Load from files on disk — the native path. `disambig` (the `disambig.rkyv` artifact) is
-    /// optional; without it the engine emits raw, un-disambiguated lexicon tags.
+    /// optional; without it the engine emits raw, un-disambiguated lexicon tags. So is `chunker`
+    /// (`chunker.rkyv`, see [`default_chunker_path`](Self::default_chunker_path)); without it
+    /// tokens carry no chunk tags.
     ///
     /// # Errors
     /// Returns [`NativeError`] if a file is missing or an artifact is malformed.
@@ -176,6 +205,7 @@ impl NativeEngine {
         segment_srx: &Path,
         tagger: &Path,
         disambig: Option<&Path>,
+        chunker: Option<&Path>,
     ) -> Result<Self, NativeError> {
         let mut engine = Self::from_bytes(
             cfg,
@@ -188,11 +218,14 @@ impl NativeEngine {
                     .map_err(|e| NativeError::Disambig(e.to_string()))?,
             );
         }
+        if let Some(path) = chunker {
+            engine.chunker = Some(Arc::new(EnglishChunker::from_bytes(&std::fs::read(path)?)?));
+        }
         Ok(engine)
     }
 
     /// Load `cfg`'s artifacts from their default paths (`segment.srx`, `resources/<code>/tagger.rkyv`,
-    /// and `disambig.rkyv` when it exists) — the engine the CLI and the oracle tasks check with.
+    /// and `disambig.rkyv` and `chunker.rkyv` when they exist) — the engine the CLI and the oracle tasks check with.
     ///
     /// # Errors
     /// Returns [`NativeError`] if a file is missing or an artifact is malformed.
@@ -203,6 +236,7 @@ impl NativeEngine {
             Path::new(cfg.segment_srx_path()),
             Path::new(&cfg.tagger_path()),
             disambig.exists().then_some(disambig.as_path()),
+            Self::default_chunker_path(cfg).as_deref(),
         )
     }
 }
@@ -247,6 +281,9 @@ impl Engine for NativeEngine {
                 self.words
                     .tag(token, self.sentence_start_lowercase && sentence_initial);
                 push_structural_tags(token, self.tagset);
+            }
+            if let Some(chunker) = &self.chunker {
+                add_chunk_tags(chunker, text, range.clone(), &mut sentence);
             }
             // SENT_END marks the sentence's final token — 331 grammar rules anchor on it.
             if let Some(last) = sentence.last_mut() {
@@ -343,6 +380,54 @@ fn push_structural_tags(token: &mut Token, tagset: &TagSet) {
                 tagset.oov_tag
             },
         );
+    }
+}
+
+/// Give each token of `sentence` (`range` of `text`, SENT_START first) LanguageTool's chunk tags.
+///
+/// `getRawAnalyzedSentence` runs the chunker on the tagger's tokens, whitespace included, before it
+/// adds SENT_START and before disambiguation (JLanguageTool.java:1801-1808, v6.8). The text between
+/// our tokens stands in for LT's whitespace tokens; SENT_START gets no chunk tags, as in LT.
+fn add_chunk_tags(
+    chunker: &EnglishChunker,
+    text: &str,
+    range: Range<usize>,
+    sentence: &mut [Token],
+) {
+    let gap = |from: usize, to: usize| text.get(from..to).filter(|g| !g.is_empty());
+    let mut lt_tokens = Vec::with_capacity(2 * sentence.len());
+    // For each token of `sentence[1..]`, its index in `lt_tokens`.
+    let mut index = Vec::with_capacity(sentence.len());
+    let mut pos = range.start;
+    for token in &sentence[1..] {
+        if let Some(g) = gap(pos, token.span.start) {
+            lt_tokens.push(LtToken {
+                text: g,
+                has_nns: false,
+            });
+        }
+        index.push(lt_tokens.len());
+        lt_tokens.push(LtToken {
+            text: &token.text,
+            // `EnglishChunkFilter.hasNounWithPluralReading` (EnglishChunkFilter.java:120-129).
+            has_nns: token.tags.iter().any(|t| t == "NNS"),
+        });
+        pos = pos.max(token.span.end);
+    }
+    if let Some(g) = gap(pos, range.end) {
+        lt_tokens.push(LtToken {
+            text: g,
+            has_nns: false,
+        });
+    }
+    let chunks: Vec<Vec<String>> = chunker
+        .chunk(&lt_tokens)
+        .into_iter()
+        .map(|tags| tags.into_iter().map(str::to_owned).collect())
+        .collect();
+    sentence[0].chunks = Some(Vec::new());
+    for (token, &i) in sentence[1..].iter_mut().zip(&index) {
+        token.chunks = Some(chunks[i].clone());
     }
 }
 

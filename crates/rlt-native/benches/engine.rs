@@ -49,11 +49,13 @@ fn root(rel: &str) -> PathBuf {
 
 fn load_native() -> Option<NativeEngine> {
     let disambig = root("resources/en/disambig.rkyv");
+    let chunker = root("resources/en/chunker.rkyv");
     NativeEngine::from_paths(
         &rlt_lang::EN,
         &root("resources/segment.srx"),
         &root("resources/en/tagger.rkyv"),
         disambig.exists().then_some(disambig.as_path()),
+        chunker.exists().then_some(chunker.as_path()),
     )
     .ok()
 }

@@ -128,8 +128,15 @@ pub fn score_ir_native(
     blob: &Path,
     grammar: &Path,
 ) -> Result<ScoreReport> {
-    let engine = rlt_native::NativeEngine::from_paths(cfg, segment_srx, tagger, disambig)
-        .map_err(|e| anyhow!("loading native engine: {e}"))?;
+    let chunker = rlt_native::NativeEngine::default_chunker_path(cfg);
+    let engine = rlt_native::NativeEngine::from_paths(
+        cfg,
+        segment_srx,
+        tagger,
+        disambig,
+        chunker.as_deref(),
+    )
+    .map_err(|e| anyhow!("loading native engine: {e}"))?;
     let synthesizer = load_synthesizer(cfg, engine.compound_splitter())?;
     score_ir_with_engine(engine, blob, grammar, synthesizer)
 }

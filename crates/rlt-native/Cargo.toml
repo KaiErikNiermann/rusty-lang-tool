@@ -16,6 +16,8 @@ rlt-ir.workspace = true
 rlt-lang.workspace = true
 # The morfologik reader the synthesis dictionary is looked up with.
 rlt-morfologik.workspace = true
+# LanguageTool's English chunker, run between tagging and disambiguation when it is loaded.
+rlt-chunk.workspace = true
 # `Regex` is part of the `rlt_core::Synthesizer` interface.
 regex.workspace = true
 # LanguageTool sentence segmentation from segment.srx (pure Rust, wasm-ok).
