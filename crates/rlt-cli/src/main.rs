@@ -338,8 +338,13 @@ fn check_with_layers<B: Engine + GrammarChecker>(
 fn run_tokens(text: &str, cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     let engine = load_native_engine(cfg)?;
     for token in rlt_core::Engine::analyze(&engine, text).tokens {
+        let chunks = token
+            .chunks
+            .as_ref()
+            .map(|c| format!(" {{{}}}", c.join(", ")))
+            .unwrap_or_default();
         println!(
-            "{:>3}..{:<3} {:<14} [{}]",
+            "{:>3}..{:<3} {:<14} [{}]{chunks}",
             token.span.start,
             token.span.end,
             token.text,
