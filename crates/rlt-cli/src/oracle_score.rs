@@ -160,6 +160,32 @@ pub fn load_synthesizer(
     Ok(Some(Arc::new(synthesizer)))
 }
 
+/// The word lookups of `engine` for the filters that need them (`rlt_core::Lexicon`), with the
+/// language's POS dictionary (`resources/<lang>/pos.dict` and `.info`) for the speller of
+/// `FindSuggestionsFilter`, or without it if the dictionary file is absent.
+///
+/// # Errors
+/// Returns an error if the dictionary is there but cannot be read or is malformed.
+pub fn load_lexicon(
+    cfg: &rlt_lang::LangConfig,
+    engine: &rlt_native::NativeEngine,
+) -> Result<Arc<dyn rlt_core::Lexicon>> {
+    let path = cfg.pos_dict_local();
+    let pos_dict = match std::fs::read(&path) {
+        Ok(dict) => {
+            let info = cfg.pos_info_local();
+            let info = std::fs::read_to_string(&info).with_context(|| format!("reading {info}"))?;
+            Some(
+                rlt_native::pos_dictionary(dict, &info)
+                    .map_err(|e| anyhow!("loading {path}: {e}"))?,
+            )
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(anyhow!("reading {path}: {e}")),
+    };
+    Ok(Arc::new(engine.lexicon(pos_dict)))
+}
+
 /// Score `Composite<E, IrMatcher>` over a grammar's `<example>` corpus, for any analysis engine `E`,
 /// rendering inflected suggestions with `synthesizer` when given.
 ///

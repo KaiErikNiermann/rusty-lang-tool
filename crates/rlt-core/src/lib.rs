@@ -18,11 +18,14 @@
 mod clock;
 mod date_filter;
 mod disambig;
+mod find_suggestions;
 mod java_regex;
+mod lexicon;
 mod lookaround;
 mod matcher;
 mod regex_cache;
 mod spell;
+pub mod string_tools;
 mod suggestion_filter;
 mod synth;
 #[doc(hidden)]
@@ -32,6 +35,7 @@ pub use spell::fuzz_edits1;
 pub use clock::SystemClock;
 pub use clock::{Clock, Date, FixedClock, Weekday};
 pub use disambig::ConfusionChecker;
+pub use lexicon::Lexicon;
 pub use matcher::{Disambiguator, IrMatcher};
 pub use synth::Synthesizer;
 

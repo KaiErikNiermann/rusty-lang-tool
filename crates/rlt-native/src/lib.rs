@@ -17,6 +17,8 @@ mod lt_tokenize;
 mod srx_subset;
 mod synth;
 mod tagger;
+mod words;
+pub use words::NativeLexicon;
 
 pub use synth::{
     DictSynthesizer, ManualEntry, SynthError, SynthSources, build_artifact as build_synth_artifact,
@@ -24,14 +26,15 @@ pub use synth::{
 };
 pub use tagger::{Tagger, TaggerError, WordData, build_artifact, build_from_triples};
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
+use rlt_core::string_tools as case;
 use rlt_core::{Analysis, Disambiguator, Engine, Span, Token, push_unique};
-use rlt_lang::{Compounding, LangConfig, Normalization, TagSet, WordTagger, WordTokenizer};
+use rlt_lang::{LangConfig, Normalization, TagSet, WordTagger, WordTokenizer};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use words::WordAnalyzer;
 
 /// Errors constructing the engine from its artifacts.
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +48,9 @@ pub enum NativeError {
     /// The disambiguation artifact could not be loaded.
     #[error("loading disambiguation rules: {0}")]
     Disambig(String),
+    /// The POS dictionary could not be read as a morfologik automaton.
+    #[error("loading the POS dictionary: {0}")]
+    PosDict(String),
     /// An artifact file could not be read.
     #[error("reading artifact: {0}")]
     Io(#[from] std::io::Error),
@@ -54,22 +60,17 @@ pub enum NativeError {
 /// disambiguation behind [`rlt_core::Engine`]. A drop-in replacement for the vendored nlprule engine.
 pub struct NativeEngine {
     segmenter: Segmenter,
-    /// Shared with the synthesizer's compound splitter ([`compound_splitter`](Self::compound_splitter)).
-    tagger: Arc<Tagger>,
+    /// The dictionary and how words are looked up in it, shared with the synthesizer's compound
+    /// splitter ([`compound_splitter`](Self::compound_splitter)) and the [`lexicon`](Self::lexicon).
+    words: WordAnalyzer,
     disambiguator: Option<Disambiguator>,
     /// The structural tagset this language's grammar anchors on (Penn vs STTS).
     tagset: &'static TagSet,
-    /// Compound-word splitting rules, if the language compounds (German); `None` otherwise.
-    compounds: Option<&'static Compounding>,
-    /// How surface forms are normalized to their dictionary-lookup key (Arabic strips tashkeel; the
-    /// default `None` is a no-op, so en/de/ru stay byte-identical).
-    normalization: Normalization,
     /// Elision clitics that split off a leading apostrophe-word (French/Italian); empty otherwise.
     elision: &'static [&'static str],
     /// Add the lower-case form's analyses to the sentence-initial word (German).
     sentence_start_lowercase: bool,
     word_tokenizer: WordTokenizer,
-    word_tagger: WordTagger,
 }
 
 impl NativeEngine {
@@ -80,15 +81,17 @@ impl NativeEngine {
     pub fn new(segmenter: Segmenter, tagger: Tagger) -> Self {
         Self {
             segmenter,
-            tagger: Arc::new(tagger),
+            words: WordAnalyzer {
+                tagger: Arc::new(tagger),
+                word_tagger: WordTagger::Lookup,
+                compounds: None,
+                normalization: Normalization::None,
+            },
             disambiguator: None,
             tagset: &rlt_lang::EN.tagset,
-            compounds: None,
-            normalization: Normalization::None,
             elision: &[],
             sentence_start_lowercase: false,
             word_tokenizer: WordTokenizer::Generic,
-            word_tagger: WordTagger::Lookup,
         }
     }
 
@@ -110,8 +113,17 @@ impl NativeEngine {
     /// fallback ([`DictSynthesizer::with_compounds`]); `None` if the language does not compound.
     #[must_use]
     pub fn compound_splitter(&self) -> Option<CompoundSplitter> {
-        self.compounds
-            .map(|rules| CompoundSplitter::new(Arc::clone(&self.tagger), rules))
+        self.words
+            .compounds
+            .map(|rules| CompoundSplitter::new(Arc::clone(&self.words.tagger), rules))
+    }
+
+    /// The word lookups LT's rule filters make, over this engine's dictionary, with `pos_dict` (the
+    /// POS dictionary as a morfologik automaton, see [`pos_dictionary`]) for the speller of
+    /// `FindSuggestionsFilter`.
+    #[must_use]
+    pub fn lexicon(&self, pos_dict: Option<rlt_morfologik::Dictionary>) -> NativeLexicon {
+        NativeLexicon::new(self.words.clone(), pos_dict)
     }
 
     /// The distinct POS tags the lexicon assigns to `word` (deduplicated) — used at build time to
@@ -119,7 +131,7 @@ impl NativeEngine {
     #[must_use]
     pub fn pos_tags(&self, word: &str) -> Vec<String> {
         let mut tags = Vec::new();
-        if let Some(analyses) = self.tagger.analyses(word) {
+        if let Some(analyses) = self.words.tagger.analyses(word) {
             for wd in analyses {
                 push_unique(&mut tags, &wd.tag);
             }
@@ -140,15 +152,17 @@ impl NativeEngine {
     ) -> Result<Self, NativeError> {
         Ok(Self {
             segmenter: Segmenter::from_srx(segment_srx, cfg.code)?,
-            tagger: Arc::new(Tagger::from_bytes(tagger)?),
+            words: WordAnalyzer {
+                tagger: Arc::new(Tagger::from_bytes(tagger)?),
+                word_tagger: cfg.word_tagger,
+                compounds: cfg.compounds.as_ref(),
+                normalization: cfg.normalization,
+            },
             disambiguator: None,
             tagset: &cfg.tagset,
-            compounds: cfg.compounds.as_ref(),
-            normalization: cfg.normalization,
             elision: cfg.elision,
             sentence_start_lowercase: cfg.sentence_start_lowercase,
             word_tokenizer: cfg.word_tokenizer,
-            word_tagger: cfg.word_tagger,
         })
     }
 
@@ -220,7 +234,7 @@ impl Engine for NativeEngine {
                 WordTokenizer::English => en_tokenize::tokenize(
                     &text[range.clone()],
                     range.start,
-                    &|w| self.en_is_tagged(w),
+                    &|w| self.words.en_is_tagged(w),
                     &mut sentence,
                 ),
             }
@@ -229,35 +243,9 @@ impl Engine for NativeEngine {
                 sentence = apply_elision(sentence, self.elision);
             }
             for token in &mut sentence {
-                // Tag by the normalized lookup key (Arabic: tashkeel stripped) while preserving the
-                // token's surface text/span. en/de/ru + unvocalized input take the existing zero-alloc
-                // `tag_token` path; only marked input allocates a stripped key.
-                match (self.word_tagger, self.lookup_key(&token.text)) {
-                    (WordTagger::English, _) => self.en_tag_token(token),
-                    (WordTagger::Lookup, Cow::Borrowed(_)) => self.tagger.tag_token(token),
-                    (WordTagger::Lookup, Cow::Owned(key)) => self.tagger.tag_token_as(token, &key),
-                }
-                if self.sentence_start_lowercase && token.span.start == range.start {
-                    self.add_lowercase_analyses(token);
-                }
-                // Out-of-lexicon word + a compounding language → try a compound split, taking the head
-                // constituent's analyses (so e.g. German `Haustür` is tagged, not flagged unknown).
-                if token.tags.is_empty() {
-                    if let Some(rules) = self.compounds {
-                        // LT's GermanTagger tries a compound split first and only then a
-                        // dash-linked word's last part.
-                        if let Some(analyses) =
-                            compound::analyze_compound(&token.text, &self.tagger, rules).or_else(
-                                || compound::analyze_hyphenated(&token.text, &self.tagger, rules),
-                            )
-                        {
-                            for wd in &analyses {
-                                push_unique(&mut token.tags, &wd.tag);
-                                push_unique(&mut token.lemmas, &wd.lemma);
-                            }
-                        }
-                    }
-                }
+                let sentence_initial = token.span.start == range.start;
+                self.words
+                    .tag(token, self.sentence_start_lowercase && sentence_initial);
                 push_structural_tags(token, self.tagset);
             }
             // SENT_END marks the sentence's final token — 331 grammar rules anchor on it.
@@ -275,92 +263,20 @@ impl Engine for NativeEngine {
     }
 
     fn is_known(&self, word: &str) -> bool {
-        let key = self.lookup_key(word);
-        self.tagger.is_known(&key)
-            || self
-                .compounds
-                .is_some_and(|rules| compound::is_compound(&key, &self.tagger, rules))
+        self.words.is_known(word)
     }
 }
 
-impl NativeEngine {
-    /// Whether LT's `EnglishTagger.tag` gives `word` a reading (v6.8, `EnglishTagger.java` lines
-    /// 58-100): the word itself; its lower-case form unless it is lower-case or mixed-case; for an
-    /// all-upper-case word, its capitalised form; for a word ending in `in'`, the `ing` form.
-    fn en_is_tagged(&self, word: &str) -> bool {
-        en_tagger_lookups(word, |key| self.tagger.is_known_exact(key))
-    }
-
-    /// Tag `token` as LT's `EnglishTagger.tag` does (see [`en_tagger_lookups`]).
-    fn en_tag_token(&self, token: &mut Token) {
-        let word = token.text.clone();
-        en_tagger_lookups(&word, |key| self.tagger.tag_token_exact(token, key));
-    }
-}
-
-/// The dictionary lookups of LT's `EnglishTagger.tag` (v6.8, `EnglishTagger.java` lines 58-89), in
-/// order: `word`; its lower-case form when `word` is capitalised or all upper-case (not lower-case,
-/// not mixed-case), *in addition to* the word's own readings; if neither had any, the capitalised form
-/// of an all-upper-case word (`FRANCE` → `France`); if still none, for a word ending in `in'`, the
-/// form ending in `ing` (and its lower-case form, under the same condition as above). `lookup(key)`
-/// looks `key` up exactly, adding its readings if it is tagging, and says whether it had any; the
-/// return value is whether any lookup did.
-fn en_tagger_lookups(word: &str, mut lookup: impl FnMut(&str) -> bool) -> bool {
-    let lower = word.to_lowercase();
-    let all_upper = case::is_all_uppercase(word);
-    let add_lower = lower != word && !case::is_mixed_case(word);
-    let mut tagged = lookup(word);
-    if add_lower {
-        tagged |= lookup(&lower);
-    }
-    if !tagged && all_upper {
-        let mut chars = lower.chars();
-        let first_upper: String = chars
-            .next()
-            .into_iter()
-            .flat_map(char::to_uppercase)
-            .chain(chars)
-            .collect();
-        tagged = lookup(&first_upper);
-    }
-    if !tagged && lower.ends_with("in'") {
-        let g = if all_upper { "G" } else { "g" };
-        let corrected = format!("{}{g}", &word[..word.len() - 1]);
-        tagged = lookup(&corrected);
-        if add_lower {
-            tagged |= lookup(&corrected.to_lowercase());
-        }
-    }
-    tagged
-}
-
-impl NativeEngine {
-    /// Add the analyses of `token`'s lower-case form when it differs ("Ich" also gets "ich").
-    fn add_lowercase_analyses(&self, token: &mut Token) {
-        let lower = token.text.to_lowercase();
-        if lower == token.text {
-            return;
-        }
-        if let Some(analyses) = self.tagger.analyses(&lower) {
-            for wd in &analyses {
-                push_unique(&mut token.tags, &wd.tag);
-                push_unique(&mut token.lemmas, &wd.lemma);
-            }
-        }
-    }
-
-    /// The dictionary-lookup key for a surface form under this engine's normalization. For
-    /// `StripCombiningMarks`, drop every nonspacing mark; otherwise borrow the surface unchanged
-    /// (zero-cost for en/de/ru, and for Arabic input that carries no tashkeel).
-    fn lookup_key<'a>(&self, surface: &'a str) -> Cow<'a, str> {
-        if self.normalization == Normalization::StripCombiningMarks
-            && surface.chars().any(is_combining_mark)
-        {
-            Cow::Owned(surface.chars().filter(|c| !is_combining_mark(*c)).collect())
-        } else {
-            Cow::Borrowed(surface)
-        }
-    }
+/// The POS dictionary as a morfologik automaton, from its `.dict` bytes and `.info` text.
+///
+/// # Errors
+/// Returns [`NativeError::PosDict`] if the `.info` or the automaton is malformed.
+pub fn pos_dictionary(
+    dict: Vec<u8>,
+    info: &str,
+) -> Result<rlt_morfologik::Dictionary, NativeError> {
+    let meta = rlt_morfologik::parse_info(info).map_err(|e| NativeError::PosDict(e.to_string()))?;
+    rlt_morfologik::Dictionary::new(dict, meta).map_err(|e| NativeError::PosDict(e.to_string()))
 }
 
 /// Sentence segmenter driven by LanguageTool's `segment.srx` (via the `srx` crate), specialized to
@@ -427,28 +343,6 @@ fn push_structural_tags(token: &mut Token, tagset: &TagSet) {
                 tagset.oov_tag
             },
         );
-    }
-}
-
-/// LT's `StringTools` case tests (v6.8, `languagetool-core/.../tools/StringTools.java` lines
-/// 180-247), on letters only.
-mod case {
-    /// `isAllUppercase`: no lower-case letter.
-    pub(crate) fn is_all_uppercase(s: &str) -> bool {
-        !s.chars().any(|c| c.is_alphabetic() && c.is_lowercase())
-    }
-
-    /// `isMixedCase`: not all upper-case, not capitalised, and not all lower-case.
-    pub(crate) fn is_mixed_case(s: &str) -> bool {
-        let not_all_lower = s.chars().any(|c| c.is_alphabetic() && !c.is_lowercase());
-        !is_all_uppercase(s) && !is_capitalized(s) && not_all_lower
-    }
-
-    /// `isCapitalizedWord`: an upper-case first character and no other non-lower-case letter.
-    fn is_capitalized(s: &str) -> bool {
-        let mut chars = s.chars();
-        chars.next().is_some_and(char::is_uppercase)
-            && chars.all(|c| !c.is_alphabetic() || c.is_lowercase())
     }
 }
 
@@ -740,7 +634,7 @@ mod tests {
             let mut e = NativeEngine::new(Segmenter::from_srx(&xml, "de").unwrap(), tagger);
             e.sentence_start_lowercase = cfg.sentence_start_lowercase;
             e.word_tokenizer = cfg.word_tokenizer;
-            e.word_tagger = cfg.word_tagger;
+            e.words.word_tagger = cfg.word_tagger;
             e
         };
         let tags = |e: &NativeEngine, text: &str| -> Vec<Vec<String>> {
@@ -796,7 +690,7 @@ mod tests {
         let tagger = Tagger::from_bytes(&artifact).unwrap();
         let mut e = NativeEngine::new(Segmenter::from_srx(&xml, "en").unwrap(), tagger);
         e.word_tokenizer = rlt_lang::EN.word_tokenizer;
-        e.word_tagger = rlt_lang::EN.word_tagger;
+        e.words.word_tagger = rlt_lang::EN.word_tagger;
         let tags = |text: &str, surface: &str| -> Vec<String> {
             let token = e
                 .analyze(text)

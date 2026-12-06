@@ -1,0 +1,188 @@
+//! Tagging one word as the language's LanguageTool tagger does, shared by the engine (for each
+//! token of a sentence) and by [`NativeLexicon`] (for a word on its own, as LT's rule filters tag
+//! one).
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use rlt_core::{Lexicon, Span, Token, push_unique};
+use rlt_lang::{Compounding, Normalization, WordTagger};
+use rlt_morfologik::Dictionary;
+use rlt_morfologik::speller::Speller;
+
+use crate::tagger::Tagger;
+use crate::{case, compound, is_combining_mark};
+
+/// The lexical half of the engine: the dictionary and how a word is looked up in it.
+#[derive(Clone)]
+pub(crate) struct WordAnalyzer {
+    pub(crate) tagger: Arc<Tagger>,
+    pub(crate) word_tagger: WordTagger,
+    /// Compound-word splitting rules, if the language compounds (German); `None` otherwise.
+    pub(crate) compounds: Option<&'static Compounding>,
+    /// How surface forms are normalized to their dictionary-lookup key (Arabic strips tashkeel; the
+    /// default `None` is a no-op, so en/de/ru stay byte-identical).
+    pub(crate) normalization: Normalization,
+}
+
+impl WordAnalyzer {
+    /// Add `token`'s readings: the dictionary's, as the language's tagger looks the word up; with
+    /// `add_lowercase` (German at sentence start), its lower-case form's too; and, for an unknown
+    /// word in a compounding language, those of its compound split.
+    pub(crate) fn tag(&self, token: &mut Token, add_lowercase: bool) {
+        // Tag by the normalized lookup key (Arabic: tashkeel stripped) while preserving the
+        // token's surface text/span. en/de/ru + unvocalized input take the existing zero-alloc
+        // `tag_token` path; only marked input allocates a stripped key.
+        match (self.word_tagger, self.lookup_key(&token.text)) {
+            (WordTagger::English, _) => self.en_tag_token(token),
+            (WordTagger::Lookup, Cow::Borrowed(_)) => self.tagger.tag_token(token),
+            (WordTagger::Lookup, Cow::Owned(key)) => self.tagger.tag_token_as(token, &key),
+        }
+        if add_lowercase {
+            self.add_lowercase_analyses(token);
+        }
+        // Out-of-lexicon word + a compounding language → try a compound split, taking the head
+        // constituent's analyses (so e.g. German `Haustür` is tagged, not flagged unknown).
+        if token.tags.is_empty() {
+            if let Some(rules) = self.compounds {
+                // LT's GermanTagger tries a compound split first and only then a
+                // dash-linked word's last part.
+                if let Some(analyses) = compound::analyze_compound(&token.text, &self.tagger, rules)
+                    .or_else(|| compound::analyze_hyphenated(&token.text, &self.tagger, rules))
+                {
+                    for wd in &analyses {
+                        push_unique(&mut token.tags, &wd.tag);
+                        push_unique(&mut token.lemmas, &wd.lemma);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether `word` is in the lexicon, directly or as a compound.
+    pub(crate) fn is_known(&self, word: &str) -> bool {
+        let key = self.lookup_key(word);
+        self.tagger.is_known(&key)
+            || self
+                .compounds
+                .is_some_and(|rules| compound::is_compound(&key, &self.tagger, rules))
+    }
+
+    /// Whether LT's `EnglishTagger.tag` gives `word` a reading (v6.8, `EnglishTagger.java` lines
+    /// 58-100): the word itself; its lower-case form unless it is lower-case or mixed-case; for an
+    /// all-upper-case word, its capitalised form; for a word ending in `in'`, the `ing` form.
+    pub(crate) fn en_is_tagged(&self, word: &str) -> bool {
+        en_tagger_lookups(word, |key| self.tagger.is_known_exact(key))
+    }
+
+    /// Tag `token` as LT's `EnglishTagger.tag` does (see [`en_tagger_lookups`]).
+    fn en_tag_token(&self, token: &mut Token) {
+        let word = token.text.clone();
+        en_tagger_lookups(&word, |key| self.tagger.tag_token_exact(token, key));
+    }
+
+    /// Add the analyses of `token`'s lower-case form when it differs ("Ich" also gets "ich").
+    fn add_lowercase_analyses(&self, token: &mut Token) {
+        let lower = token.text.to_lowercase();
+        if lower == token.text {
+            return;
+        }
+        if let Some(analyses) = self.tagger.analyses(&lower) {
+            for wd in &analyses {
+                push_unique(&mut token.tags, &wd.tag);
+                push_unique(&mut token.lemmas, &wd.lemma);
+            }
+        }
+    }
+
+    /// The dictionary-lookup key for a surface form under this engine's normalization. For
+    /// `StripCombiningMarks`, drop every nonspacing mark; otherwise borrow the surface unchanged
+    /// (zero-cost for en/de/ru, and for Arabic input that carries no tashkeel).
+    fn lookup_key<'a>(&self, surface: &'a str) -> Cow<'a, str> {
+        if self.normalization == Normalization::StripCombiningMarks
+            && surface.chars().any(is_combining_mark)
+        {
+            Cow::Owned(surface.chars().filter(|c| !is_combining_mark(*c)).collect())
+        } else {
+            Cow::Borrowed(surface)
+        }
+    }
+}
+
+/// The dictionary lookups of LT's `EnglishTagger.tag` (v6.8, `EnglishTagger.java` lines 58-89), in
+/// order: `word`; its lower-case form when `word` is capitalised or all upper-case (not lower-case,
+/// not mixed-case), *in addition to* the word's own readings; if neither had any, the capitalised form
+/// of an all-upper-case word (`FRANCE` → `France`); if still none, for a word ending in `in'`, the
+/// form ending in `ing` (and its lower-case form, under the same condition as above). `lookup(key)`
+/// looks `key` up exactly, adding its readings if it is tagging, and says whether it had any; the
+/// return value is whether any lookup did.
+fn en_tagger_lookups(word: &str, mut lookup: impl FnMut(&str) -> bool) -> bool {
+    let lower = word.to_lowercase();
+    let all_upper = case::is_all_uppercase(word);
+    let add_lower = lower != word && !case::is_mixed_case(word);
+    let mut tagged = lookup(word);
+    if add_lower {
+        tagged |= lookup(&lower);
+    }
+    if !tagged && all_upper {
+        let mut chars = lower.chars();
+        let first_upper: String = chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .chain(chars)
+            .collect();
+        tagged = lookup(&first_upper);
+    }
+    if !tagged && lower.ends_with("in'") {
+        let g = if all_upper { "G" } else { "g" };
+        let corrected = format!("{}{g}", &word[..word.len() - 1]);
+        tagged = lookup(&corrected);
+        if add_lower {
+            tagged |= lookup(&corrected.to_lowercase());
+        }
+    }
+    tagged
+}
+
+/// The word lookups LT's rule filters make, over the engine's dictionary (see [`rlt_core::Lexicon`]).
+pub struct NativeLexicon {
+    words: WordAnalyzer,
+    /// The POS dictionary as a morfologik automaton, for `findSimilarWords`.
+    pos_dict: Option<Dictionary>,
+}
+
+impl NativeLexicon {
+    pub(crate) fn new(words: WordAnalyzer, pos_dict: Option<Dictionary>) -> Self {
+        Self { words, pos_dict }
+    }
+}
+
+impl Lexicon for NativeLexicon {
+    fn word_tags(&self, word: &str) -> Vec<String> {
+        let mut token = Token {
+            text: word.to_owned(),
+            span: Span {
+                start: 0,
+                end: word.len(),
+            },
+            tags: Vec::new(),
+            lemmas: Vec::new(),
+            chunks: None,
+        };
+        self.words.tag(&mut token, false);
+        token.tags
+    }
+
+    /// LT's `FindSuggestionsFilter` keeps one `MorfologikSpeller` with edit distance 1 (its
+    /// default, `MorfologikSpeller.java` constructor with one argument) over the POS dictionary,
+    /// for the whole process. This builds a new [`Speller`] per call instead. morfologik never
+    /// resets the speller's `hMatrix` between searches (`Speller.java:118`, morfologik 2.1.9), and
+    /// LT notes that reusing a speller can change its output (`MorfologikSpeller.getSuggestions`),
+    /// so LT's words may depend on what the process looked up before; a fresh speller gives the
+    /// words of a first lookup. Not measured.
+    fn similar_words(&self, word: &str) -> Option<Vec<String>> {
+        let mut speller = Speller::new(self.pos_dict.as_ref()?, 1).ok()?;
+        Some(speller.find_similar_words(word))
+    }
+}

@@ -19,7 +19,8 @@
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::clock::{Date, Weekday};
-use crate::{Span, Token};
+use crate::find_suggestions::{FindSuggestionsArgs, Found};
+use crate::{Lexicon, Span, Token};
 
 /// The filter classes this matcher implements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,7 @@ enum Kind {
     OrdinalSuffix,
     Adverb,
     UnderlineSpaces,
+    FindSuggestions,
 }
 
 /// The language a date filter reads its month and weekday names in.
@@ -46,6 +48,8 @@ pub(crate) struct CompiledFilter {
     lang: Lang,
     /// `key:value` pairs in order; a value `\N` refers to the Nth pattern element.
     args: Vec<(String, String)>,
+    /// `FindSuggestionsFilter`'s arguments, compiled.
+    find_suggestions: Option<FindSuggestionsArgs>,
 }
 
 /// What a filter decided about a match.
@@ -70,6 +74,8 @@ pub(crate) enum Rewrite {
     Suggestion(String),
     /// The span grows by the whitespace character before and/or after it.
     UnderlineSpaces { before: bool, after: bool },
+    /// The speller's suggestions fill the rule's (see [`crate::find_suggestions::finish`]).
+    FindSuggestions(Found),
 }
 
 /// A match a filter built in place of the original.
@@ -93,6 +99,12 @@ pub(crate) struct Matched<'a> {
     /// `lasts[n - 1]` is what LT's `getSkipCorrectedReference(tokenPositions, n)` reads.
     pub(crate) lasts: Vec<Option<usize>>,
     pub(crate) today: Option<Date>,
+    /// Word lookups outside the sentence, if the matcher has them.
+    pub(crate) lexicon: Option<&'a dyn Lexicon>,
+    /// The match's tokens, `tokens[range]` (LT's `patternTokens`).
+    pub(crate) range: std::ops::Range<usize>,
+    /// The match's first marker token (the match's first token if it has no marker).
+    pub(crate) marker_start: usize,
 }
 
 impl Matched<'_> {
@@ -123,18 +135,31 @@ impl CompiledFilter {
             "org.languagetool.rules.en.OrdinalSuffixFilter" => (Kind::OrdinalSuffix, Lang::En),
             "org.languagetool.rules.en.AdverbFilter" => (Kind::Adverb, Lang::En),
             "org.languagetool.rules.UnderlineSpacesFilter" => (Kind::UnderlineSpaces, Lang::En),
+            "org.languagetool.rules.en.FindSuggestionsFilter" => (Kind::FindSuggestions, Lang::En),
             _ => return None,
         };
         let args = args
             .split_whitespace()
             .map(|a| a.split_once(':').map(|(k, v)| (k.to_owned(), v.to_owned())))
             .collect::<Option<Vec<_>>>()?;
-        Some(Self { kind, lang, args })
+        let find_suggestions = match kind {
+            Kind::FindSuggestions => Some(FindSuggestionsArgs::compile(&args)?),
+            _ => None,
+        };
+        Some(Self {
+            kind,
+            lang,
+            args,
+            find_suggestions,
+        })
     }
 
     /// Whether the filter builds the suggestions itself, so that a rule without any can run.
     pub(crate) fn supplies_suggestions(&self) -> bool {
-        matches!(self.kind, Kind::DateCheck | Kind::Adverb)
+        matches!(
+            self.kind,
+            Kind::DateCheck | Kind::Adverb | Kind::FindSuggestions
+        )
     }
 
     /// Run the filter on a match.
@@ -146,6 +171,7 @@ impl CompiledFilter {
             Kind::OrdinalSuffix => Some(Verdict::Rewrite(Rewrite::OrdinalSuffix)),
             Kind::Adverb => self.adverb(m),
             Kind::UnderlineSpaces => self.underline_spaces(),
+            Kind::FindSuggestions => self.find_suggestions(m),
         };
         // LT lets a malformed date crash only where it says so; elsewhere "another rule is
         // responsible". Either way no match is reported here.
@@ -188,6 +214,17 @@ impl CompiledFilter {
 
     /// `AdverbFilter.acceptRuleMatch`: the suggestion is `adjective noun` for the adverb in the
     /// `adverb` argument and the word in `noun`.
+    /// `FindSuggestionsFilter`: the speller's words for the token `wordFrom` names (see
+    /// [`crate::find_suggestions`]). Rejected without a lexicon, as the rule cannot run then.
+    fn find_suggestions(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let args = self.find_suggestions.as_ref()?;
+        let i = args.word_index(&m.range, m.marker_start, |i| {
+            m.tokens[i].text.is_empty() && m.tokens[i].span.start == m.tokens[i].span.end
+        })?;
+        let found = args.find(&m.tokens[i].text, m.lexicon?)?;
+        Some(Verdict::Rewrite(Rewrite::FindSuggestions(found)))
+    }
+
     fn adverb(&self, m: &Matched<'_>) -> Option<Verdict> {
         let adverb = self.resolved("adverb", m)?;
         let noun = self.resolved("noun", m)?;

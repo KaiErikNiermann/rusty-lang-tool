@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use rlt_convert::Example;
 use rlt_core::{
-    Analysis, Checker, Composite, Diagnostic, Engine, GrammarChecker, IrMatcher, Source, Span,
-    Synthesizer, Token,
+    Analysis, Checker, Composite, Diagnostic, Engine, GrammarChecker, IrMatcher, Lexicon, Source,
+    Span, Synthesizer, Token,
 };
 use rlt_ir::{Construct, Rule};
 use rlt_lang::TagSet;
@@ -522,6 +522,7 @@ pub fn compare<E: Engine>(
     lt: &[LtSentence],
     tagset: &TagSet,
     synthesizer: Option<&Arc<dyn Synthesizer>>,
+    lexicon: Option<&Arc<dyn Lexicon>>,
 ) -> CoverageReport {
     assert_eq!(examples.len(), lt.len(), "one LT row per example");
     // Analyse each sentence once per side; both checkers then read the stored analyses, which is
@@ -536,7 +537,13 @@ pub fn compare<E: Engine>(
             .entry(ex.text.clone())
             .or_insert_with(|| lt_analysis(&ex.text, l, tagset.oov_tag));
     }
-    let matcher = || IrMatcher::with_synthesizer(rules, synthesizer.cloned());
+    let matcher = || {
+        let m = IrMatcher::with_synthesizer(rules, synthesizer.cloned());
+        match lexicon {
+            Some(l) => m.with_lexicon(Arc::clone(l)),
+            None => m,
+        }
+    };
     let ours = Checker::new(Composite::new(FixedAnalyses(&ours_by_text), matcher()));
     let on_lt = Checker::new(Composite::new(FixedAnalyses(&lt_by_text), matcher()));
     let raw = matcher();
@@ -825,6 +832,7 @@ mod tests {
             &examples,
             &lt,
             &rlt_lang::EN.tagset,
+            None,
             None,
         );
         let gaps: Vec<_> = report.outcomes.iter().map(|o| o.gap.clone()).collect();

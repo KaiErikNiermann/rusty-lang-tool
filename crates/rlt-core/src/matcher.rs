@@ -27,7 +27,9 @@ use crate::clock::Clock;
 use crate::date_filter::{CompiledFilter, Matched, Rewrite, Verdict};
 use crate::lookaround::{Groups, TextRegex};
 use crate::synth::CompiledSynth;
-use crate::{Analysis, Diagnostic, GrammarChecker, Source, Span, Suggestion, Synthesizer, Token};
+use crate::{
+    Analysis, Diagnostic, GrammarChecker, Lexicon, Source, Span, Suggestion, Synthesizer, Token,
+};
 
 /// Most failure marks one match attempt may keep (16 MB of `u32`).
 const MAX_MEMO_SLOTS: usize = 1 << 22;
@@ -58,6 +60,9 @@ pub struct IrMatcher {
     synthesizer: Option<Arc<dyn Synthesizer>>,
     /// Today's date, for the rules whose filter compares with it (see [`crate::clock`]).
     clock: Option<Arc<dyn Clock>>,
+    /// Word lookups for the rules whose filter tags or spells words outside the sentence (see
+    /// [`crate::lexicon`]).
+    lexicon: Option<Arc<dyn Lexicon>>,
 }
 
 impl IrMatcher {
@@ -133,7 +138,16 @@ impl IrMatcher {
             clock: Some(Arc::new(crate::clock::SystemClock)),
             #[cfg(target_arch = "wasm32")]
             clock: None,
+            lexicon: None,
         }
+    }
+
+    /// Use `lexicon` for the filters that look words up outside the sentence; without one, a rule
+    /// whose filter needs it is skipped.
+    #[must_use]
+    pub fn with_lexicon(mut self, lexicon: Arc<dyn Lexicon>) -> Self {
+        self.lexicon = Some(lexicon);
+        self
     }
 
     /// Run without a date: rules whose filter needs it are skipped (what a wasm build does until it
@@ -292,6 +306,15 @@ impl IrMatcher {
                             tokens,
                             lasts: last_tokens(&scratch.captures),
                             today: self.clock.as_ref().and_then(|c| c.today()),
+                            lexicon: self.lexicon.as_deref(),
+                            range: start..end,
+                            marker_start: marker_token_range(
+                                rule.marker,
+                                &scratch.captures,
+                                start,
+                                end,
+                            )
+                            .map_or(start, |(s, _)| s),
                         }),
                     };
                     if matches!(verdict, Verdict::Reject) {
@@ -1654,7 +1677,9 @@ impl<'a> CaseAdjust<'a> {
 
     fn apply(&self, suggestion: String) -> String {
         // A single mixed-case word (`iPhone`) keeps its case even in upper-case text.
-        if self.all_upper && (!is_mixed_case(&suggestion) || suggestion.contains(' ')) {
+        if self.all_upper
+            && (!crate::string_tools::is_mixed_case(&suggestion) || suggestion.contains(' '))
+        {
             let upper = suggestion.to_uppercase();
             if upper == self.original {
                 suggestion
@@ -1667,15 +1692,6 @@ impl<'a> CaseAdjust<'a> {
             suggestion
         }
     }
-}
-
-/// LT's `StringTools.isMixedCase`: not all upper-case, not a capitalised word, and has an upper-case
-/// letter (`MixedCase`, `mixedCase`).
-fn is_mixed_case(s: &str) -> bool {
-    let mut chars = s.chars();
-    let capitalized = chars.next().is_some_and(char::is_uppercase)
-        && chars.all(|c| !c.is_alphabetic() || c.is_lowercase());
-    s.chars().any(char::is_lowercase) && !capitalized && s.chars().any(char::is_uppercase)
 }
 
 /// For a filter: the index of the last token each element matched, running over the elements (see
@@ -1808,6 +1824,17 @@ fn rewrite(
             crate::suggestion_filter::underline_spaces(text, span, *before, *after),
             suggestions,
         ),
+        Rewrite::FindSuggestions(found) => {
+            let rendered = suggestions.into_iter().map(|s| s.replacement).collect();
+            let original = text.get(span.start..span.end).unwrap_or_default();
+            let out = crate::find_suggestions::finish(found, rendered, original);
+            (
+                span,
+                out.into_iter()
+                    .map(|replacement| Suggestion { replacement })
+                    .collect(),
+            )
+        }
     }
 }
 

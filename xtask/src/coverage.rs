@@ -53,6 +53,7 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str) -> Result<()> {
             "none (suggestions that need inflected forms are rendered without them)"
         }
     );
+    let lexicon = rlt_cli::oracle_score::load_lexicon(cfg, &engine)?;
     let report = coverage::compare(
         &engine,
         &rules,
@@ -60,6 +61,7 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str) -> Result<()> {
         &lt,
         &cfg.tagset,
         synthesizer.as_ref(),
+        Some(&lexicon),
     );
 
     write_outputs(&report, &out_dir)?;

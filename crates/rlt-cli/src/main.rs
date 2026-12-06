@@ -390,7 +390,8 @@ fn run_check(
         Matcher::Ir => match engine {
             AnalysisEngine::Native => {
                 let native = load_native_engine(cfg)?;
-                let ir = load_ir_matcher(cfg, native.compound_splitter())?;
+                let lexicon = rlt_cli::oracle_score::load_lexicon(cfg, &native)?;
+                let ir = load_ir_matcher(cfg, native.compound_splitter())?.with_lexicon(lexicon);
                 check_with_layers(
                     Composite::new(native, ir),
                     confusion,
