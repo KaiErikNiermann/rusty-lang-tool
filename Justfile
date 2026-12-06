@@ -121,6 +121,19 @@ coverage lang="de":
 build-spell lang="de":
     cargo run --release -p xtask -- build-spell --lang {{lang}}
 
+# LT's spelling verdicts on generated lists, for rlt-spell's agreement tests (needs `just coverage <lang>` first)
+spell-probe lang="de":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out=target/spell-probe/{{lang}}
+    runtime=tools/lt-runtime/6.8/{{lang}}
+    python3 -I tools/spell-probe/gen_lists.py {{lang}} target/coverage/{{lang}}/lt-probe.jsonl "$runtime" \
+        resources/lt/_repo/languagetool-language-modules/{{lang}}/src/main/resources/org/languagetool/rules/{{lang}}/grammar.xml "$out"
+    probe() { java -cp "$runtime/*" tools/spell-probe/SpellProbe.java {{lang}} < "$out/$1.in.jsonl" > "$out/$2"; }
+    probe words words.java.jsonl
+    probe phrases phrases.java.jsonl
+    if [[ -f "$out/hunspell.in.jsonl" ]]; then probe hunspell words.hunspell.jsonl; fi
+
 # Score the example-corpus oracle for both backends (the on-thesis gate; needs built artifacts)
 oracle:
     cargo test -p rlt-cli --test oracle --release -- --ignored --nocapture --test-threads 1
