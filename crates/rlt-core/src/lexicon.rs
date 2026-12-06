@@ -1,8 +1,9 @@
 //! The word lookups LanguageTool's Java rule filters make outside the sentence being checked.
 //!
 //! Filters such as `FindSuggestionsFilter` tag a word on its own (`getTagger().tag(List.of(word))`)
-//! and ask a speller for similar words. [`Lexicon`] is the seam to the data that answers them,
-//! loaded by the engine; a matcher without one skips the rules whose filter needs it.
+//! and ask a speller for similar words; others ask the language's spelling rule whether a word is
+//! misspelled, or its multi-word speller for suggestions. [`Lexicon`] is the seam to the data that
+//! answers them, loaded by the engine; a matcher without one skips the rules whose filter needs it.
 
 /// Word lookups for one language, as LT's rule filters make them.
 ///
@@ -19,4 +20,33 @@ pub trait Lexicon: Send + Sync {
     ///
     /// `None` if this lexicon has no speller over the POS dictionary.
     fn similar_words(&self, word: &str) -> Option<Vec<String>>;
+
+    /// Whether the language's spelling rule calls `word` misspelled (LT
+    /// `language.getDefaultSpellingRule().isMisspelled(word)`).
+    ///
+    /// `None` if this lexicon has no spelling data.
+    fn is_misspelled(&self, word: &str) -> Option<bool> {
+        let _ = word;
+        None
+    }
+
+    /// Whether any token of `text`, split by the language's word tokenizer (whitespace tokens
+    /// included), is misspelled: the `isMisspelled(String, Language)` of LT's
+    /// `MultitokenSpellerFilter` and `AbstractSuppressMisspelledSuggestionsFilter`.
+    ///
+    /// `None` if this lexicon has no spelling data.
+    fn is_phrase_misspelled(&self, text: &str) -> Option<bool> {
+        let _ = text;
+        None
+    }
+
+    /// The language's multi-word speller's suggestions for `text` (LT
+    /// `language.getMultitokenSpeller().getSuggestions(text, accepted)`), where `accepted` says the
+    /// spelling rule accepts every token of `text`.
+    ///
+    /// `None` if this lexicon has no multi-word speller.
+    fn multitoken_suggestions(&self, text: &str, accepted: bool) -> Option<Vec<String>> {
+        let _ = (text, accepted);
+        None
+    }
 }

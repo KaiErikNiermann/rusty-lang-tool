@@ -18,6 +18,8 @@ rlt-lang.workspace = true
 rlt-morfologik.workspace = true
 # LanguageTool's English chunker, run between tagging and disambiguation when it is loaded.
 rlt-chunk.workspace = true
+# LanguageTool's spelling verdicts and multi-word speller, for the rule filters that ask them.
+rlt-spell.workspace = true
 # `Regex` is part of the `rlt_core::Synthesizer` interface.
 regex.workspace = true
 # LanguageTool sentence segmentation from segment.srx (pure Rust, wasm-ok).

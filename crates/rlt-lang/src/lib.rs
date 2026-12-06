@@ -356,6 +356,11 @@ impl LangConfig {
     pub fn disambig_path(&self) -> String {
         format!("resources/{}/disambig.rkyv", self.code)
     }
+    /// The spelling artifact of `rlt-spell` (`cargo xtask build-spell`; en and de).
+    #[must_use]
+    pub fn spell_path(&self) -> String {
+        format!("resources/{}/spell.rkyv", self.code)
+    }
     /// The word-form synthesis artifact (languages with a [`SynthConfig`]).
     #[must_use]
     pub fn synth_path(&self) -> String {

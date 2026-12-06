@@ -169,10 +169,11 @@ pub fn load_synthesizer(
 
 /// The word lookups of `engine` for the filters that need them (`rlt_core::Lexicon`), with the
 /// language's POS dictionary (`resources/<lang>/pos.dict` and `.info`) for the speller of
-/// `FindSuggestionsFilter`, or without it if the dictionary file is absent.
+/// `FindSuggestionsFilter` and its spelling artifact (`resources/<lang>/spell.rkyv`) for the
+/// filters that ask the spelling rule; each is left out if its file is absent.
 ///
 /// # Errors
-/// Returns an error if the dictionary is there but cannot be read or is malformed.
+/// Returns an error if a file is there but cannot be read or is malformed.
 pub fn load_lexicon(
     cfg: &rlt_lang::LangConfig,
     engine: &rlt_native::NativeEngine,
@@ -190,7 +191,16 @@ pub fn load_lexicon(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(anyhow!("reading {path}: {e}")),
     };
-    Ok(Arc::new(engine.lexicon(pos_dict)))
+    let spell = cfg.spell_path();
+    let spelling = match std::fs::read(&spell) {
+        Ok(bytes) => Some(Arc::new(
+            rlt_spell::LtSpelling::from_bytes(&bytes)
+                .map_err(|e| anyhow!("loading {spell}: {e}"))?,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(anyhow!("reading {spell}: {e}")),
+    };
+    Ok(Arc::new(engine.lexicon(pos_dict, spelling)))
 }
 
 /// Score `Composite<E, IrMatcher>` over a grammar's `<example>` corpus, for any analysis engine `E`,

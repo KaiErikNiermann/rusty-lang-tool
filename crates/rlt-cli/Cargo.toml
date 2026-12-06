@@ -24,6 +24,7 @@ rlt-engine.workspace = true
 rlt-convert.workspace = true
 rlt-tagger.workspace = true
 rlt-native.workspace = true
+rlt-spell.workspace = true
 rlt-lang.workspace = true
 rlt-ir.workspace = true
 clap.workspace = true

@@ -6,9 +6,10 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use rlt_core::{Lexicon, Span, Token, push_unique};
-use rlt_lang::{Compounding, Normalization, WordTagger};
+use rlt_lang::{Compounding, Normalization, WordTagger, WordTokenizer};
 use rlt_morfologik::Dictionary;
 use rlt_morfologik::speller::Speller;
+use rlt_spell::LtSpelling;
 
 use crate::tagger::Tagger;
 use crate::{case, compound, is_combining_mark};
@@ -145,26 +146,41 @@ fn en_tagger_lookups(word: &str, mut lookup: impl FnMut(&str) -> bool) -> bool {
     tagged
 }
 
-/// The word lookups LT's rule filters make, over the engine's dictionary (see [`rlt_core::Lexicon`]).
+/// The word lookups LT's rule filters make, over the engine's dictionary and, when it has one, the
+/// language's speller (see [`rlt_core::Lexicon`]).
 pub struct NativeLexicon {
     words: WordAnalyzer,
+    /// The engine's word tokenizer and elision clitics, for splitting a phrase as LT's
+    /// `language.getWordTokenizer()` does.
+    word_tokenizer: WordTokenizer,
+    elision: &'static [&'static str],
     /// Add the lower-case form's readings, as the engine does for a sentence's first word: a word
     /// tagged alone is its list's first (German: `GermanTagger.java:295-299`, `pos == 0`).
     first_word_lowercase: bool,
     /// The POS dictionary as a morfologik automaton, for `findSimilarWords`.
     pos_dict: Option<Dictionary>,
+    /// The language's spelling rule and multi-word speller.
+    spelling: Option<Arc<LtSpelling>>,
+}
+
+/// What [`NativeLexicon`] holds besides the engine's own word analysis.
+pub(crate) struct LexiconParts {
+    pub(crate) word_tokenizer: WordTokenizer,
+    pub(crate) elision: &'static [&'static str],
+    pub(crate) first_word_lowercase: bool,
+    pub(crate) pos_dict: Option<Dictionary>,
+    pub(crate) spelling: Option<Arc<LtSpelling>>,
 }
 
 impl NativeLexicon {
-    pub(crate) fn new(
-        words: WordAnalyzer,
-        first_word_lowercase: bool,
-        pos_dict: Option<Dictionary>,
-    ) -> Self {
+    pub(crate) fn new(words: WordAnalyzer, parts: LexiconParts) -> Self {
         Self {
             words,
-            first_word_lowercase,
-            pos_dict,
+            word_tokenizer: parts.word_tokenizer,
+            elision: parts.elision,
+            first_word_lowercase: parts.first_word_lowercase,
+            pos_dict: parts.pos_dict,
+            spelling: parts.spelling,
         }
     }
 }
@@ -195,5 +211,49 @@ impl Lexicon for NativeLexicon {
     fn similar_words(&self, word: &str) -> Option<Vec<String>> {
         let mut speller = Speller::new(self.pos_dict.as_ref()?, 1).ok()?;
         Some(speller.find_similar_words(word))
+    }
+
+    fn is_misspelled(&self, word: &str) -> Option<bool> {
+        Some(self.spelling.as_ref()?.is_misspelled(word))
+    }
+
+    /// LT's word tokenizers return each whitespace character as a token of its own, and the
+    /// filters check those too; ours make no whitespace tokens, so the text between tokens is
+    /// checked one character at a time.
+    fn is_phrase_misspelled(&self, text: &str) -> Option<bool> {
+        let spelling = self.spelling.as_ref()?;
+        let mut tokens = Vec::new();
+        crate::tokenize_words(
+            self.word_tokenizer,
+            self.elision,
+            &self.words,
+            text,
+            0,
+            &mut tokens,
+        );
+        let mut pos = 0;
+        let mut pieces: Vec<&str> = Vec::with_capacity(2 * tokens.len() + 1);
+        for token in &tokens {
+            chars_of(text, pos, token.span.start, &mut pieces);
+            pieces.push(&token.text);
+            pos = pos.max(token.span.end);
+        }
+        chars_of(text, pos, text.len(), &mut pieces);
+        Some(pieces.iter().any(|p| spelling.is_misspelled(p)))
+    }
+
+    fn multitoken_suggestions(&self, text: &str, accepted: bool) -> Option<Vec<String>> {
+        Some(
+            self.spelling
+                .as_ref()?
+                .multitoken_suggestions(text, accepted),
+        )
+    }
+}
+
+/// Each character of `text[from..to]`, as its own piece.
+fn chars_of<'t>(text: &'t str, from: usize, to: usize, pieces: &mut Vec<&'t str>) {
+    if let Some(g) = text.get(from..to) {
+        pieces.extend(g.char_indices().map(|(i, c)| &g[i..i + c.len_utf8()]));
     }
 }

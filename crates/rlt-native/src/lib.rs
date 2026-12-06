@@ -146,10 +146,24 @@ impl NativeEngine {
 
     /// The word lookups LT's rule filters make, over this engine's dictionary, with `pos_dict` (the
     /// POS dictionary as a morfologik automaton, see [`pos_dictionary`]) for the speller of
-    /// `FindSuggestionsFilter`.
+    /// `FindSuggestionsFilter`, and `spelling` (`rlt_spell`) for the filters that ask the spelling
+    /// rule.
     #[must_use]
-    pub fn lexicon(&self, pos_dict: Option<rlt_morfologik::Dictionary>) -> NativeLexicon {
-        NativeLexicon::new(self.words.clone(), self.sentence_start_lowercase, pos_dict)
+    pub fn lexicon(
+        &self,
+        pos_dict: Option<rlt_morfologik::Dictionary>,
+        spelling: Option<Arc<rlt_spell::LtSpelling>>,
+    ) -> NativeLexicon {
+        NativeLexicon::new(
+            self.words.clone(),
+            words::LexiconParts {
+                word_tokenizer: self.word_tokenizer,
+                elision: self.elision,
+                first_word_lowercase: self.sentence_start_lowercase,
+                pos_dict,
+                spelling,
+            },
+        )
     }
 
     /// The distinct POS tags the lexicon assigns to `word` (deduplicated) — used at build time to
@@ -258,24 +272,14 @@ impl Engine for NativeEngine {
                 lemmas: Vec::new(),
                 chunks: None,
             }];
-            match self.word_tokenizer {
-                WordTokenizer::Generic => {
-                    tokenize_into(&text[range.clone()], range.start, &mut sentence);
-                }
-                WordTokenizer::LanguageTool { extra } => {
-                    lt_tokenize::tokenize(&text[range.clone()], range.start, extra, &mut sentence);
-                }
-                WordTokenizer::English => en_tokenize::tokenize(
-                    &text[range.clone()],
-                    range.start,
-                    &|w| self.words.en_is_tagged(w),
-                    &mut sentence,
-                ),
-            }
-            // Romance elision: split `l'homme` → `l'` + `homme` so each clitic is tagged from the dict.
-            if !self.elision.is_empty() {
-                sentence = apply_elision(sentence, self.elision);
-            }
+            tokenize_words(
+                self.word_tokenizer,
+                self.elision,
+                &self.words,
+                &text[range.clone()],
+                range.start,
+                &mut sentence,
+            );
             for token in &mut sentence {
                 let sentence_initial = token.span.start == range.start;
                 self.words
@@ -380,6 +384,29 @@ fn push_structural_tags(token: &mut Token, tagset: &TagSet) {
                 tagset.oov_tag
             },
         );
+    }
+}
+
+/// Append the word tokens of `text` (which starts at byte `base` of the document) to `out`, split
+/// by the language's word tokenizer, then by its elision clitics (`l'homme` → `l'` + `homme`, so
+/// each part is tagged from the dictionary). Whitespace makes no tokens.
+fn tokenize_words(
+    tokenizer: WordTokenizer,
+    elision: &'static [&'static str],
+    words: &WordAnalyzer,
+    text: &str,
+    base: usize,
+    out: &mut Vec<Token>,
+) {
+    match tokenizer {
+        WordTokenizer::Generic => tokenize_into(text, base, out),
+        WordTokenizer::LanguageTool { extra } => lt_tokenize::tokenize(text, base, extra, out),
+        WordTokenizer::English => {
+            en_tokenize::tokenize(text, base, &|w| words.en_is_tagged(w), out);
+        }
+    }
+    if !elision.is_empty() {
+        *out = apply_elision(std::mem::take(out), elision);
     }
 }
 
