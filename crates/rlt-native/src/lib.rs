@@ -123,7 +123,7 @@ impl NativeEngine {
     /// `FindSuggestionsFilter`.
     #[must_use]
     pub fn lexicon(&self, pos_dict: Option<rlt_morfologik::Dictionary>) -> NativeLexicon {
-        NativeLexicon::new(self.words.clone(), pos_dict)
+        NativeLexicon::new(self.words.clone(), self.sentence_start_lowercase, pos_dict)
     }
 
     /// The distinct POS tags the lexicon assigns to `word` (deduplicated) — used at build time to

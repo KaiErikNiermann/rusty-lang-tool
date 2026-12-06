@@ -148,13 +148,24 @@ fn en_tagger_lookups(word: &str, mut lookup: impl FnMut(&str) -> bool) -> bool {
 /// The word lookups LT's rule filters make, over the engine's dictionary (see [`rlt_core::Lexicon`]).
 pub struct NativeLexicon {
     words: WordAnalyzer,
+    /// Add the lower-case form's readings, as the engine does for a sentence's first word: a word
+    /// tagged alone is its list's first (German: `GermanTagger.java:295-299`, `pos == 0`).
+    first_word_lowercase: bool,
     /// The POS dictionary as a morfologik automaton, for `findSimilarWords`.
     pos_dict: Option<Dictionary>,
 }
 
 impl NativeLexicon {
-    pub(crate) fn new(words: WordAnalyzer, pos_dict: Option<Dictionary>) -> Self {
-        Self { words, pos_dict }
+    pub(crate) fn new(
+        words: WordAnalyzer,
+        first_word_lowercase: bool,
+        pos_dict: Option<Dictionary>,
+    ) -> Self {
+        Self {
+            words,
+            first_word_lowercase,
+            pos_dict,
+        }
     }
 }
 
@@ -170,7 +181,7 @@ impl Lexicon for NativeLexicon {
             lemmas: Vec::new(),
             chunks: None,
         };
-        self.words.tag(&mut token, false);
+        self.words.tag(&mut token, self.first_word_lowercase);
         token.tags
     }
 

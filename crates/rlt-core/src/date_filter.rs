@@ -19,7 +19,10 @@
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::clock::{Date, Weekday};
+use std::sync::Arc;
+
 use crate::find_suggestions::{FindSuggestionsArgs, Found};
+use crate::insert_comma::InsertComma;
 use crate::{Lexicon, Span, Token};
 
 /// The filter classes this matcher implements.
@@ -32,6 +35,7 @@ enum Kind {
     Adverb,
     UnderlineSpaces,
     FindSuggestions,
+    InsertComma,
 }
 
 /// The language a date filter reads its month and weekday names in.
@@ -76,6 +80,9 @@ pub(crate) enum Rewrite {
     UnderlineSpaces { before: bool, after: bool },
     /// The speller's suggestions fill the rule's (see [`crate::find_suggestions::finish`]).
     FindSuggestions(Found),
+    /// The rendered suggestions are rewritten by where a comma belongs (see
+    /// [`crate::insert_comma`]).
+    InsertComma(InsertComma),
 }
 
 /// A match a filter built in place of the original.
@@ -100,7 +107,7 @@ pub(crate) struct Matched<'a> {
     pub(crate) lasts: Vec<Option<usize>>,
     pub(crate) today: Option<Date>,
     /// Word lookups outside the sentence, if the matcher has them.
-    pub(crate) lexicon: Option<&'a dyn Lexicon>,
+    pub(crate) lexicon: Option<&'a Arc<dyn Lexicon>>,
     /// The match's tokens, `tokens[range]` (LT's `patternTokens`).
     pub(crate) range: std::ops::Range<usize>,
     /// The match's first marker token (the match's first token if it has no marker).
@@ -108,6 +115,13 @@ pub(crate) struct Matched<'a> {
 }
 
 impl Matched<'_> {
+    /// Whether `tokens[i]` is a sentence's zero-width start token.
+    fn is_sentence_start(&self, i: usize) -> bool {
+        self.tokens
+            .get(i)
+            .is_some_and(|t| t.text.is_empty() && t.span.start == t.span.end)
+    }
+
     /// The token the pattern element `n` (1-based) matched last.
     fn element(&self, n: usize) -> Option<&Token> {
         self.tokens.get(self.element_index(i64::try_from(n).ok()?)?)
@@ -136,6 +150,7 @@ impl CompiledFilter {
             "org.languagetool.rules.en.AdverbFilter" => (Kind::Adverb, Lang::En),
             "org.languagetool.rules.UnderlineSpacesFilter" => (Kind::UnderlineSpaces, Lang::En),
             "org.languagetool.rules.en.FindSuggestionsFilter" => (Kind::FindSuggestions, Lang::En),
+            "org.languagetool.rules.de.InsertCommaFilter" => (Kind::InsertComma, Lang::De),
             _ => return None,
         };
         let args = args
@@ -172,6 +187,7 @@ impl CompiledFilter {
             Kind::Adverb => self.adverb(m),
             Kind::UnderlineSpaces => self.underline_spaces(),
             Kind::FindSuggestions => self.find_suggestions(m),
+            Kind::InsertComma => insert_comma(m),
         };
         // LT lets a malformed date crash only where it says so; elsewhere "another rule is
         // responsible". Either way no match is reported here.
@@ -218,10 +234,8 @@ impl CompiledFilter {
     /// [`crate::find_suggestions`]). Rejected without a lexicon, as the rule cannot run then.
     fn find_suggestions(&self, m: &Matched<'_>) -> Option<Verdict> {
         let args = self.find_suggestions.as_ref()?;
-        let i = args.word_index(&m.range, m.marker_start, |i| {
-            m.tokens[i].text.is_empty() && m.tokens[i].span.start == m.tokens[i].span.end
-        })?;
-        let found = args.find(&m.tokens[i].text, m.lexicon?)?;
+        let i = args.word_index(&m.range, m.marker_start, |i| m.is_sentence_start(i))?;
+        let found = args.find(&m.tokens[i].text, m.lexicon?.as_ref())?;
         Some(Verdict::Rewrite(Rewrite::FindSuggestions(found)))
     }
 
@@ -672,4 +686,26 @@ fn adjust_german_suggestion(sugg: &str) -> String {
         }
     }
     sugg.to_owned()
+}
+
+/// `InsertCommaFilter`: what the filter reads about the match, kept for after rendering (see
+/// [`crate::insert_comma`]). Rejected without a lexicon, as the rule cannot run then.
+fn insert_comma(m: &Matched<'_>) -> Option<Verdict> {
+    let lexicon = Arc::clone(m.lexicon?);
+    let start = m.range.start;
+    // `patternTokenPos`: the match's first token, counted from its sentence's start token.
+    let sentence = (0..=start).rev().find(|&i| m.is_sentence_start(i))?;
+    let has = |t: Option<&Token>, prefix: &str| {
+        t.is_some_and(|t| t.tags.iter().any(|tag| tag.starts_with(prefix)))
+    };
+    // For a one-token match LT's `patternTokens[1]` (`InsertCommaFilter.java:86`) throws, and
+    // only when a four-word suggestion reaches that test; here that test is false instead.
+    let second = (start + 1 < m.range.end).then(|| m.tokens[start + 1].text.clone());
+    Some(Verdict::Rewrite(Rewrite::InsertComma(InsertComma::new(
+        lexicon,
+        start - sentence,
+        has(m.tokens.get(sentence + 1), "ADV:"),
+        has(m.tokens.get(start), "VER:"),
+        second,
+    ))))
 }

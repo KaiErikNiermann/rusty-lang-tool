@@ -19,6 +19,7 @@ mod clock;
 mod date_filter;
 mod disambig;
 mod find_suggestions;
+mod insert_comma;
 mod java_regex;
 mod lexicon;
 mod lookaround;

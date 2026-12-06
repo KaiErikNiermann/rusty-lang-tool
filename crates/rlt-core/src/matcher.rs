@@ -306,7 +306,7 @@ impl IrMatcher {
                             tokens,
                             lasts: last_tokens(&scratch.captures),
                             today: self.clock.as_ref().and_then(|c| c.today()),
-                            lexicon: self.lexicon.as_deref(),
+                            lexicon: self.lexicon.as_ref(),
                             range: start..end,
                             marker_start: marker_token_range(
                                 rule.marker,
@@ -1824,6 +1824,17 @@ fn rewrite(
             crate::suggestion_filter::underline_spaces(text, span, *before, *after),
             suggestions,
         ),
+        Rewrite::InsertComma(filter) => {
+            let rendered: Vec<String> = suggestions.into_iter().map(|s| s.replacement).collect();
+            (
+                span,
+                filter
+                    .apply(&rendered)
+                    .into_iter()
+                    .map(|replacement| Suggestion { replacement })
+                    .collect(),
+            )
+        }
         Rewrite::FindSuggestions(found) => {
             let rendered = suggestions.into_iter().map(|s| s.replacement).collect();
             let original = text.get(span.start..span.end).unwrap_or_default();
