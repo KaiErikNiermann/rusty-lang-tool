@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use rlt_convert::Example;
 use rlt_core::{
-    Analysis, Checker, Composite, Diagnostic, Engine, GrammarChecker, IrMatcher, Lexicon, Source,
-    Span, Synthesizer, Token,
+    Analysis, Checker, Composite, CompoundRule, Diagnostic, Engine, GrammarChecker, IrMatcher,
+    Lexicon, Source, Span, Synthesizer, Token,
 };
 use rlt_ir::{Construct, Rule};
 use rlt_lang::TagSet;
@@ -507,6 +507,17 @@ impl Context<'_> {
     }
 }
 
+/// What the matcher is given besides its rules.
+#[derive(Default, Clone, Copy)]
+pub struct MatcherParts<'a> {
+    /// Renders inflected suggestions.
+    pub synthesizer: Option<&'a Arc<dyn Synthesizer>>,
+    /// Answers the word lookups of rule filters.
+    pub lexicon: Option<&'a Arc<dyn Lexicon>>,
+    /// The language's compound rule (`DE_COMPOUNDS`, `EN_COMPOUNDS`).
+    pub compound_rule: Option<&'a Arc<CompoundRule>>,
+}
+
 /// Compare our pipeline (`engine` + `rules`) with LanguageTool on `examples`.
 ///
 /// `lt` must hold one row per example, in order (row `i` has id `i`). `tagset` gives the language's
@@ -521,9 +532,13 @@ pub fn compare<E: Engine>(
     examples: &[Example],
     lt: &[LtSentence],
     tagset: &TagSet,
-    synthesizer: Option<&Arc<dyn Synthesizer>>,
-    lexicon: Option<&Arc<dyn Lexicon>>,
+    parts: MatcherParts<'_>,
 ) -> CoverageReport {
+    let MatcherParts {
+        synthesizer,
+        lexicon,
+        compound_rule,
+    } = parts;
     assert_eq!(examples.len(), lt.len(), "one LT row per example");
     // Analyse each sentence once per side; both checkers then read the stored analyses, which is
     // what `Checker::check` would compute (it calls `Engine::analyze` on the text).
@@ -538,11 +553,14 @@ pub fn compare<E: Engine>(
             .or_insert_with(|| lt_analysis(&ex.text, l, tagset.oov_tag));
     }
     let matcher = || {
-        let m = IrMatcher::with_synthesizer(rules, synthesizer.cloned());
-        match lexicon {
-            Some(l) => m.with_lexicon(Arc::clone(l)),
-            None => m,
+        let mut m = IrMatcher::with_synthesizer(rules, synthesizer.cloned());
+        if let Some(l) = lexicon {
+            m = m.with_lexicon(Arc::clone(l));
         }
+        if let Some(c) = compound_rule {
+            m = m.with_compound_rule(Arc::clone(c));
+        }
+        m
     };
     let ours = Checker::new(Composite::new(FixedAnalyses(&ours_by_text), matcher()));
     let on_lt = Checker::new(Composite::new(FixedAnalyses(&lt_by_text), matcher()));
@@ -833,8 +851,7 @@ mod tests {
             &examples,
             &lt,
             &rlt_lang::EN.tagset,
-            None,
-            None,
+            MatcherParts::default(),
         );
         let gaps: Vec<_> = report.outcomes.iter().map(|o| o.gap.clone()).collect();
         assert_eq!(

@@ -54,14 +54,18 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str) -> Result<()> {
         }
     );
     let lexicon = rlt_cli::oracle_score::load_lexicon(cfg, &engine)?;
+    let compound_rule = rlt_cli::oracle_score::load_compound_rule(cfg)?;
     let report = coverage::compare(
         &engine,
         &rules,
         &examples,
         &lt,
         &cfg.tagset,
-        synthesizer.as_ref(),
-        Some(&lexicon),
+        coverage::MatcherParts {
+            synthesizer: synthesizer.as_ref(),
+            lexicon: Some(&lexicon),
+            compound_rule: compound_rule.as_ref(),
+        },
     );
 
     write_outputs(&report, &out_dir)?;

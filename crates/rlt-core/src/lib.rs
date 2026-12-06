@@ -40,6 +40,7 @@ pub use clock::SystemClock;
 pub use clock::{Clock, Date, FixedClock, Weekday};
 pub use disambig::ConfusionChecker;
 pub use lexicon::Lexicon;
+pub use matcher::compound_rule::{AntiToken, CompoundRule, CompoundRuleSpec};
 pub use matcher::{Disambiguator, IrMatcher};
 pub use synth::Synthesizer;
 

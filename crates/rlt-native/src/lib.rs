@@ -55,6 +55,9 @@ pub enum NativeError {
     /// The POS dictionary could not be read as a morfologik automaton.
     #[error("loading the POS dictionary: {0}")]
     PosDict(String),
+    /// The compound rule's lists or anti-patterns are malformed.
+    #[error("loading the compound rule: {0}")]
+    CompoundRule(String),
     /// An artifact file could not be read.
     #[error("reading artifact: {0}")]
     Io(#[from] std::io::Error),
@@ -385,6 +388,46 @@ impl Segmenter {
     pub fn sentence_ranges(&self, text: &str) -> Vec<Range<usize>> {
         self.rules.split_ranges(text)
     }
+}
+
+/// The language's rule for compounds written apart (LT's `DE_COMPOUNDS`, `EN_COMPOUNDS`) over its
+/// compound lists `lists` (the `compound-rule.txt` artifact), or `None` for a language without one.
+///
+/// # Errors
+/// Returns [`NativeError::CompoundRule`] if a list line or an anti-pattern is malformed.
+pub fn compound_rule(
+    cfg: &rlt_lang::LangConfig,
+    lists: &str,
+) -> Result<Option<rlt_core::CompoundRule>, NativeError> {
+    let Some(rule) = cfg.compound_rule else {
+        return Ok(None);
+    };
+    let lang = cfg.code;
+    let spec = rlt_core::CompoundRuleSpec {
+        id: rule.id.to_owned(),
+        lang: lang.to_owned(),
+        with_hyphen: rule.with_hyphen.to_owned(),
+        without_hyphen: rule.without_hyphen.to_owned(),
+        with_or_without_hyphen: rule.with_or_without_hyphen.to_owned(),
+        sub_rule_specific_ids: rule.sub_rule_specific_ids,
+        anti_patterns: rule
+            .anti_patterns
+            .iter()
+            .map(|ap| {
+                ap.iter()
+                    .map(|t| rlt_core::AntiToken {
+                        text: t.text.map(str::to_owned),
+                        postag: t.postag.map(str::to_owned),
+                        skip: t.skip,
+                    })
+                    .collect()
+            })
+            .collect(),
+        priority: Arc::new(move |id| rlt_lang::rule_priority(lang, id, rule.category)),
+    };
+    rlt_core::CompoundRule::new(spec, lists)
+        .map(Some)
+        .map_err(NativeError::CompoundRule)
 }
 
 /// LT's en-US tagger as single-word lookups, from the English tagger artifact (`tagger.rkyv`), for

@@ -167,6 +167,34 @@ pub fn load_synthesizer(
     Ok(Some(Arc::new(synthesizer)))
 }
 
+/// The language's compound rule from its artifact, if it has one and the artifact was built.
+///
+/// # Errors
+/// Returns an error if the artifact cannot be read or is malformed.
+pub fn load_compound_rule(
+    cfg: &rlt_lang::LangConfig,
+) -> Result<Option<Arc<rlt_core::CompoundRule>>> {
+    if cfg.compound_rule.is_none() {
+        return Ok(None);
+    }
+    let path = cfg.compound_rule_path();
+    let lists = match std::fs::read_to_string(&path) {
+        Ok(lists) => lists,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::warn!(
+                path,
+                "no compound-rule artifact: run `cargo xtask build-compound-rule --lang {}`",
+                cfg.code
+            );
+            return Ok(None);
+        }
+        Err(e) => return Err(anyhow!("reading {path}: {e}")),
+    };
+    Ok(rlt_native::compound_rule(cfg, &lists)
+        .map_err(|e| anyhow!("loading {path}: {e}"))?
+        .map(Arc::new))
+}
+
 /// The word lookups of `engine` for the filters that need them (`rlt_core::Lexicon`), with the
 /// language's POS dictionary (`resources/<lang>/pos.dict` and `.info`) for the speller of
 /// `FindSuggestionsFilter` and its spelling artifact (`resources/<lang>/spell.rkyv`) for the

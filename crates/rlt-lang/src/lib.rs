@@ -47,6 +47,9 @@ pub struct LangConfig {
     pub elision: &'static [&'static str],
     /// Compound-word splitting rules, if the language compounds (German does; English doesn't).
     pub compounds: Option<Compounding>,
+    /// LT's rule for compounds written as separate words (`DE_COMPOUNDS`, `EN_COMPOUNDS`), if the
+    /// language has one ported.
+    pub compound_rule: Option<CompoundRuleConfig>,
     /// Whether a capitalised word at the very start of a sentence also gets the analyses of its
     /// lower-case form, as LT's `GermanTagger.tag` does for the token at offset 0 (v6.8), so that
     /// "Ich" is a pronoun as well as the noun "das Ich". Languages without it keep the tagger's
@@ -234,6 +237,141 @@ pub struct Sources {
     pub neural_l4: bool,
 }
 
+/// The settings of a port of LT's `AbstractCompoundRule` (v6.8,
+/// `languagetool-core/src/main/java/org/languagetool/rules/AbstractCompoundRule.java`), which
+/// reports compounds from a list written as separate words.
+#[derive(Debug, Clone, Copy)]
+pub struct CompoundRuleConfig {
+    /// The rule id (`getId()`).
+    pub id: &'static str,
+    /// The rule's category id, for its priority.
+    pub category: &'static str,
+    /// The compound lists, in [`LangConfig::lt_resource_dir`], in the order LT loads them
+    /// (`/de/compounds.txt` and so on, given to `CompoundRuleData`).
+    pub files: &'static [&'static str],
+    /// The message for a hyphenated suggestion.
+    pub with_hyphen: &'static str,
+    /// The message for a joined suggestion.
+    pub without_hyphen: &'static str,
+    /// The message when both, or neither, are suggested.
+    pub with_or_without_hyphen: &'static str,
+    /// `useSubRuleSpecificIds()`: each compound reports its own id, `<id>_<COMPOUND>`.
+    pub sub_rule_specific_ids: bool,
+    /// The rule's anti-patterns (`getAntiPatterns`): the tokens a match of one is immunized,
+    /// so no compound ends on them.
+    pub anti_patterns: &'static [&'static [AntiToken]],
+}
+
+/// One token of a compound rule's anti-pattern, as LT's `PatternRuleBuilderHelper` builds it:
+/// case-insensitive, its text matched as a whole.
+#[derive(Debug, Clone, Copy)]
+pub struct AntiToken {
+    /// A regex the token's text must match (`token`/`tokenRegex`), if any.
+    pub text: Option<&'static str>,
+    /// A regex one of the token's tags must match (`pos`/`posRegex`), if any.
+    pub postag: Option<&'static str>,
+    /// `setSkip(n)`: up to `n` tokens may come between this one and the next.
+    pub skip: i32,
+}
+
+const fn word(text: &'static str) -> AntiToken {
+    AntiToken {
+        text: Some(text),
+        postag: None,
+        skip: 0,
+    }
+}
+
+const fn tag(postag: &'static str) -> AntiToken {
+    AntiToken {
+        text: None,
+        postag: Some(postag),
+        skip: 0,
+    }
+}
+
+/// `GermanCompoundRule` (`languagetool-language-modules/de/src/main/java/org/languagetool/rules/de/
+/// GermanCompoundRule.java:47-87`, messages 92-95). Its category is `Categories.COMPOUNDING`
+/// (line 97).
+static GERMAN_COMPOUND_RULE: CompoundRuleConfig = CompoundRuleConfig {
+    id: "DE_COMPOUNDS",
+    category: "COMPOUNDING",
+    files: &["compounds.txt", "compound-cities.txt"],
+    with_hyphen: "Dieses Wort wird mit Bindestrich geschrieben.",
+    without_hyphen: "Dieses Wort wird zusammengeschrieben.",
+    with_or_without_hyphen: "Diese Wörter werden zusammengeschrieben oder mit Bindestrich getrennt.",
+    sub_rule_specific_ids: false,
+    anti_patterns: &[
+        &[word("an|um"), word("die"), word(r"\d+")],
+        &[
+            AntiToken {
+                text: Some("von|vom"),
+                postag: None,
+                skip: 5,
+            },
+            word("aus"),
+            word("gedacht"),
+        ],
+        &[
+            word("rund|etwa|zirka|cirka|ungefähr|annähernd|grob|wohl|gegen|schätzungsweise"),
+            word(r"\d+"),
+        ],
+        &[word("ca"), word(r"\."), word(r"\d+")],
+        &[word("Kung"), word("Fu"), word("Panda|Fighting")],
+        &[word("Harlem"), word("Gospel"), word("Singers")],
+        &[word("Always"), word("on"), word("my|your|the|an?|their")],
+        &[
+            word("sich|uns|ihm|ihr|mir|euch"),
+            word("selbst"),
+            word("gerecht.*"),
+        ],
+    ],
+};
+
+/// English's `CompoundRule` (`languagetool-language-modules/en/src/main/java/org/languagetool/rules/
+/// en/CompoundRule.java`): anti-patterns lines 48-128, messages 133-135, sub-rule ids line 138. Its
+/// category is `AbstractCompoundRule`'s `Categories.MISC` (`AbstractCompoundRule.java:91`).
+static ENGLISH_COMPOUND_RULE: CompoundRuleConfig = CompoundRuleConfig {
+    id: "EN_COMPOUNDS",
+    category: "MISC",
+    files: &["compounds.txt"],
+    with_hyphen: "This word is normally spelled with a hyphen.",
+    without_hyphen: "This word is normally spelled as one.",
+    with_or_without_hyphen: "This expression is normally spelled as one or with a hyphen.",
+    sub_rule_specific_ids: true,
+    anti_patterns: &[
+        &[word("['’`´‘]"), word("re")],
+        &[
+            tag("SENT_START|CC|PCT"),
+            word("we|you|they|I|s?he|it"),
+            word("well"),
+            tag("VB.*"),
+        ],
+        &[word("how"), word("well"), tag("VB.*")],
+        &[word("and|&"), word("co")],
+        &[word("power"), word("off"), word("key")],
+        &[word("see"), word("saw"), word("seen")],
+        &[word("forward"), word("looking"), tag("IN|TO")],
+        &[word("store"), word("front"), word("doors?")],
+        &[word("from"), word("surface"), word("to"), word("surface")],
+        &[word("senior|junior"), word("year"), word("end")],
+        &[word("under"), word("investment"), word("banking")],
+        &[
+            word("spring"),
+            word("cleans?|cleaned|cleaning"),
+            word("up|the|my|our|his|her"),
+        ],
+        &[word("series?"), word("a")],
+        &[word("hard"), word("time"), tag("VBG")],
+        &[word("first"), word("ever"), word("green")],
+        &[
+            word(".+"),
+            word(r"\."),
+            word("(com|io|de|nl|co|net|org|es)"),
+        ],
+    ],
+};
+
 /// Compound-word splitting parameters (e.g. German `Haus|tür`, with linking morphemes).
 #[derive(Debug, Clone, Copy)]
 pub struct Compounding {
@@ -385,6 +523,11 @@ impl LangConfig {
     pub fn synth_tags_local(&self) -> String {
         format!("resources/{}/synth-tags.txt", self.code)
     }
+    /// The compound lists of the language's [`CompoundRuleConfig`], joined in order.
+    #[must_use]
+    pub fn compound_rule_path(&self) -> String {
+        format!("resources/{}/compound-rule.txt", self.code)
+    }
     /// The compiled grammar-rules (IR) artifact.
     #[must_use]
     pub fn grammar_blob_path(&self) -> String {
@@ -526,6 +669,7 @@ pub static EN: LangConfig = LangConfig {
     normalization: Normalization::None,
     elision: &[],
     compounds: None,
+    compound_rule: Some(ENGLISH_COMPOUND_RULE),
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::English,
     word_tagger: WordTagger::English,
@@ -599,6 +743,7 @@ pub static DE: LangConfig = LangConfig {
         head_is_last: true,
         min_part_len: 3,
     }),
+    compound_rule: Some(GERMAN_COMPOUND_RULE),
     sentence_start_lowercase: true,
     // `GermanWordTokenizer` (v6.8): the base tokenizer plus `_` and the single low quotation mark.
     word_tokenizer: WordTokenizer::LanguageTool { extra: "_‚" },
@@ -687,6 +832,7 @@ pub static RU: LangConfig = LangConfig {
     normalization: Normalization::None,
     elision: &[],
     compounds: None,
+    compound_rule: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
@@ -734,6 +880,7 @@ pub static AR: LangConfig = LangConfig {
     normalization: Normalization::StripCombiningMarks,
     elision: &[],
     compounds: None,
+    compound_rule: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
@@ -782,6 +929,7 @@ pub static FR: LangConfig = LangConfig {
         "puisqu'", "quoiqu'", "quelqu'",
     ],
     compounds: None,
+    compound_rule: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
@@ -827,6 +975,7 @@ pub static ES: LangConfig = LangConfig {
     normalization: Normalization::None,
     elision: &[],
     compounds: None,
+    compound_rule: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
@@ -874,6 +1023,7 @@ pub static IT: LangConfig = LangConfig {
         "d'", "n'", "v'", "m'", "t'", "s'", "anch'", "gliel'", "sant'", "bell'", "grand'",
     ],
     compounds: None,
+    compound_rule: None,
     sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,

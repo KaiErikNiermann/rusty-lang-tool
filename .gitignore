@@ -59,6 +59,8 @@ node_modules/
 # output of tools/morfologik-probe/Probe.java (3 MB; its SHA-256 is committed beside it).
 /resources/*/speller-*.info
 /resources/*/speller-probe-expected.txt
+# The compound rule's lists, joined from LT's compounds files by `xtask build-compound-rule`.
+/resources/*/compound-rule.txt
 # morfologik's own speller test dictionaries (BSD), committed as test fixtures.
 !/crates/rlt-morfologik/src/testdata/morfologik-speller/*.dict
 

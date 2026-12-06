@@ -38,6 +38,8 @@ const MAX_MEMO_SLOTS: usize = 1 << 22;
 /// Cap for unbounded (`skip="-1"` / `max="-1"`) quantifiers, to bound backtracking.
 const UNBOUNDED_CAP: usize = 64;
 
+pub mod compound_rule;
+
 /// The IR-rule grammar checker: compiles a rule set once, then matches it over each analysis.
 pub struct IrMatcher {
     rules: Vec<CompiledRule>,
@@ -64,6 +66,9 @@ pub struct IrMatcher {
     /// Word lookups for the rules whose filter tags or spells words outside the sentence (see
     /// [`crate::lexicon`]).
     lexicon: Option<Arc<dyn Lexicon>>,
+    /// The language's rule for compounds written apart (`DE_COMPOUNDS`, `EN_COMPOUNDS`), if
+    /// attached.
+    compound_rule: Option<Arc<compound_rule::CompoundRule>>,
 }
 
 impl IrMatcher {
@@ -146,6 +151,7 @@ impl IrMatcher {
             #[cfg(target_arch = "wasm32")]
             clock: None,
             lexicon: None,
+            compound_rule: None,
         }
     }
 
@@ -154,6 +160,14 @@ impl IrMatcher {
     #[must_use]
     pub fn with_lexicon(mut self, lexicon: Arc<dyn Lexicon>) -> Self {
         self.lexicon = Some(lexicon);
+        self
+    }
+
+    /// Also run the language's compound rule, a port of one of LT's Java rules. Its spelling
+    /// check of a suggestion uses the lexicon given to [`IrMatcher::with_lexicon`].
+    #[must_use]
+    pub fn with_compound_rule(mut self, rule: Arc<compound_rule::CompoundRule>) -> Self {
+        self.compound_rule = Some(rule);
         self
     }
 
@@ -232,6 +246,14 @@ impl IrMatcher {
         }
         for rr in &self.regexp_rules {
             rr.diagnostics(text, &mut out);
+        }
+        // LT runs its Java rules before the XML ones (order 0; XML rules count from 1).
+        if let Some(cr) = &self.compound_rule {
+            out.extend(
+                cr.diagnostics(text, tokens, self.lexicon.as_ref())
+                    .into_iter()
+                    .map(|d| (0, d)),
+            );
         }
         // LT runs one rule after another and then sorts the matches by start position only
         // (`Collections.sort` is stable), so of two matches starting together the earlier rule's

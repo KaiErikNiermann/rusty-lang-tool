@@ -115,6 +115,13 @@ enum Task {
         #[arg(long, default_value = "en")]
         lang: String,
     },
+    /// Write the compound lists of `--lang`'s compound rule (`DE_COMPOUNDS`, `EN_COMPOUNDS`) to
+    /// its artifact.
+    BuildCompoundRule {
+        /// Language ISO code.
+        #[arg(long)]
+        lang: String,
+    },
     /// Build the native engine's POS tagger dictionary (`resources/<lang>/tagger.rkyv`) for `--lang`
     /// from LanguageTool's morfologik `.dict` (auto-fetched from the `*-pos-dict` Maven jar), falling
     /// back to AGID + `remap.awk` (English only). Needs `fetch-lt` for the supplements.
@@ -335,6 +342,7 @@ fn main() -> Result<()> {
         Task::GenSchema => gen_schema(),
         Task::FetchEngine => fetch_engine(),
         Task::BuildBlob { lang } => build_blob(lang_cfg(&lang)?),
+        Task::BuildCompoundRule { lang } => build_compound_rule(lang_cfg(&lang)?),
         Task::BuildTagger { lang } => build_tagger(lang_cfg(&lang)?),
         Task::BuildDisambig { lang } => build_disambig(lang_cfg(&lang)?),
         Task::BuildSynth { lang } => build_synth(lang_cfg(&lang)?),
@@ -435,7 +443,32 @@ fn build_lang(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     if cfg.synth.is_some() {
         build_synth(cfg)?;
     }
+    if cfg.compound_rule.is_some() {
+        build_compound_rule(cfg)?;
+    }
     build_blob(cfg)
+}
+
+/// Join the compound lists of the language's compound rule into its artifact, in the order LT
+/// loads them; the rule parses them at load time as LT's `CompoundRuleData` does.
+fn build_compound_rule(cfg: &rlt_lang::LangConfig) -> Result<()> {
+    let Some(rule) = cfg.compound_rule else {
+        bail!("{} has no compound rule", cfg.code);
+    };
+    let mut joined = String::new();
+    for file in rule.files {
+        let path = format!("{}/{file}", cfg.lt_resource_dir());
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {path} (run `cargo xtask fetch-lt`)"))?;
+        joined.push_str(&text);
+        if !joined.ends_with('\n') {
+            joined.push('\n');
+        }
+    }
+    let out = cfg.compound_rule_path();
+    std::fs::write(&out, &joined).with_context(|| format!("writing {out}"))?;
+    println!("wrote {out} ({} lines)", joined.lines().count());
+    Ok(())
 }
 
 /// Build the L4 artifact via the offline `pipeline/` (uv + Python 3.12). Each step is resumable: the
