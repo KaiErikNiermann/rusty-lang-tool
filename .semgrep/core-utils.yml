@@ -85,7 +85,13 @@ rules:
         - "/crates/rlt-lang/src/lib.rs"
         - "**/tests/"
         - "**/benches/"
-    pattern-regex: '"resources/(en|de|ru|fr|es|it|ar)/[a-z0-9_.-]+"'
+    patterns:
+      - pattern-regex: '"resources/(en|de|ru|fr|es|it|ar)/[a-z0-9_.-]+"'
+      # A test module names the artifact of the language it tests, as the `tests/` directories
+      # excluded above do; library code it would make default to one language is outside it.
+      # (rlt-spell's Hunspell test reads `resources/de/spell.rkyv`: the port is German-only.)
+      - pattern-not-inside: |
+          mod tests { ... }
 
   - id: share-char-boundary-snapping
     languages: [rust]

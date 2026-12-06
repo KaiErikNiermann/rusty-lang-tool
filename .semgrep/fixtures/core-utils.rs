@@ -20,3 +20,20 @@ fn cases(pattern: &str) {
     // ok: use-java-regex-translate
     let _ = crate::lookaround::compile(&translated);
 }
+
+// ruleid: use-langconfig-artifact-paths
+const DEFAULT_BLOB: &str = "resources/en/grammar.rkyv";
+
+fn load_default() -> Vec<u8> {
+    // ruleid: use-langconfig-artifact-paths
+    std::fs::read("resources/de/tagger.rkyv").unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn german_artifact() {
+        // ok: use-langconfig-artifact-paths
+        let _ = std::fs::read("resources/de/spell.rkyv");
+    }
+}
