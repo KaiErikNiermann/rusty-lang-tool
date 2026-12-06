@@ -46,6 +46,8 @@ brotli = "9.0.0"
 # web-manifest: compress every artifact (gzip + brotli) concurrently — brotli on the ~100 MB taggers
 # is the bottleneck, so fanning out across cores keeps the release job well under its CI timeout.
 rayon.workspace = true
+tree-sitter = "0.27"
+tree-sitter-java = "0.23"
 
 [lints]
 workspace = true

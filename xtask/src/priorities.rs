@@ -14,7 +14,6 @@ use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use regex::Regex;
 
 /// Where the table is written.
 pub const OUT: &str = "crates/rlt-lang/src/priority_tables.rs";
@@ -39,16 +38,57 @@ const SOURCES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The value of a rule-id constant an `id2prio.put` names (English.java:610-611 at v6.8).
+fn constant(name: &str) -> Option<&'static str> {
+    match name {
+        // languagetool-core/.../rules/LongSentenceRule.java:38
+        "LongSentenceRule.RULE_ID" => Some("TOO_LONG_SENTENCE"),
+        // languagetool-core/.../rules/LongParagraphRule.java:34
+        "LongParagraphRule.RULE_ID" => Some("TOO_LONG_PARAGRAPH"),
+        _ => None,
+    }
+}
+
 /// The `id2prio` entries of a language class, as Java leaves them: a later `put` of the same id
-/// replaces the earlier one.
+/// replaces the earlier one. The source is parsed, so a `put` inside a comment (French.java:324 at
+/// v6.8 has `//id2prio.put("PRONSUJ_NONVERBE", 10);`) or a string is not taken for one.
 fn id2prio(java: &str) -> Result<BTreeMap<String, i32>> {
-    let put = Regex::new(r#"id2prio\.put\("([^"]+)",\s*(-?\d+)\)"#)?;
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_java::LANGUAGE.into())?;
+    let tree = parser
+        .parse(java, None)
+        .context("tree-sitter returned no tree")?;
+    let text = |n: tree_sitter::Node<'_>| n.utf8_text(java.as_bytes()).unwrap_or_default();
     let mut map = BTreeMap::new();
-    for c in put.captures_iter(java) {
-        map.insert(c[1].to_owned(), c[2].parse()?);
+    let mut cursor = tree.walk();
+    // Pre-order, so the puts are visited in source order.
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "method_invocation"
+            && node.child_by_field_name("object").map(text) == Some("id2prio")
+            && node.child_by_field_name("name").map(text) == Some("put")
+            && let Some(args) = node.child_by_field_name("arguments")
+        {
+            let args: Vec<_> = args.named_children(&mut cursor).collect();
+            let [key, value] = args[..] else {
+                bail!("id2prio.put with {} arguments: {}", args.len(), text(node));
+            };
+            let (Some(key), Ok(value)) = (
+                text(key)
+                    .strip_prefix('"')
+                    .and_then(|k| k.strip_suffix('"'))
+                    .or_else(|| constant(text(key))),
+                text(value).replace(' ', "").parse::<i32>(),
+            ) else {
+                bail!("id2prio.put not of a string and an int: {}", text(node));
+            };
+            map.insert(key.to_owned(), value);
+        }
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
     }
     if map.is_empty() {
-        bail!("no id2prio.put lines");
+        bail!("no id2prio.put calls");
     }
     Ok(map)
 }
@@ -102,13 +142,27 @@ mod tests {
     use super::id2prio;
 
     #[test]
+    fn puts_in_comments_and_strings_are_not_puts() {
+        let java = r#"class L { static {
+            id2prio.put("A", 1);
+            //id2prio.put("B", 10); // commented out in LT
+            /* id2prio.put("C", 5); */
+            String s = "id2prio.put(\"D\", 7)";
+        } }"#;
+        let map = id2prio(java).unwrap();
+        assert_eq!(map.keys().collect::<Vec<_>>(), ["A"]);
+    }
+
+    #[test]
     fn a_later_put_replaces_an_earlier_one() {
-        let java = r#"id2prio.put("A", 1); // x
+        let java = r#"class L { static {
+            id2prio.put("A", 1); // x
             id2prio.put("B", -3);
-            id2prio.put("A",  2);"#;
+            id2prio.put("A",  2);
+        } }"#;
         let map = id2prio(java).unwrap();
         assert_eq!(map["A"], 2);
         assert_eq!(map["B"], -3);
-        assert!(id2prio("nothing").is_err());
+        assert!(id2prio("class L {}").is_err());
     }
 }
