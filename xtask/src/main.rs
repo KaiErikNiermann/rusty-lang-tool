@@ -338,15 +338,7 @@ fn main() -> Result<()> {
         Task::BuildSpell { lang, runtime } => {
             spell::build(&lang, runtime.as_deref(), &lt_version()).map(drop)
         }
-        Task::BuildLang { lang } => {
-            let cfg = lang_cfg(&lang)?;
-            build_tagger(cfg)?;
-            build_disambig(cfg)?;
-            if cfg.synth.is_some() {
-                build_synth(cfg)?;
-            }
-            build_blob(cfg)
-        }
+        Task::BuildLang { lang } => build_lang(lang_cfg(&lang)?),
         Task::Bench => run("cargo", &["bench", "-p", "rlt-native", "--bench", "engine"]),
         Task::BenchLt(opts) => bench::run(&opts, &lt_version()),
         Task::BenchLtRun(opts) => bench::measure(&opts),
@@ -426,6 +418,17 @@ fn main() -> Result<()> {
         Task::Fuzz { target, args } => run_fuzz(target.as_deref(), &args),
         Task::FuzzSeeds { out } => fuzz_seeds::run(&out),
     }
+}
+
+/// Build `cfg`'s per-language artifacts: tagger, disambiguation, synthesizer (where the language has
+/// one) and grammar blob.
+fn build_lang(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
+    build_tagger(cfg)?;
+    build_disambig(cfg)?;
+    if cfg.synth.is_some() {
+        build_synth(cfg)?;
+    }
+    build_blob(cfg)
 }
 
 /// Build the L4 artifact via the offline `pipeline/` (uv + Python 3.12). Each step is resumable: the
