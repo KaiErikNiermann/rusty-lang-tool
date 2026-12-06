@@ -1,0 +1,36 @@
+[package]
+name = "rlt-spell"
+description = "LanguageTool 6.8's spelling verdicts (isMisspelled, multi-token suggestions) for en-US and de-DE, without the JVM. Compiles to wasm32."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# The artifact container (`spell.rkyv`), read through `rlt_ir::align_bytes` like the other artifacts.
+rkyv.workspace = true
+rlt-ir.workspace = true
+# `push_unique` (`MultitokenSpeller.addToMap`).
+rlt-core.workspace = true
+# English: morfologik-speller's `Speller` over LT's binary dictionary and the plain-text word lists.
+rlt-morfologik.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+regex.workspace = true
+# Java's character classes and `Normalizer` (NFD) on UTF-16 code units, the same crates and versions
+# rlt-morfologik's speller uses.
+icu_casemap = "~2.2"
+icu_normalizer = "2.2"
+icu_properties = "2.2"
+# `LevenshteinDistance.getDefaultInstance()` of commons-text: the plain unit-cost edit distance, here
+# over UTF-16 code units as Java compares `char`s.
+strsim = "0.11"
+
+[dev-dependencies]
+# The agreement test reads the Java probe's JSON lines.
+serde_json.workspace = true
+
+[lints]
+workspace = true

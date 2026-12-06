@@ -2049,6 +2049,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rlt-spell"
+version = "0.0.0"
+dependencies = [
+ "icu_casemap",
+ "icu_normalizer",
+ "icu_properties",
+ "regex",
+ "rkyv",
+ "rlt-core",
+ "rlt-ir",
+ "rlt-morfologik",
+ "serde_json",
+ "strsim",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "rlt-tagger"
 version = "0.0.0"
 dependencies = [

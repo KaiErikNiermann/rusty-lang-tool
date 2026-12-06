@@ -12,6 +12,7 @@ members = [
     "crates/rlt-cli",
     "crates/rlt-wasm",
     "crates/rlt-chunk",
+    "crates/rlt-spell",
     "crates/rusty-lang-tool",
     "xtask",
 ]
@@ -89,6 +90,7 @@ rlt-tagger = { path = "crates/rlt-tagger" }
 rlt-native = { path = "crates/rlt-native" }
 rlt-cli = { path = "crates/rlt-cli" }
 rlt-chunk = { path = "crates/rlt-chunk" }
+rlt-spell = { path = "crates/rlt-spell" }
 
 # Pedantic clippy baseline, applied across the workspace via `[lints] workspace = true`.
 [workspace.lints.clippy]
