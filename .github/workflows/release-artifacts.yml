@@ -65,6 +65,35 @@ jobs:
             echo "::endgroup::"
           done
 
+      # The L3 confusion models need n-gram counts: Norvig's for en, LT's own Lucene n-grams for
+      # de/fr/es (1.6-1.8 GB downloads each, dumped by a JVM extractor) and a Leipzig corpus for ru.
+      # The dumped counts depend only on those corpora, so they are cached by the URLs that name them;
+      # the downloads are removed after each language to stay within the runner's disk.
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - name: Key the n-gram cache by the corpus URLs
+        id: ngram-key
+        run: echo "key=ngram-counts-$(grep -oE 'https://[^"]+(ngram|corpora)[^"]+' xtask/src/main.rs | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cache n-gram counts
+        uses: actions/cache@v6
+        with:
+          path: |
+            resources/ngrams
+            resources/*/ngrams/count_1w.txt
+            resources/*/ngrams/count_2w.txt
+            resources/*/ngrams/sentences.txt
+          key: ${{ steps.ngram-key.outputs.key }}
+      - name: Build the L3 confusion models
+        run: |
+          cargo run -p xtask -- fetch-ngrams
+          for code in $(cargo run -q -p xtask -- lang-codes --confusion); do
+            echo "::group::build-confusion $code"
+            cargo run -p xtask -- build-confusion --lang "$code"
+            rm -rf "resources/$code/ngrams/lt-ngrams.zip" "resources/$code/ngrams/lt-index" "resources/$code/ngrams/leipzig.tar.gz"
+            echo "::endgroup::"
+          done
+          ls -la resources/*/confusion.rkyv
+
       - name: Gzip + hash into web-artifacts.json
         run: cargo run -p xtask -- web-manifest --out dist/web-artifacts
 
