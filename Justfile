@@ -90,6 +90,19 @@ build-lang lang:
 build-synth lang="de":
     cargo run -p xtask -- build-synth --lang {{lang}}
 
+# Build the English chunker artifact (resources/en/chunker.rkyv) from LT's OpenNLP model jars
+build-chunker:
+    cargo run -p xtask -- build-chunker --lang en
+
+# Every stage of LT's English chunker over the coverage corpus (needs `just coverage en` first)
+chunk-probe:
+    java -cp "tools/lt-runtime/$(just lt-version)/en/*" tools/opennlp-probe/OpenNlpProbe.java sentences \
+        < target/coverage/en/outcomes.jsonl > target/coverage/en/opennlp-probe.jsonl
+
+# The chunker against OpenNLP and LT on the corpus: agreement per stage, load and sentence times
+chunk-check:
+    cargo test --release -p rlt-chunk -- --nocapture
+
 # Build every configured language's artifacts
 build-all:
     for c in $(cargo run -q -p xtask -- lang-codes); do \
