@@ -1371,12 +1371,38 @@ impl Matcher {
     }
 }
 
+/// Which readings of a token a test sees.
+///
+/// LT tests a `scope="next"` exception against only the first reading of the next token when the
+/// element has no skip, and against every reading of the token after a skip
+/// (`AbstractPatternRulePerformer.java:181-189` at v6.8). A [`Token`] keeps its tags and lemmas as
+/// two deduplicated lists in reading order, so the first reading is the first tag and lemma.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Readings {
+    All,
+    First,
+}
+
+impl Readings {
+    fn of(self, token: &Token) -> (&[String], &[String]) {
+        match self {
+            Readings::All => (&token.lemmas, &token.tags),
+            Readings::First => (
+                &token.lemmas[..token.lemmas.len().min(1)],
+                &token.tags[..token.tags.len().min(1)],
+            ),
+        }
+    }
+}
+
 impl Matcher {
     /// `scope="next"` exceptions of every constraint in this position, tested against `token`.
-    fn blocks_next(&self, tokens: &[Token], k: usize) -> bool {
+    fn blocks_next(&self, tokens: &[Token], k: usize, readings: Readings) -> bool {
         match self {
-            Matcher::One(m) => m.blocks_next(tokens, k),
-            Matcher::Or(ms) | Matcher::And(ms) => ms.iter().any(|m| m.blocks_next(tokens, k)),
+            Matcher::One(m) => m.blocks_next(tokens, k, readings),
+            Matcher::Or(ms) | Matcher::And(ms) => {
+                ms.iter().any(|m| m.blocks_next(tokens, k, readings))
+            }
         }
     }
 }
@@ -1398,8 +1424,8 @@ impl TokenMatcher {
         // against the token before it. `next` ones are applied by `match_elements`, see
         // `blocks_next`.
         !self.exceptions.iter().any(|e| match e.scope {
-            ExceptionScope::Current => e.exception_hits(tokens, k),
-            ExceptionScope::Previous => k > 0 && e.exception_hits(tokens, k - 1),
+            ExceptionScope::Current => e.exception_hits(tokens, k, Readings::All),
+            ExceptionScope::Previous => k > 0 && e.exception_hits(tokens, k - 1, Readings::All),
             ExceptionScope::Next => false,
         })
     }
@@ -1425,18 +1451,18 @@ impl TokenMatcher {
     }
 
     /// Whether this matcher, used as an exception, hits `tokens[k]` (with its `spacebefore`).
-    fn exception_hits(&self, tokens: &[Token], k: usize) -> bool {
+    fn exception_hits(&self, tokens: &[Token], k: usize, readings: Readings) -> bool {
         self.space_before
             .is_none_or(|want| has_space_before(tokens, k) == want)
-            && self.constraint(&tokens[k], tokens, &RefCtx::NONE)
+            && self.constraint_on(&tokens[k], readings, tokens, &RefCtx::NONE)
     }
 
     /// Whether `token` matches one of this matcher's `scope="next"` exceptions (see
-    /// `match_elements` for which tokens that is tested against).
-    fn blocks_next(&self, tokens: &[Token], k: usize) -> bool {
+    /// `match_elements` for which tokens and readings that is tested against).
+    fn blocks_next(&self, tokens: &[Token], k: usize, readings: Readings) -> bool {
         self.exceptions
             .iter()
-            .any(|e| e.scope == ExceptionScope::Next && e.exception_hits(tokens, k))
+            .any(|e| e.scope == ExceptionScope::Next && e.exception_hits(tokens, k, readings))
     }
 
     /// The text and POS constraint with `negate`/`negate_pos`, ignoring exceptions. As in LT's
@@ -1444,11 +1470,23 @@ impl TokenMatcher {
     /// $(\text{text\_ok} \oplus \text{negate}) \land (\text{tag\_ok} \oplus \text{negate\_pos})$,
     /// and a negated token without text matches nothing.
     fn constraint(&self, token: &Token, tokens: &[Token], ctx: &RefCtx<'_>) -> bool {
+        self.constraint_on(token, Readings::All, tokens, ctx)
+    }
+
+    /// [`Self::constraint`] on the given readings of `token`.
+    fn constraint_on(
+        &self,
+        token: &Token,
+        readings: Readings,
+        tokens: &[Token],
+        ctx: &RefCtx<'_>,
+    ) -> bool {
+        let (lemmas, tags) = readings.of(token);
         // LT's `PatternToken.getTestToken`: `inflected` tests the lemma, falling back to the surface
         // form for a reading without one; literal and regex text alike.
         let surface = std::slice::from_ref(&token.text);
-        let subjects = if self.inflected && !token.lemmas.is_empty() {
-            token.lemmas.as_slice()
+        let subjects = if self.inflected && !lemmas.is_empty() {
+            lemmas
         } else {
             surface
         };
@@ -1476,8 +1514,8 @@ impl TokenMatcher {
         // holds, so `negate_pos` alone matches nothing.
         let tag_ok = match &self.postag {
             None => !self.negate_pos,
-            Some(_) if token.tags.is_empty() => self.negate_pos,
-            Some(p) => token.tags.iter().any(|t| p.matches(t) != self.negate_pos),
+            Some(_) if tags.is_empty() => self.negate_pos,
+            Some(p) => tags.iter().any(|t| p.matches(t) != self.negate_pos),
         };
         text_ok && tag_ok
     }
@@ -1650,7 +1688,7 @@ fn match_elements(
         if count > 0
             && ti + 1 < tokens.len()
             && prev_skip == 0
-            && elem.matcher.blocks_next(tokens, ti + 1)
+            && elem.matcher.blocks_next(tokens, ti + 1, Readings::First)
         {
             break; // depends only on `ti`, so larger counts are blocked too
         }
@@ -1658,7 +1696,10 @@ fn match_elements(
         let base = ti + count;
         let skip_end = (base + elem.skip).min(tokens.len());
         for next in base..=skip_end {
-            if elem.skip > 0 && next < tokens.len() && elem.matcher.blocks_next(tokens, next) {
+            if elem.skip > 0
+                && next < tokens.len()
+                && elem.matcher.blocks_next(tokens, next, Readings::All)
+            {
                 break;
             }
             if let Some(end) = match_elements(elements, ei + 1, tokens, next, scratch, synth) {
@@ -3337,6 +3378,54 @@ mod tests {
         )]);
         assert_eq!(
             checked.grammar_diagnostics(text, &plain(text)),
+            [] as [Diagnostic; 0]
+        );
+    }
+
+    #[test]
+    fn next_scope_exception_without_skip_sees_only_the_first_reading() {
+        // VERB_APOSTROPHE_S[4]: `'s` with `<exception scope="next" postag="VBN"/>` before "used"
+        // (JJ, VBD, VBN). LT tests the next token's first reading only when there is no skip
+        // (AbstractPatternRulePerformer.java:186-189 at v6.8), so the exception does not fire.
+        let exc_vbn = |skip| {
+            Construct::Token(TokenPat {
+                text: Some("'s".to_owned()),
+                skip,
+                exceptions: vec![rlt_ir::ExceptionPat {
+                    postag: Some("VBN".to_owned()),
+                    scope: rlt_ir::ExceptionScope::Next,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        };
+        let text = "get 's used";
+        let words: [(&str, &[&str], &[&str]); 3] = [
+            ("get", &["VB"], &["get"]),
+            ("'s", &["POS"], &["'s"]),
+            ("used", &["JJ", "VBD", "VBN"], &["used", "use"]),
+        ];
+        let analysis = analyze(text, &words);
+        let rule = IrMatcher::new(&[rule_of("FIRST", vec![lit("get"), exc_vbn(None)])]);
+        assert_eq!(rule.grammar_diagnostics(text, &analysis).len(), 1);
+        // A first reading that is VBN does block it.
+        let vbn_first: [(&str, &[&str], &[&str]); 3] = [
+            words[0],
+            words[1],
+            ("used", &["VBN", "JJ"], &["use", "used"]),
+        ];
+        assert_eq!(
+            rule.grammar_diagnostics(text, &analyze(text, &vbn_first)),
+            [] as [Diagnostic; 0]
+        );
+        // After a skip LT tests every reading of the token reached, so any VBN reading blocks.
+        let skipping =
+            IrMatcher::new(&[rule_of("ALL", vec![lit("get"), exc_vbn(Some(1)), lit("x")])]);
+        let skip_text = "get 's used x";
+        let skip_words: [(&str, &[&str], &[&str]); 4] =
+            [words[0], words[1], words[2], ("x", &[], &[])];
+        assert_eq!(
+            skipping.grammar_diagnostics(skip_text, &analyze(skip_text, &skip_words)),
             [] as [Diagnostic; 0]
         );
     }
