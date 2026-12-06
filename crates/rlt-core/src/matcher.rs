@@ -1992,8 +1992,9 @@ fn rewrite(
     }
 }
 
-/// The source surface of the token(s) captured by the `no`-th (1-based) pattern element, or `None` if
-/// that element matched nothing. Shared by suggestion and message rendering.
+/// The text of the token(s) captured by the `no`-th (1-based) pattern element, or `None` if that
+/// element matched nothing: one token's own text, or the source span of several. Shared by suggestion
+/// and message rendering.
 fn captured_surface(
     no: usize,
     text: &str,
@@ -2004,6 +2005,11 @@ fn captured_surface(
         .get(capture_index(no, captures)?)
         .copied()
         .flatten()?;
+    // LT renders a reference from the token's text, which its tokenizer may have normalised (the
+    // English one turns `’s` into `'s`), not from the source (MatchState.java:116-117 at v6.8).
+    if te - ts == 1 {
+        return Some(tokens[ts].text.clone());
+    }
     text.get(tokens[ts].span.start..tokens[te - 1].span.end)
         .map(str::to_owned)
 }
@@ -3234,6 +3240,29 @@ mod tests {
 
     fn text(t: &str) -> SugPart {
         SugPart::Text(t.to_owned())
+    }
+
+    #[test]
+    fn a_reference_renders_the_token_text_not_the_source() {
+        // APOSTROPHE_IN_DATES[1]: LT's English tokenizer turns `’s` into `'s`, and `<match no="2"
+        // regexp_match="'" regexp_replace=""/>` works on that text (MatchState.java:116-117 at v6.8).
+        let matcher = IrMatcher::new(&[rlt_ir::Rule {
+            suggestions: vec![IrSuggestion {
+                parts: vec![
+                    copy(1),
+                    SugPart::Token {
+                        no: 2,
+                        case: Case::Keep,
+                        transform: Some(("'".to_owned(), String::new())),
+                    },
+                ],
+            }],
+            ..rule_of("DATES", vec![lit("1990"), lit("'s")])
+        }]);
+        let text = "1990 ’s";
+        let mut analysis = analyze(text, &[("1990", &[], &[]), ("’s", &[], &[])]);
+        analysis.tokens[1].text = "'s".to_owned();
+        assert_eq!(replacements(&matcher, text, &analysis), ["1990s"]);
     }
 
     #[test]
