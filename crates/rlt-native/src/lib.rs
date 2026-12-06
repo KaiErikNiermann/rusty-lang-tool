@@ -351,10 +351,12 @@ impl Segmenter {
 
 /// Add the tokenizer-level **structural** tags LanguageTool's tagger assigns by token *shape* — the
 /// ones grammar rules anchor on heavily but the morphological lexicon doesn't carry. The tag *strings*
-/// come from the language's [`TagSet`] (English Penn `CD`/`PCT`/`NNP` vs German STTS `ZAL`/…/`EIG`):
+/// come from the language's [`TagSet`] (English Penn `CD`/`PCT` vs German STTS `ZAL`/…):
 /// - all-digit token → `digit_tag` (a replacement, per `<token regexp>\d+</token>`);
 /// - punctuation → `punctuation_tag`, plus the per-character literal class;
-/// - an out-of-lexicon word → `proper_noun_tag` if capitalized, else `oov_tag`.
+/// - an out-of-lexicon word → `oov_tag`, capitalised or not, as LT's taggers leave it without
+///   readings (an earlier proper-noun guess for capitalised words hid them from
+///   `postag="UNKNOWN"`, which the multi-word spelling rules match).
 fn push_structural_tags(token: &mut Token, tagset: &TagSet) {
     let text = token.text.as_str();
     if !text.is_empty() && text.chars().all(is_decimal_digit) {
@@ -375,15 +377,7 @@ fn push_structural_tags(token: &mut Token, tagset: &TagSet) {
         return;
     }
     if token.tags.is_empty() {
-        let capitalized = text.chars().next().is_some_and(char::is_uppercase);
-        push_unique(
-            &mut token.tags,
-            if capitalized {
-                tagset.proper_noun_tag
-            } else {
-                tagset.oov_tag
-            },
-        );
+        push_unique(&mut token.tags, tagset.oov_tag);
     }
 }
 

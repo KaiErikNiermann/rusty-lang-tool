@@ -1308,7 +1308,7 @@ fn lang_cfg(code: &str) -> Result<&'static rlt_lang::LangConfig> {
 /// structural tagset for `code`, from the fetched LT checkout. Reuses the morfologik reader and the
 /// repo path layout; works before the language has a config (so it can guide that config). The grep
 /// of `grammar.xml`/`disambiguation.xml` surfaces the most-referenced postags so the author picks the
-/// `proper_noun_tag`/`punctuation_tag`/`digit_tag` that match the most rules.
+/// `punctuation_tag`/`digit_tag` that match the most rules.
 #[allow(
     clippy::too_many_lines,
     reason = "a single linear diagnostic dump; splitting hurts readability"
@@ -1590,7 +1590,6 @@ fn lang_manifest(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     let tagset_values = [
         ("digit_tag", cfg.tagset.digit_tag),
         ("punctuation_tag", cfg.tagset.punctuation_tag),
-        ("proper_noun_tag", cfg.tagset.proper_noun_tag),
         ("oov_tag", cfg.tagset.oov_tag),
     ]
     .into_iter()

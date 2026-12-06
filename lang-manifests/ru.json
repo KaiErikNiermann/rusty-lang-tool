@@ -48,7 +48,6 @@
   "tagset_values": {
     "digit_tag": "NumC:Nom",
     "oov_tag": "UNKNOWN",
-    "proper_noun_tag": "NN:Name:Masc:Sin:Nom",
     "punctuation_tag": "PNCT"
   }
 }

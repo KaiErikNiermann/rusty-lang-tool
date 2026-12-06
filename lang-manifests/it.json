@@ -48,7 +48,6 @@
   "tagset_values": {
     "digit_tag": "DET-NUM-CARD",
     "oov_tag": "UNKNOWN",
-    "proper_noun_tag": "NPR",
     "punctuation_tag": "PON"
   }
 }

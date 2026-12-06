@@ -26,7 +26,7 @@ If the new language needs none of these, it is pure data. If it needs a NEW one,
 
 3. **Author the `LangConfig`.** Add a `static XX` const + a `config()` arm in `crates/rlt-lang/src/lib.rs`. Fields from inspect:
    - `pos_dict`: `PosDict::Repo { dict_file, info_file }` if the dict ships in the repo (ru/ar), else `PosDict::Maven {…}` (en/de — verify the artifact/version).
-   - `tagset`: `digit_tag`/`punctuation_tag`/`proper_noun_tag` from the most-referenced postags; `oov_tag` = `"UNKNOWN"`, `sent_start`/`sent_end` universal. `punctuation_chars` = the shared set plus any script-specific marks (e.g. Arabic `،؛؟`).
+   - `tagset`: `digit_tag`/`punctuation_tag` from the most-referenced postags; `oov_tag` = `"UNKNOWN"`, `sent_start`/`sent_end` universal. `punctuation_chars` = the shared set plus any script-specific marks (e.g. Arabic `،؛؟`).
    - `sources`: usually all false (`confusion:true` only if inspect shows ≥1 confusion pair).
    - `spell.alphabet`: the inspect-derived base letters (no combining marks).
    - `normalization`: `StripCombiningMarks` iff inspect reports an unvocalized dict for a mark-using script, else `None`.

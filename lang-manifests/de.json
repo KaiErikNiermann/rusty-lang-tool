@@ -48,7 +48,6 @@
   "tagset_values": {
     "digit_tag": "ZAN",
     "oov_tag": "UNKNOWN",
-    "proper_noun_tag": "EIG:NOM:SIN:MAS",
     "punctuation_tag": "PKT"
   }
 }

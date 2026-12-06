@@ -48,7 +48,6 @@
   "tagset_values": {
     "digit_tag": "CD",
     "oov_tag": "UNKNOWN",
-    "proper_noun_tag": "NA-;-1U-;---",
     "punctuation_tag": "PCT"
   }
 }

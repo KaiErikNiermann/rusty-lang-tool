@@ -48,7 +48,6 @@
   "tagset_values": {
     "digit_tag": "Z",
     "oov_tag": "UNKNOWN",
-    "proper_noun_tag": "NP00000",
     "punctuation_tag": "_PUNCT"
   }
 }

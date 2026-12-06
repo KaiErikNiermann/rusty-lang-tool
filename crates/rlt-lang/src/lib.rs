@@ -207,9 +207,8 @@ pub struct TagSet {
     pub punctuation_classes: &'static [(&'static str, &'static str)],
     /// The characters treated as `punctuation_tag` punctuation.
     pub punctuation_chars: &'static [char],
-    /// Tag for a capitalized out-of-lexicon word (Penn `NNP`, German `EIG`).
-    pub proper_noun_tag: &'static str,
-    /// Tag for a lower-case out-of-lexicon word (`UNKNOWN`, universal).
+    /// Tag for an out-of-lexicon word (`UNKNOWN`, universal: LT's taggers leave such a word without
+    /// readings, which `postag="UNKNOWN"` matches).
     pub oov_tag: &'static str,
     /// Sentence-start sentinel tag (`SENT_START`, universal).
     pub sent_start: &'static str,
@@ -505,7 +504,6 @@ pub static EN: LangConfig = LangConfig {
             (";", ":"),
         ],
         punctuation_chars: PCT_CHARS,
-        proper_noun_tag: "NNP",
         oov_tag: "UNKNOWN",
         sent_start: "SENT_START",
         sent_end: "SENT_END",
@@ -575,7 +573,6 @@ pub static DE: LangConfig = LangConfig {
         punctuation_tag: "PKT",
         punctuation_classes: &[],
         punctuation_chars: PCT_CHARS,
-        proper_noun_tag: "EIG:NOM:SIN:MAS",
         oov_tag: "UNKNOWN",
         sent_start: "SENT_START",
         sent_end: "SENT_END",
@@ -668,7 +665,6 @@ pub static RU: LangConfig = LangConfig {
         punctuation_tag: "PNCT",
         punctuation_classes: &[],
         punctuation_chars: PCT_CHARS,
-        proper_noun_tag: "NN:Name:Masc:Sin:Nom",
         oov_tag: "UNKNOWN",
         sent_start: "SENT_START",
         sent_end: "SENT_END",
@@ -714,7 +710,6 @@ pub static AR: LangConfig = LangConfig {
         punctuation_tag: "PCT",
         punctuation_classes: &[],
         punctuation_chars: AR_PCT_CHARS,
-        proper_noun_tag: "NA-;-1U-;---",
         oov_tag: "UNKNOWN",
         sent_start: "SENT_START",
         sent_end: "SENT_END",
@@ -760,7 +755,6 @@ pub static FR: LangConfig = LangConfig {
         punctuation_tag: "M",
         punctuation_classes: &[],
         punctuation_chars: PCT_CHARS,
-        proper_noun_tag: "Z",
         oov_tag: "UNKNOWN",
         sent_start: "SENT_START",
         sent_end: "SENT_END",
@@ -811,7 +805,6 @@ pub static ES: LangConfig = LangConfig {
         punctuation_tag: "_PUNCT",
         punctuation_classes: &[],
         punctuation_chars: PCT_CHARS,
-        proper_noun_tag: "NP00000",
         oov_tag: "UNKNOWN",
         sent_start: "SENT_START",
         sent_end: "SENT_END",
@@ -853,7 +846,6 @@ pub static IT: LangConfig = LangConfig {
         punctuation_tag: "PON",
         punctuation_classes: &[],
         punctuation_chars: PCT_CHARS,
-        proper_noun_tag: "NPR",
         oov_tag: "UNKNOWN",
         sent_start: "SENT_START",
         sent_end: "SENT_END",
