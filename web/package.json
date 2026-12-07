@@ -16,7 +16,7 @@
     "lint": "eslint . && pnpm run lint:css",
     "lint:css": "stylelint \"src/styles/**/*.css\"",
     "lint:fix": "eslint . --fix",
-    "test": "pnpm --filter rusty-lang-tool test",
+    "test": "pnpm --filter rusty-lang-tool test && vitest run --dir src",
     "lib": "pnpm --filter rusty-lang-tool run build"
   },
   "devDependencies": {
@@ -56,7 +56,8 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "valibot": "^1.6.0",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@appulsauce/ninja-keys": "^1.3.0",

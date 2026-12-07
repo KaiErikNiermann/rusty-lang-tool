@@ -112,8 +112,9 @@ jobs:
             # the whole engine, so any crate change counts, as do the toolchain and this workflow.
             web:
               - 'web/**'
-              # The benchmarks page reads its numbers from here at build time.
+              # The docs read their numbers from these at build time (web/src/lib/metrics).
               - 'bench/results/**'
+              - 'metrics/**'
               - 'crates/**'
               - 'Cargo.toml'
               - 'Cargo.lock'

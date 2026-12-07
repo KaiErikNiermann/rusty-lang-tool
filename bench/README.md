@@ -21,8 +21,8 @@ With `--scaling`, it also checks texts of 250 to 64 000 characters (three per si
 
 The two checkers are not doing the same work, so a ratio between them is not a measure of how fast either implementation is.
 
-- We run fewer rules. We compile about 97% of the pattern rules we convert from LanguageTool 6.8's English and German `grammar.xml` (5204 of 5347 and 4485 of 4618), but none of LanguageTool's rules written in Java and none of the pattern rules that need a Java filter or a construct the converter does not lower. For English, the restricted run turned off 795 of LanguageTool's 5827 active rules. It removes most of the difference; what remains is listed in its result file (`compiled_ids_unknown_to_lt`: rule ids we compile that LanguageTool's rule list does not contain, 210 for English and 3 for German).
-- Our output is not LanguageTool's. Of the errors marked in LanguageTool's rule examples we reproduce about 85% in German (5725 of 6708) and 68% in English (5812 of 8531) (the oracle tests, 2026-11-23), so a check that finds less can also be a check that does less.
+- We run fewer rules. We compile most of the pattern rules we convert from LanguageTool's English and German `grammar.xml` (each run's `<lang>/rules.json` has the counts), but none of LanguageTool's rules written in Java and none of the pattern rules that need a Java filter we have not ported or a construct the converter does not lower. The restricted run turns off every other rule (`active_rules_before` and `active_rules_after` in its result files); what remains of the difference is listed there too (`compiled_ids_unknown_to_lt`: rule ids we compile that LanguageTool's rule list does not contain).
+- Our output is not LanguageTool's. We reproduce only part of the errors marked in LanguageTool's rule examples (`cargo xtask coverage --lang <code> --record` writes the counts to `metrics/coverage/`; the docs' benchmarks page quotes the current ones), so a check that finds less can also be a check that does less.
 - LanguageTool is built for 30+ languages, a server, remote rules and user dictionaries; part of the time and memory it uses probably goes to that generality, which we do not have. This was not measured separately.
 - The JVM decides its own heap size. Its peak resident memory reflects the default heap limit (a quarter of the machine's memory), not what LanguageTool needs; the heap in use after a full GC is the lower bound.
 - The corpus is LanguageTool's examples: short, dense with errors, and written to trigger rules. Ordinary prose has fewer errors and would give both checkers less to do.
@@ -36,3 +36,7 @@ cargo xtask bench-lt --remote user@host --java PATH    # on another machine over
 ```
 
 `--remote` copies the release binaries (Harper's worker too, when built), the `.rkyv` artifacts, LanguageTool's jars and the corpus to `~/bench-rlt/` on the host with rsync and runs the measuring step there under `pm run --ssh`. The host needs `pm` and a Java 21 runtime, nothing else.
+
+## Quoting a run in the docs
+
+The docs site reads every number it quotes from committed results instead of from its text: `metrics/docs.json` names the benchmark run in `bench/results/` and the coverage snapshot in `metrics/coverage/` that its pages report, and `just docs-metrics --bench <id|latest> --coverage <id|latest>` changes it. A page quotes a number with `<Metric of="…" />` (`web/src/lib/metrics/index.ts` lists the names); an unknown name or run fails the build.

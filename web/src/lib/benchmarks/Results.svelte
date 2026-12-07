@@ -1,11 +1,11 @@
 <!--
-  The benchmark charts and the full table, from the newest run in bench/results (see data.ts): time
+  The benchmark charts and the full table, from the run metrics/docs.json pins (see data.ts): time
   per sentence, the cold first pass against warm passes, start-up, peak memory, our checker before
   and after the matcher prefilters, and how time and memory scale with text size.
 -->
 <script lang="ts">
   import BarChart, { type Group, type Series } from "./BarChart.svelte";
-  import { BEFORE_PREFILTER, latest, row, runs, type Checker, type Row } from "./data";
+  import { BEFORE_PREFILTER, current, row, runs, scalingRun, type Checker, type Row } from "./data";
   import ScalingChart from "./ScalingChart.svelte";
 
   const LANGUAGES = [
@@ -25,10 +25,9 @@
     { key: "harper", label: "Harper (English only)", color: "var(--color-series-3)" },
   ];
 
-  /** The checkers the latest run measured, in the order above. */
-  const measured = CHECKERS.filter((c) => latest?.rows.some((r) => r.checker === c.key));
+  /** The checkers the pinned run measured, in the order above. */
+  const measured = CHECKERS.filter((c) => current.rows.some((r) => r.checker === c.key));
   const before = runs.find((r) => r.id === BEFORE_PREFILTER);
-  const scalingRun = runs.findLast((r) => r.scaling.length > 0);
 
   type Pick = (r: Row) => number | null | undefined;
   type Spread = (r: Row) => readonly [number, number] | undefined;
@@ -37,7 +36,7 @@
   const groups = (variants: readonly (readonly [string, Pick, Spread?])[]): Group[] =>
     LANGUAGES.flatMap(({ code, label }) =>
       variants.map(([suffix, pick, spread]) => {
-        const rows = measured.map((c) => [c.key, row(latest, code, c.key)] as const);
+        const rows = measured.map((c) => [c.key, row(current, code, c.key)] as const);
         return {
           label: suffix ? `${label}, ${suffix}` : label,
           values: Object.fromEntries(rows.map(([k, r]) => [k, r ? (pick(r) ?? undefined) : undefined])),
@@ -55,7 +54,7 @@
   ];
   const range = (s: { min: number; max: number } | null | undefined) =>
     s ? ([s.min, s.max] as const) : undefined;
-  const hasCold = latest?.rows.some((r) => r.kinds.sentence.cold_ms_per_text) ?? false;
+  const hasCold = current.rows.some((r) => r.kinds.sentence.cold_ms_per_text);
 
   /** Fewer decimals for larger times: 1.61, 24.4, 1580 (ms). */
   const ms = (v: number): string => {
@@ -67,7 +66,7 @@
     v === undefined ? "" : v.toFixed(digits);
 
   const beforeAfter: Group[] = LANGUAGES.map(({ code, label }) => {
-    const [b, a] = [row(before, code, "rusty-lang-tool"), row(latest, code, "rusty-lang-tool")];
+    const [b, a] = [row(before, code, "rusty-lang-tool"), row(current, code, "rusty-lang-tool")];
     return {
       label,
       values: { before: b?.kinds.sentence.latency_ms.p50, after: a?.kinds.sentence.latency_ms.p50 },
@@ -76,11 +75,11 @@
   });
 </script>
 
-{#if latest}
+{#if current}
   <p class="text-sm text-ink-dim">
-    Measured {latest.build.date} at commit <code>{latest.build.commit}</code> against LanguageTool
-    {latest.build.languagetool}, on {latest.machine.cpu} ({latest.machine.logical_cpus} threads,
-    {latest.machine.memory_gib} GiB), {latest.machine.java}. Each checker ran in {latest.rows[0]?.repeats ??
+    Measured {current.build.date} at commit <code>{current.build.commit}</code> against LanguageTool
+    {current.build.languagetool}, on {current.machine.cpu} ({current.machine.logical_cpus} threads,
+    {current.machine.memory_gib} GiB), {current.machine.java}. Each checker ran in {current.rows[0]?.repeats ??
       1} separate processes; per-text times are the median of 5 passes after 3 warm-up passes, then the
     median over the processes.
   </p>
@@ -126,13 +125,13 @@
     unit="MiB"
   />
 
-  {#if before && before.id !== latest.id}
+  {#if before && before.id !== current.id}
     <BarChart
       title="rusty-lang-tool before and after the matcher prefilters"
-      caption="Median time per sentence, in ms, at {before.build.commit} and at {latest.build.commit}, same machine; whiskers span the 25th to 75th percentile"
+      caption="Median time per sentence, in ms, at {before.build.commit} and at {current.build.commit}, same machine; whiskers span the 25th to 75th percentile"
       series={[
         { key: "before", label: `at ${before.build.commit}`, color: "var(--color-series-before)" },
-        { key: "after", label: `at ${latest.build.commit}`, color: "var(--color-series-1)" },
+        { key: "after", label: `at ${current.build.commit}`, color: "var(--color-series-1)" },
       ]}
       groups={beforeAfter}
       format={ms}
@@ -160,7 +159,7 @@
       <tbody>
         {#each LANGUAGES as l (l.code)}
           {#each measured as c (c.key)}
-            {@const r = row(latest, l.code, c.key)}
+            {@const r = row(current, l.code, c.key)}
             {#if r}
               <tr>
                 <td class="name">{l.label}</td>

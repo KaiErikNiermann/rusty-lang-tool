@@ -1,0 +1,19 @@
+{
+  "commit": "aa92f9d",
+  "date": "2026-12-07",
+  "language": "de",
+  "languagetool": "6.8",
+  "time": "2026-12-07T22:26:28+01:00",
+  "totals": {
+    "lt_any": 6114,
+    "lt_false_positives": 49,
+    "lt_grammar": 6068,
+    "negatives": 3516,
+    "ours": 6136,
+    "ours_false_positives": 74,
+    "ours_not_lt": 141,
+    "ours_on_lt": 6187,
+    "ours_on_lt_false_positives": 52,
+    "positives": 6708
+  }
+}
