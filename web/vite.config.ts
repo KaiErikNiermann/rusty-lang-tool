@@ -6,13 +6,10 @@ import { fileURLToPath } from "node:url";
 import { sveltekit } from "@sveltejs/kit/vite";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 import tailwindcss from "@tailwindcss/vite";
-import type { Root } from "hast";
-import { escapeSvelte, mdsvex, type MdsvexOptions } from "mdsvex";
-import rehypeSlug from "rehype-slug";
-import { visit } from "unist-util-visit";
+import { mdsvex } from "mdsvex";
 import { defineConfig, type Connect, type Plugin } from "vite";
 
-import { highlight } from "./highlight.ts";
+import { loadHighlight } from "./highlight.ts";
 
 const ARTIFACTS_DIR = fileURLToPath(new URL("static/artifacts", import.meta.url));
 
@@ -53,43 +50,18 @@ const base: "" | `/${string}` = process.env.BASE_PATH
   ? `/${process.env.BASE_PATH.replace(/^\/+/, "")}`
   : "";
 
-/**
- * Markdown links are written from the site root (`/docs/using/installing`); this puts the base path in
- * front, so they work under `/<repo>/` on Pages. The prerender crawl fails the build on any that break.
- */
-function prefixLinks(tree: Root): void {
-  visit(tree, "element", (node) => {
-    const href = node.properties["href"];
-    if (typeof href === "string" && /^\/(?!\/)/.test(href)) {
-      node.properties["href"] = `${base}${href}`;
-    }
-  });
-}
-
-/**
- * Puts each table in a box that scrolls sideways on its own, so a table wider than a phone does not
- * make the whole page scroll. The table keeps `display: table` (and its semantics).
- */
-function wrapTables(tree: Root): void {
-  visit(tree, "element", (node, index, parent) => {
-    if (!parent || index === undefined || node.tagName !== "table") return;
-    parent.children[index] = {
-      type: "element",
-      tagName: "div",
-      properties: { className: ["table-scroll"] },
-      children: [node],
-    };
-    return "skip";
-  });
-}
-
-const mdsvexOptions: MdsvexOptions = {
+// Markdown links are written from the site root (`/docs/using/installing`); `links.base` puts the base
+// path in front, so they work under `/<repo>/` on Pages. The prerender crawl fails the build on any
+// that break. Each table is replaced by markdown.ts's wrapper, which scrolls sideways on its own.
+const markdown = mdsvex({
   extensions: [".md"],
-  highlight: {
-    highlighter: async (code, lang) => `{@html \`${escapeSvelte(await highlight(code, lang))}\`}`,
-  },
-  rehypePlugins: [rehypeSlug, () => prefixLinks, () => wrapTables],
-};
+  highlight: await loadHighlight(),
+  heading_ids: true,
+  // mdsvex 0.x curled quotes by default; 1.x leaves them straight unless asked.
+  smart_punctuation: true,
+  links: { base },
+  components: ["./src/lib/site/markdown.ts"],
+});
 
 // `DEV_HTTPS=1` serves the dev server over https with a self-signed certificate (`just web-dev-lan`).
 // Browsers provide WebCrypto, which the checker needs to verify its downloads, only on https or
@@ -102,9 +74,10 @@ export default defineConfig({
     ...(devHttps ? [basicSsl({ name: "rusty-lang-tool-dev" })] : []),
     rawArtifacts(),
     tailwindcss(),
+    ...markdown,
     sveltekit({
       extensions: [".svelte", ".md"],
-      preprocess: [vitePreprocess(), mdsvex(mdsvexOptions)],
+      preprocess: [vitePreprocess()],
       // Fully static (no server). 404 fallback so the SPA route resolves under any path.
       adapter: adapter({ fallback: "404.html", strict: true }),
       paths: { base },

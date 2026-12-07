@@ -36,8 +36,8 @@ interface Heading {
 }
 
 /**
- * The headings of a Markdown page with the ids rehype-slug gives them: the same slugger, fed every
- * heading in order so duplicates number the same.
+ * The headings of a Markdown page with the ids mdsvex's `heading_ids` gives them (GitHub's slugs): the
+ * same slugger, fed every heading in order so duplicates number the same.
  */
 export function headingsOf(markdown: string): Heading[] {
   const slugger = new GithubSlugger();
