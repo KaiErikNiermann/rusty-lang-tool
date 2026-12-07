@@ -59,6 +59,10 @@ pub struct Options {
     /// `pm run --ssh`. The host needs pm and a Java 21 runtime (`--java`), nothing else.
     #[arg(long)]
     pub remote: Option<String>,
+    /// Only rewrite the prepared inputs (corpus, compiled rule list, `rules.json`) of an existing
+    /// results directory, measuring nothing: for a run made before a prepared file existed.
+    #[arg(long, value_name = "DIR", conflicts_with = "remote")]
+    pub prepare_only: Option<PathBuf>,
 }
 
 /// How the workers run; shared by `bench-lt` and the `bench-lt-run` step it starts remotely.
@@ -120,6 +124,20 @@ const REMOTE_DIR: &str = "bench-rlt";
 /// Prepare the corpora, measure here or on `--remote`, and summarise.
 pub fn run(opts: &Options, lt_version: &str) -> Result<()> {
     let version = lt_version.trim_start_matches('v');
+    if let Some(dir) = &opts.prepare_only {
+        if !dir.join("build.json").is_file() {
+            bail!(
+                "{} is not a results directory (no build.json)",
+                dir.display()
+            );
+        }
+        for code in &opts.langs {
+            let cfg =
+                rlt_lang::config(code).ok_or_else(|| anyhow!("no language config for {code}"))?;
+            prepare(cfg, opts, &dir.join(code))?;
+        }
+        return Ok(());
+    }
     let build = build_info(version);
     let out = PathBuf::from("bench/results").join(format!(
         "{}-{}",
@@ -397,16 +415,26 @@ fn prepare(
     let compiled_without_example = (0..rules.len())
         .filter(|i| statuses[*i] == RuleStatus::Compiled && !with_examples.contains(i))
         .count();
+    let compiled_rules = statuses
+        .iter()
+        .filter(|s| **s == RuleStatus::Compiled)
+        .count();
     println!(
-        "{}: {} of {} converted rules compile ({} without an example, so not in the LT allow-list)",
+        "{}: {compiled_rules} of {} converted rules compile ({compiled_without_example} without an \
+         example, so not in the LT allow-list)",
         cfg.code,
-        statuses
-            .iter()
-            .filter(|s| **s == RuleStatus::Compiled)
-            .count(),
         rules.len(),
-        compiled_without_example
     );
+    // What the docs quote as the share of LanguageTool's pattern rules we compile.
+    std::fs::write(
+        dir.join("rules.json"),
+        serde_json::to_string_pretty(&json!({
+            "converted": rules.len(),
+            "compiled": compiled_rules,
+            "compiled_without_example": compiled_without_example,
+            "allow_listed": compiled.len(),
+        }))? + "\n",
+    )?;
     let compiled_path = dir.join("compiled-rules.txt");
     std::fs::write(
         &compiled_path,
