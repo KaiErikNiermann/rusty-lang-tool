@@ -21,8 +21,9 @@ const RUNTIME_DIR: &str = "tools/lt-runtime";
 /// Rules listed per cause in the printed summary (the JSON report has all of them).
 const TOP_RULES: usize = 5;
 
-/// Run the comparison for `cfg` and print the summary.
-pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str) -> Result<()> {
+/// Run the comparison for `cfg` and print the summary; with `record`, also write its totals to
+/// `metrics/coverage/` for the docs (see [`crate::metrics`]).
+pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str, record: bool) -> Result<()> {
     let version = lt_version.trim_start_matches('v');
     let out_dir = PathBuf::from(format!("target/coverage/{}", cfg.code));
     std::fs::create_dir_all(&out_dir)?;
@@ -75,6 +76,10 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str) -> Result<()> {
         out_dir.display(),
         out_dir.display()
     );
+    if record {
+        let path = crate::metrics::record_coverage(cfg.code, version, &report.totals)?;
+        println!("recorded: {}", path.display());
+    }
     Ok(())
 }
 

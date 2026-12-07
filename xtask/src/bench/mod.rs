@@ -38,6 +38,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use rlt_cli::coverage::RuleStatus;
 use serde_json::{Value, json};
 
+use crate::metrics::output;
+
 /// What to run (`cargo xtask bench-lt --help`).
 #[derive(Debug, clap::Args)]
 pub struct Options {
@@ -330,25 +332,12 @@ pub fn measure(run: &RunOptions) -> Result<()> {
     Ok(())
 }
 
-/// Run `cmd args` and return its stdout and stderr, trimmed (empty if it cannot run).
-fn output(cmd: &str, args: &[&str]) -> String {
-    Command::new(cmd).args(args).output().map_or_else(
-        |_| String::new(),
-        |o| {
-            let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
-            s.push_str(&String::from_utf8_lossy(&o.stderr));
-            s.trim().to_owned()
-        },
-    )
-}
-
 /// What was measured: the commit, toolchain and LanguageTool version (taken where it is built).
 fn build_info(lt_version: &str) -> Value {
-    let dirty = !output("git", &["status", "--porcelain", "--untracked-files=no"]).is_empty();
-    let commit = output("git", &["rev-parse", "--short", "HEAD"]);
+    let stamp = crate::metrics::Stamp::now();
     json!({
-        "date": output("date", &["+%F"]),
-        "commit": if dirty { format!("{commit}-dirty") } else { commit },
+        "date": stamp.date,
+        "commit": stamp.commit,
         "rustc": output("rustc", &["-V"]),
         "languagetool": lt_version,
         "profile": "release build (rusty-lang-tool); default JVM flags (LanguageTool)",

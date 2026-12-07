@@ -114,8 +114,12 @@ audit lang="en":
     cargo run -p xtask -- audit-rules --lang {{lang}}
 
 # Compare with LanguageTool itself on its examples and attribute every gap (needs java 21+, gradle)
-coverage lang="de":
-    cargo run --release -p xtask -- coverage --lang {{lang}}
+coverage lang="de" *args:
+    cargo run --release -p xtask -- coverage --lang {{lang}} {{ args }}
+
+# Point the docs at a benchmark run and a coverage snapshot (`--bench ID|latest --coverage ID|latest`)
+docs-metrics *args:
+    cargo run -q --release -p xtask -- docs-metrics {{ args }}
 
 # Build the rlt-spell artifact (resources/<lang>/spell.rkyv; en or de; needs the coverage runtime)
 build-spell lang="de":

@@ -21,6 +21,7 @@ mod bench;
 mod chunker;
 mod coverage;
 mod fuzz_seeds;
+mod metrics;
 mod priorities;
 mod spell;
 
@@ -336,6 +337,21 @@ enum Task {
         /// Language ISO code.
         #[arg(long, default_value = "en")]
         lang: String,
+        /// Also write the totals to `metrics/coverage/<date>-<commit>/<lang>.json`, a snapshot the
+        /// docs can quote (`docs-metrics --coverage`).
+        #[arg(long)]
+        record: bool,
+    },
+    /// Point the docs at the benchmark run and coverage snapshot they report (`metrics/docs.json`)
+    /// and print the pin. Each takes a run id (`<date>-<commit>`) or `latest`; omitted ones keep
+    /// their current value.
+    DocsMetrics {
+        /// A run in `bench/results/`.
+        #[arg(long)]
+        bench: Option<String>,
+        /// A snapshot in `metrics/coverage/`.
+        #[arg(long)]
+        coverage: Option<String>,
     },
 }
 
@@ -399,7 +415,10 @@ fn main() -> Result<()> {
         Task::LangCodes { json, confusion } => lang_codes(json, confusion),
         Task::WebManifest { out, langs } => web_manifest(&out, &langs),
         Task::AuditRules { lang } => audit_rules(lang_cfg(&lang)?),
-        Task::Coverage { lang } => coverage::run(lang_cfg(&lang)?, &lt_version()),
+        Task::Coverage { lang, record } => coverage::run(lang_cfg(&lang)?, &lt_version(), record),
+        Task::DocsMetrics { bench, coverage } => {
+            metrics::pin(bench.as_deref(), coverage.as_deref())
+        }
         Task::BuildL4 => build_l4(),
         Task::RunL4Oracle => run(
             "cargo",
