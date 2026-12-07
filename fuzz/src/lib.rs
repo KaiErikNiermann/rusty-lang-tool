@@ -25,11 +25,13 @@ fn load(code: &str) -> Option<NativeEngine> {
     const RES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../resources");
     let cfg = rlt_lang::config(code)?;
     let disambig = Path::new(RES).join(format!("{code}/disambig.rkyv"));
+    let chunker = Path::new(RES).join(format!("{code}/chunker.rkyv"));
     NativeEngine::from_paths(
         cfg,
         &Path::new(RES).join("segment.srx"),
         &Path::new(RES).join(format!("{code}/tagger.rkyv")),
         disambig.exists().then_some(disambig.as_path()),
+        chunker.exists().then_some(chunker.as_path()),
     )
     .ok()
 }
