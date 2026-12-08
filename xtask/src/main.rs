@@ -1057,13 +1057,26 @@ fn fetch_ngrams() -> Result<()> {
     std::fs::create_dir_all(NGRAM_DIR).context("creating ngram dir")?;
     for (name, url) in NGRAM_FILES {
         let dest = format!("{NGRAM_DIR}/{name}");
-        if Path::new(&dest).exists() {
+        if Path::new(&dest).exists() && validate_ngram_file(&dest).is_ok() {
             println!("{dest} exists — skipping (resume)");
             continue;
         }
-        // `--fail` so an HTTP error (5xx, redirect to an HTML page) aborts instead of silently
-        // saving the error body as the data file — a 0-count parse downstream is far harder to
-        // diagnose than a failed download here (see the bigrams=0 nightly regression).
+        fetch_ngram_file(&dest, url)?;
+        println!("fetched {dest}");
+    }
+    println!("next: `cargo xtask build-confusion` to compile the L3 model");
+    Ok(())
+}
+
+/// Download one Norvig n-gram file to `dest`, retrying when the body is not n-gram data.
+///
+/// `--fail` aborts on an HTTP error instead of saving the error body as the data file, and
+/// `--retry` covers transient HTTP failures, but a server can also answer 200 with an HTML page
+/// (the 2026-12-08 nightly). Such a body fails [`validate_ngram_file`]; it is deleted and the
+/// download is tried again, so one bad answer does not fail the run.
+fn fetch_ngram_file(dest: &str, url: &str) -> Result<()> {
+    const ATTEMPTS: u32 = 3;
+    for attempt in 1..=ATTEMPTS {
         run(
             "curl",
             &[
@@ -1073,15 +1086,24 @@ fn fetch_ngrams() -> Result<()> {
                 "--retry-connrefused",
                 "-sSL",
                 "-o",
-                &dest,
+                dest,
                 url,
             ],
         )?;
-        validate_ngram_file(&dest)?;
-        println!("fetched {dest}");
+        match validate_ngram_file(dest) {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt < ATTEMPTS => {
+                eprintln!("attempt {attempt}/{ATTEMPTS}: {e:#}; retrying in 30 s");
+                std::fs::remove_file(dest).with_context(|| format!("removing {dest}"))?;
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+            Err(e) => {
+                std::fs::remove_file(dest).with_context(|| format!("removing {dest}"))?;
+                return Err(e);
+            }
+        }
     }
-    println!("next: `cargo xtask build-confusion` to compile the L3 model");
-    Ok(())
+    unreachable!("the last attempt returns")
 }
 
 /// Sanity-check a freshly downloaded Norvig n-gram file: it must be non-empty and its first line
