@@ -17,6 +17,11 @@
 //! - `adapt-sweep` — run the codegen + converter + oracle across past LT releases (adaptability gauge).
 //! - `fuzz` — run a libFuzzer target via `cargo-fuzz` (thin passthrough; lists targets with no arg).
 
+// clap's derived `Task::from_arg_matches` keeps every subcommand's fields in one unoptimised frame,
+// which trips this lint; it runs once per invocation of a dev tool, so the frame size does not
+// matter. The lint ignores an `allow` on the enum (the derived impl is a separate item).
+#![allow(clippy::large_unopt_stack_frames)]
+
 mod bench;
 mod chunker;
 mod coverage;
