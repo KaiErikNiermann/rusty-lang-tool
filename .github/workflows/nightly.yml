@@ -123,8 +123,15 @@ jobs:
             resources/segment.srx
             resources/${{ matrix.lang }}
             resources/*.bin
-            resources/ngrams
           key: lt-${{ matrix.lang }}-${{ hashFiles('xtask/src/main.rs', 'crates/rlt-lang/src/lib.rs') }}
+      # The Norvig counts are fixed downloads: cache them apart from the LT cache, whose key changes
+      # with every xtask edit, so a run does not depend on norvig.com answering.
+      - name: Cache Norvig n-gram counts
+        if: matrix.lang == 'en'
+        uses: actions/cache@v6
+        with:
+          path: resources/ngrams
+          key: ngrams-norvig-v1
       - name: Fetch + build ${{ matrix.lang }} artifacts
         run: |
           cargo run -p xtask -- fetch-lt
