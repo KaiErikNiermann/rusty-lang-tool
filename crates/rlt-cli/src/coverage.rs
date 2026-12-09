@@ -192,6 +192,74 @@ impl std::fmt::Display for FalsePositiveCause {
     }
 }
 
+impl RuleStatus {
+    /// A stable slug for the status (`filter`, `unsupported`, …), without its class or element.
+    #[must_use]
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::Compiled => "compiled",
+            Self::Filter(_) => "filter",
+            Self::Unsupported(_) => "unsupported",
+            Self::NoSuggestion => "no-suggestion",
+            Self::NeedsSynthesizer => "needs-synthesizer",
+            Self::Uncompilable => "uncompilable",
+        }
+    }
+
+    /// The filter class or unsupported element the status names, if any.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Filter(s) | Self::Unsupported(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+/// A cause the coverage report counts examples by, with a stable key for the docs' snapshots.
+pub trait Cause: std::fmt::Display {
+    /// A dotted key whose first part is the side of the pipeline (`analysis.tags`,
+    /// `not-run.filter`), so that totals per side are sums over a prefix. Stable across runs; the
+    /// [`Display`](std::fmt::Display) text is the label.
+    fn key(&self) -> String;
+    /// The filter class or element a `not-run` cause names.
+    fn detail(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl Cause for GapCause {
+    fn key(&self) -> String {
+        match self {
+            Self::NotCompiled(status) => format!("not-run.{}", status.key()),
+            Self::SuggestionCase => "matcher.suggestion-case".into(),
+            Self::SuggestionOther => "matcher.suggestion-other".into(),
+            Self::SuggestionUnchanged => "matcher.suggestion-unchanged".into(),
+            Self::NoMatch => "matcher.no-match".into(),
+            Self::Tokenization => "analysis.tokenization".into(),
+            Self::Tags => "analysis.tags".into(),
+            Self::AnalysisOther => "analysis.lemmas".into(),
+            Self::Overlap => "overlap".into(),
+        }
+    }
+
+    fn detail(&self) -> Option<&str> {
+        match self {
+            Self::NotCompiled(status) => status.detail(),
+            _ => None,
+        }
+    }
+}
+
+impl Cause for FalsePositiveCause {
+    fn key(&self) -> String {
+        match self {
+            Self::Matcher => "matcher".into(),
+            Self::Analysis => "analysis".into(),
+        }
+    }
+}
+
 impl GapCause {
     /// Whether this gap would remain with LT's analysis (converter/matcher side).
     #[must_use]

@@ -5,7 +5,8 @@
 //!
 //! - benchmark runs, `bench/results/<date>-<commit>/` (written by `bench-lt`);
 //! - coverage snapshots, `metrics/coverage/<date>-<commit>/<lang>.json` (written by
-//!   `coverage --record`): the totals of one language's comparison with LanguageTool.
+//!   `coverage --record`): the totals of one language's comparison with LanguageTool, and its
+//!   gaps and false positives by cause.
 //!
 //! `metrics/docs.json` names the benchmark run and the coverage snapshot the pages report as
 //! current. `docs-metrics` sets it, so moving the docs to a new run is one command and no edit to
@@ -68,8 +69,14 @@ pub fn output(cmd: &str, args: &[&str]) -> String {
         )
 }
 
-/// Write one language's coverage totals to `metrics/coverage/<date>-<commit>/<lang>.json`.
-pub fn record_coverage(code: &str, lt_version: &str, totals: &impl Serialize) -> Result<PathBuf> {
+/// Write one language's coverage totals, and the `breakdowns` named beside them (the gap and
+/// false-positive causes), to `metrics/coverage/<date>-<commit>/<lang>.json`.
+pub fn record_coverage(
+    code: &str,
+    lt_version: &str,
+    totals: &impl Serialize,
+    breakdowns: &[(&str, Value)],
+) -> Result<PathBuf> {
     let stamp = Stamp::now();
     if stamp.commit.ends_with("-dirty") {
         eprintln!(
@@ -81,7 +88,7 @@ pub fn record_coverage(code: &str, lt_version: &str, totals: &impl Serialize) ->
     let dir = Path::new(COVERAGE_DIR).join(stamp.id());
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{code}.json"));
-    let snapshot = json!({
+    let mut snapshot = json!({
         "language": code,
         "commit": stamp.commit,
         "date": stamp.date,
@@ -89,6 +96,9 @@ pub fn record_coverage(code: &str, lt_version: &str, totals: &impl Serialize) ->
         "languagetool": lt_version,
         "totals": totals,
     });
+    for (name, value) in breakdowns {
+        snapshot[*name] = value.clone();
+    }
     std::fs::write(&path, serde_json::to_string_pretty(&snapshot)? + "\n")?;
     Ok(path)
 }

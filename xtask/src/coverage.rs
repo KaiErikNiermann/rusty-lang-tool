@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
-use rlt_cli::coverage::{self, CauseCount, CoverageReport, LtSentence};
+use rlt_cli::coverage::{self, Cause, CauseCount, CoverageReport, LtSentence};
 use rlt_convert::Example;
 
 const PROBE_DIR: &str = "tools/lt-probe";
@@ -20,6 +20,8 @@ const PROBE_SRC: &str = "tools/lt-probe/LtProbe.java";
 const RUNTIME_DIR: &str = "tools/lt-runtime";
 /// Rules listed per cause in the printed summary (the JSON report has all of them).
 const TOP_RULES: usize = 5;
+/// Rules recorded per cause in the docs' snapshot.
+const RECORDED_RULES: usize = 10;
 
 /// Run the comparison for `cfg` and print the summary; with `record`, also write its totals to
 /// `metrics/coverage/` for the docs (see [`crate::metrics`]).
@@ -77,7 +79,15 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str, record: bool) -
         out_dir.display()
     );
     if record {
-        let path = crate::metrics::record_coverage(cfg.code, version, &report.totals)?;
+        let path = crate::metrics::record_coverage(
+            cfg.code,
+            version,
+            &report.totals,
+            &[
+                ("gaps", cause_entries(&report.gaps)),
+                ("false_positives", cause_entries(&report.false_positives)),
+            ],
+        )?;
         println!("recorded: {}", path.display());
     }
     Ok(())
@@ -184,6 +194,22 @@ fn run_probe(runtime: &Path, code: &str, input: &str, out: &Path) -> Result<()> 
     }
     std::fs::rename(&partial, out)?;
     Ok(())
+}
+
+/// A cause list as the docs' snapshot records it: key, label, the class or element a `not-run`
+/// cause names, the example count and the rules contributing most.
+fn cause_entries<C: Cause>(list: &[CauseCount<C>]) -> serde_json::Value {
+    list.iter()
+        .map(|c| {
+            serde_json::json!({
+                "cause": c.cause.key(),
+                "label": c.cause.to_string(),
+                "detail": c.cause.detail(),
+                "count": c.count,
+                "rules": c.rules.iter().take(RECORDED_RULES).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
 }
 
 fn write_outputs(report: &CoverageReport, out_dir: &Path) -> Result<()> {
