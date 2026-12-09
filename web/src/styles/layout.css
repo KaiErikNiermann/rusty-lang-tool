@@ -111,6 +111,13 @@
     vertical-align: top;
   }
 
+  /* A column of numbers needs only its digits: narrower, right-aligned, digits stacked. */
+  .prose :where(th, td).num {
+    min-inline-size: var(--table-num-min);
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+
   .prose th {
     font-family: var(--font-sans);
     font-weight: 600;

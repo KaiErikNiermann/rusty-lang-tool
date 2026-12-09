@@ -5,9 +5,14 @@
  * build.
  *
  * Names:
- * - `coverage.date`, `coverage.commit`, `coverage.<lang>.<total>`, where `<total>` is a field of
- *   the snapshot's totals (`positives`, `ours`, …), `reproduced` (ours / positives, in %) or
- *   `false_positive_rate` (ours on correct examples / correct examples, in %);
+ * - `coverage.date`, `coverage.commit`, `coverage.languagetool`, `coverage.<lang>.<total>`, where
+ *   `<total>` is a field of the snapshot's totals (`positives`, `ours`, …), `reproduced` (ours /
+ *   positives, in %), `lt_reproduced` (LanguageTool's grammar.xml rules / positives),
+ *   `reproduced_on_lt` (ours on LanguageTool's analysis / positives), `false_positive_rate` (ours on
+ *   correct examples / correct examples, in %) or `lt_false_positive_rate`;
+ * - `coverage.<lang>.gaps` and `coverage.<lang>.false_positives` (examples in all), and
+ *   `coverage.<lang>.gaps.<cause>` for one cause or a whole side (`analysis`, `matcher.no-match`; see
+ *   `GAP_CAUSES`), likewise for false positives;
  * - `bench.date`, `bench.commit`, `bench.<lang>.<checker>.<field>` (`ready_ms`, `load_ms`,
  *   `peak_rss_mib`), `bench.<lang>.<checker>.<sentence|paragraph>.<stat>` (`p25` … `max` in ms per
  *   text, `matches`, `texts`, `chars`);
@@ -17,7 +22,14 @@
  *   processes).
  */
 import { runs, type Row, type Run } from "#lib/benchmarks/data.ts";
-import { snapshots, type Snapshot } from "./coverage.ts";
+import {
+  FALSE_POSITIVE_CAUSES,
+  GAP_CAUSES,
+  causeCount,
+  knownCause,
+  snapshots,
+  type Snapshot,
+} from "./coverage.ts";
 import { pin } from "./pin.ts";
 
 export type MetricValue = number | string;
@@ -32,6 +44,7 @@ function oneOf<const T extends string>(options: readonly T[], value: string | un
 }
 
 const STAMP = ["date", "commit"] as const;
+const BREAKDOWNS = { gaps: GAP_CAUSES, false_positives: FALSE_POSITIVE_CAUSES } as const;
 const TOTALS = [
   "positives",
   "negatives",
@@ -51,18 +64,41 @@ const ROW_FIELDS = ["ready_ms", "load_ms", "peak_rss_mib"] as const;
 const SCALING_FIELDS = ["time_ms", "peak_rss_mib", "rss_growth_mib"] as const;
 const RULE_FIELDS = ["converted", "compiled", "compiled_without_example", "allow_listed"] as const;
 
+/** Examples under one cause or side of a snapshot's gaps or false positives. */
+function breakdown(of: string, s: Snapshot, list: keyof typeof BREAKDOWNS, cause: readonly string[]): number {
+  const entries = s[list] ?? fail(of, `snapshot of ${s.language} at ${s.commit} records no ${list}`);
+  const key = cause.join(".");
+  return key === "" || knownCause(BREAKDOWNS[list], key)
+    ? causeCount(entries, key)
+    : fail(of, `no ${list} cause ${key}`);
+}
+
 function coverage(of: string, path: readonly string[], run: string): MetricValue {
   const byLang = snapshots.get(run) ?? fail(of, `no coverage snapshot ${run} in metrics/coverage/`);
-  const [lang, field] = path;
-  if (oneOf(STAMP, lang)) {
+  const [lang, field, ...rest] = path;
+  if (lang === "languagetool" || oneOf(STAMP, lang)) {
     const first = [...byLang.values()][0] ?? fail(of, `snapshot ${run} is empty`);
     return first[lang];
   }
   const s: Snapshot = byLang.get(lang ?? "") ?? fail(of, `snapshot ${run} has no language ${lang}`);
   const t = s.totals;
-  if (field === "reproduced") return (100 * t.ours) / t.positives;
-  if (field === "false_positive_rate") return (100 * t.ours_false_positives) / t.negatives;
-  return oneOf(TOTALS, field) ? t[field] : fail(of, `no total ${field}`);
+  switch (field) {
+    case "reproduced":
+      return (100 * t.ours) / t.positives;
+    case "lt_reproduced":
+      return (100 * t.lt_grammar) / t.positives;
+    case "reproduced_on_lt":
+      return (100 * t.ours_on_lt) / t.positives;
+    case "false_positive_rate":
+      return (100 * t.ours_false_positives) / t.negatives;
+    case "lt_false_positive_rate":
+      return (100 * t.lt_false_positives) / t.negatives;
+    case "gaps":
+    case "false_positives":
+      return breakdown(of, s, field, rest);
+    default:
+      return oneOf(TOTALS, field) ? t[field] : fail(of, `no total ${field}`);
+  }
 }
 
 function benchRun(of: string, id: string): Run {

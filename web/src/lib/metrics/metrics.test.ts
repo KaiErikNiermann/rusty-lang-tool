@@ -26,4 +26,23 @@ describe("metric", () => {
     expect(() => metric("bench.date", "1999-01-01-nothing")).toThrow(/no benchmark run/);
     expect(() => metric("latency.en")).toThrow(/expected coverage/);
   });
+
+  it("sums coverage causes by cause and by side", () => {
+    const gaps = metric("coverage.fr.gaps");
+    const sides = ["not-run", "matcher", "analysis", "overlap"].map((side) => metric(`coverage.fr.gaps.${side}`));
+    expect(sides.reduce<number>((n, v) => n + Number(v), 0)).toBe(gaps);
+    expect(Number(metric("coverage.fr.gaps.not-run.filter"))).toBeLessThanOrEqual(Number(metric("coverage.fr.gaps.not-run")));
+    expect(metric("coverage.en.false_positives")).toBe(
+      Number(metric("coverage.en.false_positives.matcher")) + Number(metric("coverage.en.false_positives.analysis")),
+    );
+  });
+
+  it("rejects a cause the coverage tool does not write", () => {
+    expect(() => metric("coverage.en.gaps.speller")).toThrow(/no gaps cause speller/);
+    expect(() => metric("coverage.en.gaps.not-run.filte")).toThrow(/no gaps cause/);
+  });
+
+  it("refuses causes from a snapshot that did not record them", () => {
+    expect(() => metric("coverage.en.gaps", "2026-12-07-aa92f9d")).toThrow(/records no gaps/);
+  });
 });
