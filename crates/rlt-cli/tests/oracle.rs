@@ -4,7 +4,8 @@
 //! checker and reports the share whose expected correction is reproduced — the self-maintaining
 //! health metric. Two backends are scored with the identical harness:
 //! - the **nlprule (LT v5.2) baseline**, and
-//! - the **on-thesis IR matcher** over our converter's LT v6.7 rules (`resources/en.rkyv`).
+//! - the **on-thesis IR matcher** over the rules our converter builds from the pinned LT release
+//!   (`resources/en/grammar.rkyv`).
 //!
 //! Requires the engine binaries and the fetched grammar (and, for the IR test, the rkyv blob);
 //! each test skips (not fails) when its inputs are absent. Run `cargo xtask run-oracle`.
