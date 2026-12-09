@@ -107,13 +107,11 @@ export const NAV: readonly NavSection[] = [
         title: "Oracle and coverage",
         path: "/docs/fidelity/coverage",
         summary: "Measuring agreement with LanguageTool, example by example",
-        stub: true,
       },
       {
         title: "Known gaps",
         path: "/docs/fidelity/known-gaps",
         summary: "Where the output still differs from LanguageTool",
-        stub: true,
       },
       {
         title: "Upstream adaptability",
