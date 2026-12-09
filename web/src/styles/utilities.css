@@ -1,0 +1,15 @@
+/* Custom utilities (Tailwind `@utility`, so they take variants and sit in the utilities layer). */
+
+/* stylelint does not know `@utility` is a rule, so it calls a declaration in an at-rule nested in
+   one misplaced; Tailwind turns each into `.name { … }`. */
+/* stylelint-disable no-invalid-position-declaration */
+
+/* Trims a single line of text to its capitals and baseline, so text in a box (a pill, a marker, a
+   button label) centres on its letters rather than on the font's line box. The box keeps its own
+   padding-block from a token. Not for multi-line prose, and not on an element that clips its
+   overflow (the trim would cut the descenders). */
+@utility trim-text {
+  @supports (text-box: trim-both cap alphabetic) {
+    text-box: trim-both cap alphabetic;
+  }
+}
