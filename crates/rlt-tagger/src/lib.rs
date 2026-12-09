@@ -11,8 +11,8 @@
 //! Decoding mirrors GECToR inference: a sentence-level *error gate* (skip everything unless some
 //! token's error probability clears [`TaggerConfig::min_error_probability`]) and a per-word *keep
 //! bias* ([`TaggerConfig::keep_confidence`] added to `$KEEP` before the edit wins) — the two knobs
-//! that trade recall for the precision a writer-facing tool needs. Single pass for now (GECToR's
-//! iterative refinement is a later refinement).
+//! that trade recall for the precision a writer-facing tool needs. As in GECToR, edits are applied
+//! and the result tagged again, up to [`TaggerConfig::max_iterations`] passes or until nothing changes.
 
 #![forbid(unsafe_code)]
 

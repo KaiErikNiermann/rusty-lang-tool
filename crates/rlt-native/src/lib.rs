@@ -1,12 +1,9 @@
 //! Native analysis engine — the on-thesis replacement for the vendored nlprule engine.
 //!
 //! Pipeline (pure Rust, wasm-capable): `text → srx sentence segmentation → word tokenization → FST
-//! POS tagging → disambiguation → Analysis`. It implements [`rlt_core::Engine`], so it drops in
-//! behind the same seam nlprule sits behind today, but produces **current-LT** tags/lemmas (the
-//! lever on the L2 oracle) instead of nlprule's LT-v5.2 ones.
-//!
-//! This module currently provides the segmentation + tokenization front of the pipeline (spans into
-//! the source text); the FST tagger and disambiguation land in the following milestones.
+//! POS tagging → chunking (English) → disambiguation → Analysis`. It implements
+//! [`rlt_core::Engine`], so it drops in behind the same seam nlprule sits behind, but produces
+//! **current-LT** tags/lemmas (the lever on the L2 oracle) instead of nlprule's LT-v5.2 ones.
 
 #![forbid(unsafe_code)]
 

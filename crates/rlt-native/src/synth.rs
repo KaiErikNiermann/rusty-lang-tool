@@ -10,8 +10,8 @@
 //! The artifact keeps the automaton as LT ships it (German: 5M entries in 1.6 MB) next to the tag
 //! list and the supplements, and looks forms up in place with [`rlt_morfologik::Dictionary`].
 //!
-//! Not reproduced: `GermanSynthesizer.getCompoundForms`, the fallback that splits a lemma missing
-//! from the dictionary into compound parts and inflects the last one.
+//! A German lemma missing from the dictionary is split into compound parts and its last part
+//! inflected, as `GermanSynthesizer.getCompoundForms` does (`DictSynthesizer::compound_forms`).
 
 use std::collections::{HashMap, HashSet};
 
