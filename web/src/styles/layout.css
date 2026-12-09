@@ -70,6 +70,9 @@
     font-family: var(--font-mono);
     font-size: var(--code-size);
     font-variant-ligatures: none;
+
+    /* A long path or identifier breaks rather than widening the page on a phone. */
+    overflow-wrap: anywhere;
   }
 
   .prose kbd {
