@@ -71,8 +71,10 @@
     font-size: var(--code-size);
     font-variant-ligatures: none;
 
-    /* A long path or identifier breaks rather than widening the page on a phone. */
-    overflow-wrap: anywhere;
+    /* A long path or identifier breaks rather than widening the page on a phone. `break-word`, not
+       `anywhere`: only `anywhere` lowers the minimum width, which let a table squeeze a column of code
+       to a character a line. */
+    overflow-wrap: break-word;
   }
 
   .prose kbd {
@@ -98,7 +100,10 @@
     line-height: var(--text-sm--line-height);
   }
 
+  /* A column no narrower than a few words, so a wide table scrolls on a phone instead of wrapping
+     each cell to a word a line. */
   .prose :where(th, td) {
+    min-inline-size: var(--table-cell-min);
     padding-block: var(--space-1-5);
     padding-inline: var(--space-3);
     border-block-end: var(--hairline);
