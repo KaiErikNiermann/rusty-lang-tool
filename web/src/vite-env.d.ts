@@ -8,3 +8,16 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+// Build-time modules from `source-refs.ts` (the docs' commit and resolved source references).
+declare module "virtual:docs-version" {
+  import type { DocsVersion } from "$lib/site/source.ts";
+  const version: DocsVersion;
+  export default version;
+}
+
+declare module "virtual:source-refs" {
+  import type { ResolvedRef } from "$lib/site/source.ts";
+  const refs: Readonly<Record<string, ResolvedRef>>;
+  export default refs;
+}

@@ -154,7 +154,7 @@ export default defineConfig([
   // Test files and build scripts: console output is their reporting channel, they legitimately
   // shell out and exit with a status, and they read paths assembled from their own arguments.
   {
-    files: ["**/*.test.ts", "**/test-support/**", "**/scripts/**", "**/test/browser/**", "**/*.config.ts", "**/*.config.js", "**/*.config.mjs"],
+    files: ["**/*.test.ts", "**/test-support/**", "**/scripts/**", "**/test/browser/**", "**/*.config.ts", "**/*.config.js", "**/*.config.mjs", "source-refs.ts"],
     rules: {
       "no-console": "off",
       "sonarjs/no-duplicate-string": "off",

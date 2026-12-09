@@ -10,7 +10,9 @@ on:
     branches: [master]
     # `crates/**` because the wasm bundle compiles the whole engine (rlt-core/native/convert/…), so an
     # engine change must redeploy even though only rlt-wasm is the direct entry point.
-    paths: ["web/**", "bench/results/**", "metrics/**", "crates/**", ".github/workflows/deploy-pages.yml"]
+    # `xtask/**` and the rest: the docs link to source there and stamp the LanguageTool version from
+    # xtask, both resolved at build time (web/source-refs.ts).
+    paths: ["web/**", "bench/results/**", "metrics/**", "crates/**", "xtask/**", "Justfile", "lang-manifests/**", "scripts/**", ".github/workflows/deploy-pages.yml"]
   # Redeploy after the artifacts are re-cut (an LT sync, or a change to the artifact format in
   # crates/rlt-ir or crates/rlt-convert) so the demo always serves the latest release — the build below
   # resolves the latest `artifacts-*` release, which is the one that just published.
@@ -117,6 +119,8 @@ jobs:
       - name: Build the static site
         env:
           BASE_PATH: /${{ github.event.repository.name }}
+          # The docs say which artifact release the demo serves (web/source-refs.ts).
+          RLT_ARTIFACT_TAG: ${{ steps.art.outputs.tag }}
         run: pnpm --prefix web run build
 
       - uses: actions/upload-pages-artifact@v5

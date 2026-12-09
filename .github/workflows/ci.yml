@@ -116,6 +116,13 @@ jobs:
               - 'bench/results/**'
               - 'metrics/**'
               - 'crates/**'
+              # The docs' source links are resolved against the tree at build time (web/source-refs.ts),
+              # so a rename in what they link to fails the build; they also read LT_VERSION from xtask.
+              # A page linking somewhere new adds that path here.
+              - 'xtask/**'
+              - 'Justfile'
+              - 'lang-manifests/**'
+              - 'scripts/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'

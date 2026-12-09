@@ -10,6 +10,7 @@ import { mdsvex } from "mdsvex";
 import { defineConfig, type Connect, type Plugin } from "vite";
 
 import { loadHighlight } from "./highlight.ts";
+import { sourceRefs } from "./source-refs.ts";
 
 const ARTIFACTS_DIR = fileURLToPath(new URL("static/artifacts", import.meta.url));
 
@@ -73,6 +74,7 @@ export default defineConfig({
   plugins: [
     ...(devHttps ? [basicSsl({ name: "rusty-lang-tool-dev" })] : []),
     rawArtifacts(),
+    sourceRefs(),
     tailwindcss(),
     ...markdown,
     sveltekit({
