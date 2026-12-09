@@ -1,0 +1,38 @@
+{
+  "commit": "d7f3d57",
+  "date": "2026-12-09",
+  "false_positives": [],
+  "gaps": [
+    {
+      "cause": "analysis.tokenization",
+      "count": 7,
+      "detail": null,
+      "label": "analysis: tokenization differs",
+      "rules": [
+        [
+          "GR_04_002",
+          4
+        ],
+        [
+          "GR_04_001",
+          3
+        ]
+      ]
+    }
+  ],
+  "language": "it",
+  "languagetool": "6.8",
+  "time": "2026-12-09T16:26:44+01:00",
+  "totals": {
+    "lt_any": 72,
+    "lt_false_positives": 8,
+    "lt_grammar": 72,
+    "negatives": 68,
+    "ours": 65,
+    "ours_false_positives": 0,
+    "ours_not_lt": 0,
+    "ours_on_lt": 72,
+    "ours_on_lt_false_positives": 0,
+    "positives": 91
+  }
+}

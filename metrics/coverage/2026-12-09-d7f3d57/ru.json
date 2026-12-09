@@ -1,0 +1,255 @@
+{
+  "commit": "d7f3d57",
+  "date": "2026-12-09",
+  "false_positives": [
+    {
+      "cause": "matcher",
+      "count": 2,
+      "detail": null,
+      "label": "matcher: also fires on LT's analysis",
+      "rules": [
+        [
+          "AllCaps",
+          1
+        ],
+        [
+          "Prep_i",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "analysis",
+      "count": 2,
+      "detail": null,
+      "label": "analysis: only on our analysis",
+      "rules": [
+        [
+          "to_and_to",
+          2
+        ]
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "cause": "not-run.needs-synthesizer",
+      "count": 127,
+      "detail": null,
+      "label": "rule not run: every suggestion needs inflected forms and no synthesizer is loaded",
+      "rules": [
+        [
+          "Sklonenije_chislitelnih",
+          13
+        ],
+        [
+          "EAdj_NN_number_2_4",
+          7
+        ],
+        [
+          "ABR_GENDER",
+          6
+        ],
+        [
+          "okazat_zabotu",
+          5
+        ],
+        [
+          "vopreki_NN",
+          5
+        ],
+        [
+          "Obrazovanie_form_prilagat_sravnit_st",
+          4
+        ],
+        [
+          "SoglasovaniePNN_Verb",
+          4
+        ],
+        [
+          "VB_O_KOM",
+          4
+        ],
+        [
+          "Verb_3P_and_inf",
+          4
+        ],
+        [
+          "Com_Num",
+          3
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.unsupported",
+      "count": 15,
+      "detail": "unify",
+      "label": "rule not run: unsupported <unify>",
+      "rules": [
+        [
+          "Verb_comma_Verb",
+          5
+        ],
+        [
+          "PUNKT_KOTORIJ",
+          3
+        ],
+        [
+          "i_and_i_and_i",
+          2
+        ],
+        [
+          "O_KOTORIJ",
+          1
+        ],
+        [
+          "Punct_PT_oborot",
+          1
+        ],
+        [
+          "Unify_PADJ_NN_case",
+          1
+        ],
+        [
+          "Unify_PADJ_NN_gender",
+          1
+        ],
+        [
+          "Unify_PADJ_NN_number",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.tokenization",
+      "count": 15,
+      "detail": null,
+      "label": "analysis: tokenization differs",
+      "rules": [
+        [
+          "VVODNOE_SLOVO",
+          8
+        ],
+        [
+          "Pravopisanie_po-prezhnemu",
+          3
+        ],
+        [
+          "Kak_bi_to_ni_bilo",
+          2
+        ],
+        [
+          "CHAS_PIK",
+          1
+        ],
+        [
+          "Digit_comnatnaja",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 9,
+      "detail": "RussianPartialPosTagFilter",
+      "label": "rule not run: filter RussianPartialPosTagFilter",
+      "rules": [
+        [
+          "Ne_pril_prich",
+          4
+        ],
+        [
+          "Ne_narech",
+          2
+        ],
+        [
+          "NN_N_pril_prich",
+          1
+        ],
+        [
+          "Verb_tsa_and_ttsya",
+          1
+        ],
+        [
+          "pouchastvovat",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.tags",
+      "count": 4,
+      "detail": null,
+      "label": "analysis: tags differ",
+      "rules": [
+        [
+          "Ne_narech",
+          1
+        ],
+        [
+          "O_P_padeg",
+          1
+        ],
+        [
+          "PREP_K_and_ADJ",
+          1
+        ],
+        [
+          "Verb_and_PREP",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-other",
+      "count": 3,
+      "detail": null,
+      "label": "matcher: right place, other suggestion",
+      "rules": [
+        [
+          "Com_Num",
+          3
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 2,
+      "detail": "RussianSuppressMisspelledSuggestionsFilter",
+      "label": "rule not run: filter RussianSuppressMisspelledSuggestionsFilter",
+      "rules": [
+        [
+          "NN_N_pril_prich",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.no-match",
+      "count": 1,
+      "detail": null,
+      "label": "matcher: no match even on LT's analysis",
+      "rules": [
+        [
+          "NO_KAK_POPALO",
+          1
+        ]
+      ]
+    }
+  ],
+  "language": "ru",
+  "languagetool": "6.8",
+  "time": "2026-12-09T16:26:35+01:00",
+  "totals": {
+    "lt_any": 764,
+    "lt_false_positives": 15,
+    "lt_grammar": 751,
+    "negatives": 1370,
+    "ours": 644,
+    "ours_false_positives": 5,
+    "ours_not_lt": 69,
+    "ours_on_lt": 667,
+    "ours_on_lt_false_positives": 3,
+    "positives": 998
+  }
+}

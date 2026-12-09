@@ -1,0 +1,251 @@
+{
+  "commit": "d7f3d57",
+  "date": "2026-12-09",
+  "false_positives": [
+    {
+      "cause": "analysis",
+      "count": 28,
+      "detail": null,
+      "label": "analysis: only on our analysis",
+      "rules": [
+        [
+          "EN_MULTITOKEN_SPELLING_THREE",
+          2
+        ],
+        [
+          "HAVE_PART_AGREEMENT",
+          2
+        ],
+        [
+          "IS_VBZ",
+          2
+        ],
+        [
+          "ALL_MOST_SOME_OF_NOUN",
+          1
+        ],
+        [
+          "AT_TIME",
+          1
+        ],
+        [
+          "A_LOT_OF_NN",
+          1
+        ],
+        [
+          "A_NNS",
+          1
+        ],
+        [
+          "BE_INTEREST_IN",
+          1
+        ],
+        [
+          "BU",
+          1
+        ],
+        [
+          "CAN_I_VBD",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher",
+      "count": 10,
+      "detail": null,
+      "label": "matcher: also fires on LT's analysis",
+      "rules": [
+        [
+          "MULTIPLICATION_SIGN",
+          2
+        ],
+        [
+          "NON_STANDARD_COMMA",
+          2
+        ],
+        [
+          "UNIT_SPACE",
+          2
+        ],
+        [
+          "A_INFINITIVE",
+          1
+        ],
+        [
+          "BE_PART_AGREEMENT_2",
+          1
+        ],
+        [
+          "DOES_XX_CAN",
+          1
+        ],
+        [
+          "EITHER_NOR",
+          1
+        ]
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "cause": "analysis.tags",
+      "count": 28,
+      "detail": null,
+      "label": "analysis: tags differ",
+      "rules": [
+        [
+          "RAINBOW_COLORED",
+          3
+        ],
+        [
+          "ADMIT_ENJOY_VB",
+          2
+        ],
+        [
+          "ME_BE",
+          2
+        ],
+        [
+          "SUBJECT_VERB_AGREEMENT",
+          2
+        ],
+        [
+          "THERE_RE_MANY",
+          2
+        ],
+        [
+          "ADVERB_OR_HYPHENATED_ADJECTIVE",
+          1
+        ],
+        [
+          "A_BIT_OF",
+          1
+        ],
+        [
+          "A_NNS",
+          1
+        ],
+        [
+          "BASE_FORM",
+          1
+        ],
+        [
+          "BEG_BAG",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.no-match",
+      "count": 8,
+      "detail": null,
+      "label": "matcher: no match even on LT's analysis",
+      "rules": [
+        [
+          "CAN_I_VBD",
+          2
+        ],
+        [
+          "PRP_NO_VB",
+          2
+        ],
+        [
+          "ARE_ALLOWED_TO",
+          1
+        ],
+        [
+          "GLADY_GLADLY",
+          1
+        ],
+        [
+          "NNS_IN_NNP_VBZ",
+          1
+        ],
+        [
+          "THE_THEM",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.lemmas",
+      "count": 6,
+      "detail": null,
+      "label": "analysis: lemmas differ",
+      "rules": [
+        [
+          "IT_IS",
+          2
+        ],
+        [
+          "ET_AL",
+          1
+        ],
+        [
+          "IT_IS_2",
+          1
+        ],
+        [
+          "THEYRE_THEIR",
+          1
+        ],
+        [
+          "YOUR_YOU_2",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-other",
+      "count": 4,
+      "detail": null,
+      "label": "matcher: right place, other suggestion",
+      "rules": [
+        [
+          "SUPERFLUOUS_OXFORD_ADJACENT",
+          4
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 2,
+      "detail": "EnglishNumberInWordFilter",
+      "label": "rule not run: filter EnglishNumberInWordFilter",
+      "rules": [
+        [
+          "NUMBERS_IN_WORDS",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "overlap",
+      "count": 1,
+      "detail": null,
+      "label": "overlap cleanup: dropped for another match",
+      "rules": [
+        [
+          "IT_IS",
+          1
+        ]
+      ]
+    }
+  ],
+  "language": "en",
+  "languagetool": "6.8",
+  "time": "2026-12-09T16:23:54+01:00",
+  "totals": {
+    "lt_any": 7845,
+    "lt_false_positives": 247,
+    "lt_grammar": 7551,
+    "negatives": 11216,
+    "ours": 7877,
+    "ours_false_positives": 273,
+    "ours_not_lt": 375,
+    "ours_on_lt": 7911,
+    "ours_on_lt_false_positives": 252,
+    "positives": 8531
+  }
+}

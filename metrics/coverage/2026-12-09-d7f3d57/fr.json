@@ -1,0 +1,707 @@
+{
+  "commit": "d7f3d57",
+  "date": "2026-12-09",
+  "false_positives": [
+    {
+      "cause": "analysis",
+      "count": 125,
+      "detail": null,
+      "label": "analysis: only on our analysis",
+      "rules": [
+        [
+          "A_ACCENT",
+          25
+        ],
+        [
+          "P_V_PAS",
+          8
+        ],
+        [
+          "BARBARISME_TU",
+          5
+        ],
+        [
+          "VERB_PRONOUN",
+          5
+        ],
+        [
+          "A_A_ACCENT2",
+          4
+        ],
+        [
+          "ESPACE_UNITES",
+          4
+        ],
+        [
+          "TRAIT_UNION_INVERSION",
+          4
+        ],
+        [
+          "AGREEMENT_TOUT_LE",
+          3
+        ],
+        [
+          "CONFUSION_EST_ET",
+          3
+        ],
+        [
+          "INV_T_EUPHONIQUE",
+          3
+        ]
+      ]
+    },
+    {
+      "cause": "matcher",
+      "count": 38,
+      "detail": null,
+      "label": "matcher: also fires on LT's analysis",
+      "rules": [
+        [
+          "OU",
+          8
+        ],
+        [
+          "NEGATION_PLUS",
+          7
+        ],
+        [
+          "CONFUSION_ER_E_PAR",
+          6
+        ],
+        [
+          "ACCORD_V_QUESTION2",
+          3
+        ],
+        [
+          "PREFIXES_NON_SEPARES",
+          3
+        ],
+        [
+          "ATTENDU",
+          2
+        ],
+        [
+          "PARENTHESES",
+          2
+        ],
+        [
+          "ACCORD_PLURIEL_ORDINAUX",
+          1
+        ],
+        [
+          "A_ACCENT_A",
+          1
+        ],
+        [
+          "FAIRE_VPPA",
+          1
+        ]
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "cause": "not-run.needs-synthesizer",
+      "count": 1193,
+      "detail": null,
+      "label": "rule not run: every suggestion needs inflected forms and no synthesizer is loaded",
+      "rules": [
+        [
+          "ACCORD_SUJET_VERBE",
+          163
+        ],
+        [
+          "ETRE_VPPA_OU_ADJ",
+          130
+        ],
+        [
+          "AUX_AVOIR",
+          80
+        ],
+        [
+          "ACCORD_R_PERS_VERBE",
+          59
+        ],
+        [
+          "QUE_AVOIR",
+          42
+        ],
+        [
+          "QUI_VCONJ",
+          38
+        ],
+        [
+          "AGREEMENT_PARTICULAR",
+          35
+        ],
+        [
+          "PEUT_ETRE_VPPA_OU_ADJ",
+          33
+        ],
+        [
+          "AUX_AVOIR_VCONJ",
+          24
+        ],
+        [
+          "AVOIR_L_AIR_VPPA_OU_ADJ",
+          24
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.tokenization",
+      "count": 313,
+      "detail": null,
+      "label": "analysis: tokenization differs",
+      "rules": [
+        [
+          "IMP_PRON",
+          12
+        ],
+        [
+          "GUERE_GUERRE",
+          8
+        ],
+        [
+          "PAS_DE_TRAIT_UNION",
+          7
+        ],
+        [
+          "T_EUPHONIQUE",
+          7
+        ],
+        [
+          "ADRESSER_AUPRES",
+          6
+        ],
+        [
+          "A_ACCENT",
+          6
+        ],
+        [
+          "D_AVANTAGE",
+          6
+        ],
+        [
+          "EGLISE",
+          6
+        ],
+        [
+          "OU",
+          6
+        ],
+        [
+          "PEUT_ETRE",
+          6
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 243,
+      "detail": "FindSuggestionsFilter",
+      "label": "rule not run: filter FindSuggestionsFilter",
+      "rules": [
+        [
+          "PRONSUJ_NONVERBE",
+          70
+        ],
+        [
+          "IL_VERBE",
+          21
+        ],
+        [
+          "TU_VERBE",
+          15
+        ],
+        [
+          "APOS_M",
+          12
+        ],
+        [
+          "ACCORD_R_PERS_VERBE",
+          11
+        ],
+        [
+          "AUXILIAIRE_MANQUANT",
+          10
+        ],
+        [
+          "ON_VERBE",
+          10
+        ],
+        [
+          "PAS_DE_VERBE_APRES_POSSESSIF_DEMONSTRATIF",
+          10
+        ],
+        [
+          "ACCORD_SUJET_VERBE",
+          9
+        ],
+        [
+          "ILS_VERBE",
+          9
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 124,
+      "detail": "FrenchSuppressMisspelledSuggestionsFilter",
+      "label": "rule not run: filter FrenchSuppressMisspelledSuggestionsFilter",
+      "rules": [
+        [
+          "D_N_E_OU_E",
+          51
+        ],
+        [
+          "APOS_ESPACE",
+          14
+        ],
+        [
+          "FR_SPLIT_WORDS_HYPHEN",
+          10
+        ],
+        [
+          "TRAIT_UNION",
+          6
+        ],
+        [
+          "APOS_M",
+          5
+        ],
+        [
+          "ACCORD_R_PERS_VERBE",
+          4
+        ],
+        [
+          "ILS_VERBE",
+          4
+        ],
+        [
+          "NOUS_VERBE",
+          4
+        ],
+        [
+          "CONVAINCANT_CONVAINQUANT",
+          3
+        ],
+        [
+          "JE_VERBE",
+          3
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.unsupported",
+      "count": 91,
+      "detail": "unify",
+      "label": "rule not run: unsupported <unify>",
+      "rules": [
+        [
+          "J_N2",
+          29
+        ],
+        [
+          "D_N",
+          15
+        ],
+        [
+          "D_A_J",
+          10
+        ],
+        [
+          "J_N",
+          6
+        ],
+        [
+          "AGREEMENT_PARTICULAR",
+          5
+        ],
+        [
+          "D_N_E_OU_E",
+          5
+        ],
+        [
+          "MULTI_ADJ",
+          4
+        ],
+        [
+          "ACCORD_V_QUESTION",
+          3
+        ],
+        [
+          "TRAIT_UNION_ESPACE",
+          3
+        ],
+        [
+          "QQ",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-unchanged",
+      "count": 55,
+      "detail": null,
+      "label": "matcher: right place, suggests the unchanged text",
+      "rules": [
+        [
+          "FAIRE_VPPA",
+          22
+        ],
+        [
+          "COMMENT_VPPA",
+          11
+        ],
+        [
+          "NE_PLUS_INF",
+          4
+        ],
+        [
+          "ACCEPTER_DE_VPPA",
+          3
+        ],
+        [
+          "CONFUSION_E_ER",
+          3
+        ],
+        [
+          "EN_TRAIN_DE",
+          2
+        ],
+        [
+          "EST_CE_QUE_INF",
+          2
+        ],
+        [
+          "MIEUX_VAUT_INF",
+          2
+        ],
+        [
+          "ACCORD_R_PERS_VERBE",
+          1
+        ],
+        [
+          "AVERER",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.no-match",
+      "count": 53,
+      "detail": null,
+      "label": "matcher: no match even on LT's analysis",
+      "rules": [
+        [
+          "FR_MULTITOKEN_SPELLING_TWO",
+          16
+        ],
+        [
+          "FR_MULTITOKEN_SPELLING_THREE",
+          13
+        ],
+        [
+          "FR_MULTITOKEN_SPELLING_FOUR",
+          10
+        ],
+        [
+          "FR_MULTITOKEN_SPELLING_HYPHEN",
+          6
+        ],
+        [
+          "A_A_ACCENT2",
+          2
+        ],
+        [
+          "CE_SE",
+          1
+        ],
+        [
+          "CONFUSION_ER_E_PAR",
+          1
+        ],
+        [
+          "EST_CE",
+          1
+        ],
+        [
+          "IL_FAUT_QUE_SUBJ",
+          1
+        ],
+        [
+          "IL_Y_A_IL",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.tags",
+      "count": 49,
+      "detail": null,
+      "label": "analysis: tags differ",
+      "rules": [
+        [
+          "ETCETERA",
+          6
+        ],
+        [
+          "POINT",
+          3
+        ],
+        [
+          "P_V_PAS",
+          3
+        ],
+        [
+          "SUR_ACCENT",
+          3
+        ],
+        [
+          "AVEUGLEMENT",
+          2
+        ],
+        [
+          "A_ACCENT",
+          2
+        ],
+        [
+          "IMP_PRON",
+          2
+        ],
+        [
+          "OE",
+          2
+        ],
+        [
+          "POINTS_SUSPENSIONS_SPACE",
+          2
+        ],
+        [
+          "VERBE_DET",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 40,
+      "detail": "PostponedAdjectiveConcordanceFilter",
+      "label": "rule not run: filter PostponedAdjectiveConcordanceFilter",
+      "rules": [
+        [
+          "AGREEMENT_POSTPONED_ADJ",
+          40
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 22,
+      "detail": "SuggestionsFilter",
+      "label": "rule not run: filter SuggestionsFilter",
+      "rules": [
+        [
+          "ACCORD_R_PERS_VERBE",
+          20
+        ],
+        [
+          "PRONSUJ_NONVERBE",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "overlap",
+      "count": 14,
+      "detail": null,
+      "label": "overlap cleanup: dropped for another match",
+      "rules": [
+        [
+          "LA_LA",
+          2
+        ],
+        [
+          "A_ACCENT",
+          1
+        ],
+        [
+          "BARBARISME_TU",
+          1
+        ],
+        [
+          "CE_CET",
+          1
+        ],
+        [
+          "CONFUSION_E_ER",
+          1
+        ],
+        [
+          "DU_DU",
+          1
+        ],
+        [
+          "P_V_PAS",
+          1
+        ],
+        [
+          "SA_CA_SE",
+          1
+        ],
+        [
+          "SON_SONT",
+          1
+        ],
+        [
+          "TOUT_LE_MONDE_SONT",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 13,
+      "detail": "InterrogativeVerbFilter",
+      "label": "rule not run: filter InterrogativeVerbFilter",
+      "rules": [
+        [
+          "VERB_PRONOUN",
+          11
+        ],
+        [
+          "ACCORD_V_QUESTION2",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.unsupported",
+      "count": 7,
+      "detail": "and",
+      "label": "rule not run: unsupported <and>",
+      "rules": [
+        [
+          "VU_DE_MES_YEUX_VU",
+          7
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-other",
+      "count": 7,
+      "detail": null,
+      "label": "matcher: right place, other suggestion",
+      "rules": [
+        [
+          "A_INFINITIF",
+          3
+        ],
+        [
+          "SE_FAIRE_VACCINER",
+          2
+        ],
+        [
+          "AVERER",
+          1
+        ],
+        [
+          "PAS_DE_VIRGULE",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 6,
+      "detail": "WordWithDeterminerFilter",
+      "label": "rule not run: filter WordWithDeterminerFilter",
+      "rules": [
+        [
+          "DUPLICATE_DETERMINER",
+          6
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 4,
+      "detail": "AdvancedSynthesizerFilter",
+      "label": "rule not run: filter AdvancedSynthesizerFilter",
+      "rules": [
+        [
+          "ACCORD_SUJET_VERBE",
+          3
+        ],
+        [
+          "SUBJ_SUBOR",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-case",
+      "count": 3,
+      "detail": null,
+      "label": "matcher: right place, suggestion differs in case",
+      "rules": [
+        [
+          "PRONSUJ_NONVERBE",
+          3
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 2,
+      "detail": "DateCheckFilter",
+      "label": "rule not run: filter DateCheckFilter",
+      "rules": [
+        [
+          "FR_DATE_WEEKDAY",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 1,
+      "detail": "FrenchNumberInWordFilter",
+      "label": "rule not run: filter FrenchNumberInWordFilter",
+      "rules": [
+        [
+          "NUMBERS_IN_WORDS",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 1,
+      "detail": "SuppressIfAnyRuleMatchesFilter",
+      "label": "rule not run: filter SuppressIfAnyRuleMatchesFilter",
+      "rules": [
+        [
+          "OU",
+          1
+        ]
+      ]
+    }
+  ],
+  "language": "fr",
+  "languagetool": "6.8",
+  "time": "2026-12-09T16:26:27+01:00",
+  "totals": {
+    "lt_any": 6444,
+    "lt_false_positives": 334,
+    "lt_grammar": 6354,
+    "negatives": 7299,
+    "ours": 4378,
+    "ours_false_positives": 364,
+    "ours_not_lt": 265,
+    "ours_on_lt": 4762,
+    "ours_on_lt_false_positives": 272,
+    "positives": 7127
+  }
+}

@@ -1,0 +1,575 @@
+{
+  "commit": "d7f3d57",
+  "date": "2026-12-09",
+  "false_positives": [
+    {
+      "cause": "analysis",
+      "count": 69,
+      "detail": null,
+      "label": "analysis: only on our analysis",
+      "rules": [
+        [
+          "QUE_TILDE2",
+          6
+        ],
+        [
+          "SUPER",
+          6
+        ],
+        [
+          "PARA_QUE_IND",
+          5
+        ],
+        [
+          "ESTA_TILDE",
+          3
+        ],
+        [
+          "IRA_TILDE",
+          3
+        ],
+        [
+          "LEE_LE",
+          3
+        ],
+        [
+          "SINO_SI_NO",
+          3
+        ],
+        [
+          "A_PARTICIPIO",
+          2
+        ],
+        [
+          "COMA_SUJETO_PREDICADO",
+          2
+        ],
+        [
+          "CONTRACCIONES",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "matcher",
+      "count": 7,
+      "detail": null,
+      "label": "matcher: also fires on LT's analysis",
+      "rules": [
+        [
+          "NO_SEPARADO",
+          5
+        ],
+        [
+          "HIPER",
+          1
+        ],
+        [
+          "R_RR",
+          1
+        ]
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "cause": "not-run.needs-synthesizer",
+      "count": 243,
+      "detail": null,
+      "label": "rule not run: every suggestion needs inflected forms and no synthesizer is loaded",
+      "rules": [
+        [
+          "NOUN_SINGULAR",
+          17
+        ],
+        [
+          "SE_CREO",
+          14
+        ],
+        [
+          "AGREEMENT_VERB_PARTICIPLE",
+          12
+        ],
+        [
+          "AGREEMENT_PRONOUNSUBJECT_VERB",
+          11
+        ],
+        [
+          "AGREEMENT_SUBJECT_VERB_PL_SG",
+          10
+        ],
+        [
+          "PARTICIPIO_MS",
+          10
+        ],
+        [
+          "SUBJUNTIVO_FUTURO",
+          10
+        ],
+        [
+          "ANO",
+          9
+        ],
+        [
+          "ESTAR_PARTICIPIO_GERUNDIO",
+          9
+        ],
+        [
+          "IR_GERUNDIO",
+          9
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.unsupported",
+      "count": 168,
+      "detail": "unify",
+      "label": "rule not run: unsupported <unify>",
+      "rules": [
+        [
+          "AGREEMENT_DET_NOUN",
+          68
+        ],
+        [
+          "CONCORDANCIAS_ATRIBUTO",
+          15
+        ],
+        [
+          "AGREEMENT_DET_GN",
+          12
+        ],
+        [
+          "DIACRITICS_VERB_N_ADJ",
+          12
+        ],
+        [
+          "AGREEMENT_DET_ADJ",
+          9
+        ],
+        [
+          "AGREEMENT_ADJ_NOUN_AREA",
+          8
+        ],
+        [
+          "DAR_POR_HECHO_EL",
+          8
+        ],
+        [
+          "CONCORDANCIA_PRONOMBRE",
+          7
+        ],
+        [
+          "AGREEMENT_ADJ_NOUN",
+          6
+        ],
+        [
+          "AGREEMENT_QUEDAR_VP",
+          4
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.tags",
+      "count": 71,
+      "detail": null,
+      "label": "analysis: tags differ",
+      "rules": [
+        [
+          "ESTA_TILDE",
+          6
+        ],
+        [
+          "DE_TILDE",
+          5
+        ],
+        [
+          "QUEISMO",
+          5
+        ],
+        [
+          "COMA_SUJETO_PREDICADO",
+          4
+        ],
+        [
+          "EL_TILDE",
+          4
+        ],
+        [
+          "ESTE_TILDE",
+          4
+        ],
+        [
+          "EXCLAMATIVOS_TILDE",
+          4
+        ],
+        [
+          "MI_TILDE",
+          4
+        ],
+        [
+          "SERIA",
+          4
+        ],
+        [
+          "ESTAS_NO_TILDE",
+          3
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 70,
+      "detail": "ConfusionCheckFilter",
+      "label": "rule not run: filter ConfusionCheckFilter",
+      "rules": [
+        [
+          "DIACRITICS_VERB_N_ADJ",
+          58
+        ],
+        [
+          "FALTA_ELEMENTO_ENTRE_VERBOS",
+          4
+        ],
+        [
+          "DEPOSITO",
+          3
+        ],
+        [
+          "DIACRITICS_06",
+          3
+        ],
+        [
+          "CELEBRE",
+          1
+        ],
+        [
+          "PRONOMBRE_SIN_VERBO",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 68,
+      "detail": "FindSuggestionsFilter",
+      "label": "rule not run: filter FindSuggestionsFilter",
+      "rules": [
+        [
+          "PREP_VERB",
+          20
+        ],
+        [
+          "PRONOMBRE_SIN_VERBO",
+          19
+        ],
+        [
+          "WRONG_IMPERATIVE",
+          10
+        ],
+        [
+          "APOSTROFO_ACENTO",
+          8
+        ],
+        [
+          "HE_E",
+          3
+        ],
+        [
+          "SE",
+          3
+        ],
+        [
+          "SUBJUNTIVO_INCORRECTO",
+          3
+        ],
+        [
+          "HABER_DE_INFINITIVO",
+          1
+        ],
+        [
+          "HA_A",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.no-match",
+      "count": 51,
+      "detail": null,
+      "label": "matcher: no match even on LT's analysis",
+      "rules": [
+        [
+          "ES_MULTITOKEN_SPELLING_TWO",
+          21
+        ],
+        [
+          "ES_MULTITOKEN_SPELLING_THREE",
+          10
+        ],
+        [
+          "ES_MULTITOKEN_SPELLING_FOUR",
+          9
+        ],
+        [
+          "ESTA_TILDE",
+          5
+        ],
+        [
+          "ES_MULTITOKEN_SPELLING_HYPHEN",
+          4
+        ],
+        [
+          "ESPACIO_DESPUES_DE_PUNTO",
+          1
+        ],
+        [
+          "HOLA_COMO_ESTAS",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.tokenization",
+      "count": 32,
+      "detail": null,
+      "label": "analysis: tokenization differs",
+      "rules": [
+        [
+          "ANOS_SIN_PUNTO",
+          10
+        ],
+        [
+          "SPACE_UNITIES",
+          5
+        ],
+        [
+          "PERSONAJES_FAMOSOS",
+          3
+        ],
+        [
+          "ABREVIATURA_NUMERO",
+          2
+        ],
+        [
+          "ABREV_HORA",
+          2
+        ],
+        [
+          "APOSTROFO_ANO",
+          2
+        ],
+        [
+          "DHONDT",
+          2
+        ],
+        [
+          "DECADAS_1920",
+          1
+        ],
+        [
+          "DEGREE_CHAR",
+          1
+        ],
+        [
+          "ESTA_TILDE",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 25,
+      "detail": "SpanishSuppressMisspelledSuggestionsFilter",
+      "label": "rule not run: filter SpanishSuppressMisspelledSuggestionsFilter",
+      "rules": [
+        [
+          "APOSTROFO_ACENTO",
+          6
+        ],
+        [
+          "PUNTO_LETRA",
+          4
+        ],
+        [
+          "ES_SPLIT_WORDS",
+          3
+        ],
+        [
+          "ES_SPLIT_WORDS_HYPHEN",
+          3
+        ],
+        [
+          "NO_SEPARADO",
+          3
+        ],
+        [
+          "PREFIJO_CUASI",
+          2
+        ],
+        [
+          "SUGERENCIAS_ANTE",
+          2
+        ],
+        [
+          "CONFUSION_I_EXCLAMACION",
+          1
+        ],
+        [
+          "PREFIJOS_JUNTOS_EN_DICCIONARIO",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-unchanged",
+      "count": 21,
+      "detail": null,
+      "label": "matcher: right place, suggests the unchanged text",
+      "rules": [
+        [
+          "UNO_DE_LAS",
+          21
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 19,
+      "detail": "PostponedAdjectiveConcordanceFilter",
+      "label": "rule not run: filter PostponedAdjectiveConcordanceFilter",
+      "rules": [
+        [
+          "AGREEMENT_POSTPONED_ADJ",
+          19
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.unsupported",
+      "count": 17,
+      "detail": "includephrases",
+      "label": "rule not run: unsupported <includephrases>",
+      "rules": [
+        [
+          "SE_CREO2",
+          9
+        ],
+        [
+          "AGREEMENT_SUBJECT_VERB_SG_PL",
+          7
+        ],
+        [
+          "SE_FIE",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 16,
+      "detail": "AddCommasFilter",
+      "label": "rule not run: filter AddCommasFilter",
+      "rules": [
+        [
+          "COMMA_MARCADOR_DISCURSIVO",
+          13
+        ],
+        [
+          "COMMA_ADVERB",
+          3
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 8,
+      "detail": "DateCheckFilter",
+      "label": "rule not run: filter DateCheckFilter",
+      "rules": [
+        [
+          "ES_DATE_WEEKDAY",
+          8
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 7,
+      "detail": "AdaptSuggestionsFilter",
+      "label": "rule not run: filter AdaptSuggestionsFilter",
+      "rules": [
+        [
+          "PERMITIR_QUE_A",
+          7
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-other",
+      "count": 5,
+      "detail": null,
+      "label": "matcher: right place, other suggestion",
+      "rules": [
+        [
+          "HABER_GERUNDIO",
+          4
+        ],
+        [
+          "NO_SEPARADO",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "overlap",
+      "count": 3,
+      "detail": null,
+      "label": "overlap cleanup: dropped for another match",
+      "rules": [
+        [
+          "D_ELA",
+          3
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 2,
+      "detail": "AdvancedSynthesizerFilter",
+      "label": "rule not run: filter AdvancedSynthesizerFilter",
+      "rules": [
+        [
+          "AGREEMENT_ORDINALS",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 1,
+      "detail": "SpanishNumberInWordFilter",
+      "label": "rule not run: filter SpanishNumberInWordFilter",
+      "rules": [
+        [
+          "NUMBERS_IN_WORDS",
+          1
+        ]
+      ]
+    }
+  ],
+  "language": "es",
+  "languagetool": "6.8",
+  "time": "2026-12-09T16:26:33+01:00",
+  "totals": {
+    "lt_any": 2735,
+    "lt_false_positives": 44,
+    "lt_grammar": 2637,
+    "negatives": 3472,
+    "ours": 1914,
+    "ours_false_positives": 106,
+    "ours_not_lt": 104,
+    "ours_on_lt": 2025,
+    "ours_on_lt_false_positives": 41,
+    "positives": 2927
+  }
+}

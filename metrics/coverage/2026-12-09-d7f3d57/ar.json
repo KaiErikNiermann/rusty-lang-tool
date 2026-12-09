@@ -1,0 +1,59 @@
+{
+  "commit": "d7f3d57",
+  "date": "2026-12-09",
+  "false_positives": [
+    {
+      "cause": "analysis",
+      "count": 1,
+      "detail": null,
+      "label": "analysis: only on our analysis",
+      "rules": [
+        [
+          "trans_429_twsl",
+          1
+        ]
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "cause": "not-run.unsupported",
+      "count": 5,
+      "detail": "unify",
+      "label": "rule not run: unsupported <unify>",
+      "rules": [
+        [
+          "wrong_adj_use",
+          5
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.tags",
+      "count": 2,
+      "detail": null,
+      "label": "analysis: tags differ",
+      "rules": [
+        [
+          "syntax_158_3n_maa",
+          2
+        ]
+      ]
+    }
+  ],
+  "language": "ar",
+  "languagetool": "6.8",
+  "time": "2026-12-09T16:26:46+01:00",
+  "totals": {
+    "lt_any": 544,
+    "lt_false_positives": 2,
+    "lt_grammar": 24,
+    "negatives": 399,
+    "ours": 314,
+    "ours_false_positives": 2,
+    "ours_not_lt": 297,
+    "ours_on_lt": 446,
+    "ours_on_lt_false_positives": 1,
+    "positives": 628
+  }
+}

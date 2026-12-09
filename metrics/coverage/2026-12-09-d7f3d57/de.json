@@ -1,0 +1,259 @@
+{
+  "commit": "d7f3d57",
+  "date": "2026-12-09",
+  "false_positives": [
+    {
+      "cause": "analysis",
+      "count": 25,
+      "detail": null,
+      "label": "analysis: only on our analysis",
+      "rules": [
+        [
+          "DER_ABGEORDNETER",
+          2
+        ],
+        [
+          "DER_ERSTE",
+          2
+        ],
+        [
+          "ALLES_MOEGLICHE",
+          1
+        ],
+        [
+          "APOSTROPH_S",
+          1
+        ],
+        [
+          "AUFFORDERUNG_SIE",
+          1
+        ],
+        [
+          "DAS_BESTE_AM",
+          1
+        ],
+        [
+          "DES_WEITEREN",
+          1
+        ],
+        [
+          "DOPPELTES_VERB",
+          1
+        ],
+        [
+          "DOPPELTE_SATZZEICHEN",
+          1
+        ],
+        [
+          "ER_IST_STOLZ",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher",
+      "count": 3,
+      "detail": null,
+      "label": "matcher: also fires on LT's analysis",
+      "rules": [
+        [
+          "ABKUERZUNG_LEERZEICHEN",
+          3
+        ]
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "cause": "analysis.tags",
+      "count": 55,
+      "detail": null,
+      "label": "analysis: tags differ",
+      "rules": [
+        [
+          "OBJECT_AGREEMENT",
+          6
+        ],
+        [
+          "PRAEP_DAT",
+          6
+        ],
+        [
+          "SCHOENE_WETTER",
+          6
+        ],
+        [
+          "RELATIVPRONOMEN_STATT_DASS",
+          4
+        ],
+        [
+          "FEHLERHAFTES_KOMMA_ALLG",
+          3
+        ],
+        [
+          "PLANT_PLANET_SPELLING_RULE",
+          3
+        ],
+        [
+          "CONFUSION_RULE_MIR_MIT_NEU",
+          2
+        ],
+        [
+          "DEN_DEM",
+          2
+        ],
+        [
+          "DER_ABGEORDNETER",
+          2
+        ],
+        [
+          "DE_MULTITOKEN_SPELLING_TWO",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-case",
+      "count": 7,
+      "detail": null,
+      "label": "matcher: right place, suggestion differs in case",
+      "rules": [
+        [
+          "STUMPF_UND_STIL",
+          2
+        ],
+        [
+          "DER_KORPUS",
+          1
+        ],
+        [
+          "GUTEN_UND_SCHLECHTEN",
+          1
+        ],
+        [
+          "IN_PUNCTO",
+          1
+        ],
+        [
+          "NICHTSDESTOTROTZ",
+          1
+        ],
+        [
+          "NICHTSDESTOWENIGER",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-other",
+      "count": 3,
+      "detail": null,
+      "label": "matcher: right place, other suggestion",
+      "rules": [
+        [
+          "DEN_DEM",
+          1
+        ],
+        [
+          "US_ARMEE",
+          1
+        ],
+        [
+          "ZUM_FEM_NOMEN",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "matcher.suggestion-unchanged",
+      "count": 2,
+      "detail": null,
+      "label": "matcher: right place, suggests the unchanged text",
+      "rules": [
+        [
+          "KOFFERWOERTER",
+          2
+        ]
+      ]
+    },
+    {
+      "cause": "overlap",
+      "count": 2,
+      "detail": null,
+      "label": "overlap cleanup: dropped for another match",
+      "rules": [
+        [
+          "BEAMTER",
+          1
+        ],
+        [
+          "WENN_WEN",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 1,
+      "detail": "CompoundCheckFilter",
+      "label": "rule not run: filter CompoundCheckFilter",
+      "rules": [
+        [
+          "KOMPOSITA_BIVALENTE_VERBEN",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 1,
+      "detail": "GermanNumberInWordFilter",
+      "label": "rule not run: filter GermanNumberInWordFilter",
+      "rules": [
+        [
+          "ZAHL_IM_WORT_SPELLING_RULE",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "not-run.filter",
+      "count": 1,
+      "detail": "ValidWordFilter",
+      "label": "rule not run: filter ValidWordFilter",
+      "rules": [
+        [
+          "LEERZEICHEN_NACH_KLAMMER",
+          1
+        ]
+      ]
+    },
+    {
+      "cause": "analysis.lemmas",
+      "count": 1,
+      "detail": null,
+      "label": "analysis: lemmas differ",
+      "rules": [
+        [
+          "FLEKTIERTES_ADJEKTIV_AM_SATZENDE",
+          1
+        ]
+      ]
+    }
+  ],
+  "language": "de",
+  "languagetool": "6.8",
+  "time": "2026-12-09T16:25:08+01:00",
+  "totals": {
+    "lt_any": 6114,
+    "lt_false_positives": 49,
+    "lt_grammar": 6068,
+    "negatives": 3516,
+    "ours": 6136,
+    "ours_false_positives": 74,
+    "ours_not_lt": 141,
+    "ours_on_lt": 6187,
+    "ours_on_lt_false_positives": 52,
+    "positives": 6708
+  }
+}
