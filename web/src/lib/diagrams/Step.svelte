@@ -20,7 +20,7 @@
   <span class="marker trim-text" aria-hidden="true"></span>
   <p class="head">
     <strong>{title}</strong>
-    {#if tag}<code>{tag}</code>{/if}
+    {#if tag}<code class="tag trim-text">{tag}</code>{/if}
   </p>
   {#if children}
     <div class="text">{@render children()}</div>
@@ -72,7 +72,7 @@
     position: relative;
     display: grid;
     grid-area: marker;
-    align-self: center;
+    align-self: start;
     place-items: center;
     block-size: var(--step-marker);
     border-radius: 50%;
@@ -92,9 +92,17 @@
     display: flex;
     flex-wrap: wrap;
     grid-area: head;
-    align-items: baseline;
-    gap: var(--space-2);
+    /* Each line as tall as the marker, and its items centred on it, so the first line of the title
+       lines up with the marker even when the tag wraps to a second line. */
+    align-items: center;
+    gap: 0 var(--space-2);
     font-family: var(--font-sans);
+    line-height: var(--step-marker);
+  }
+
+  /* Trimmed to its capitals, so the padding alone sets the chip's height and the label centres. */
+  .tag {
+    padding-block: var(--space-1);
   }
 
   .text {
