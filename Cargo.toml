@@ -21,7 +21,7 @@ members = [
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
-repository = "https://github.com/appulsauce/rusty-lang-tool"
+repository = "https://github.com/KaiErikNiermann/rusty-lang-tool"
 authors = ["Kai Niermann <kai.niermann@googlemail.com>"]
 
 # Shared dependency versions. Individual crates opt in via `dep.workspace = true`.
