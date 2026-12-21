@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createChecker, type Checker } from "./client.js";
@@ -70,7 +70,7 @@ describe.skipIf(!staged)("checker on the staged English artifacts", () => {
 
   it("returns valid ranges and never throws on random Unicode text", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string({ unit: "grapheme", maxLength: 80 }), async (text) => {
+      fc.property(fc.string({ unit: "grapheme", maxLength: 80 }), async (text) => {
         const result = await checker.check(text);
         for (const d of result.diagnostics) {
           expect(0 <= d.range.start && d.range.start <= d.range.end && d.range.end <= text.length).toBe(true);
@@ -180,7 +180,7 @@ describe.skipIf(!staged).each(stagedLanguages())("random text in %s", (code) => 
     await c.load(code);
     const enc = new TextEncoder();
     await fc.assert(
-      fc.asyncProperty(fc.string({ unit: "grapheme", maxLength: 120 }), async (text) => {
+      fc.property(fc.string({ unit: "grapheme", maxLength: 120 }), async (text) => {
         // Any throw here is a bug: valid text under the limit must always check.
         const result = await c.check(text);
         for (const d of result.diagnostics) {
