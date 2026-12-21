@@ -15,6 +15,9 @@
     run?: string;
   }
 
+  /** Keeps a rule id and its count on one line. */
+  const NBSP = "\u{A0}";
+
   const { lang, list, top = 3, run }: Props = $props();
   const snapshot = $derived(coverageOf(lang, run));
   const rows = $derived.by(() => {
@@ -52,7 +55,7 @@
           </td>
           <td class="num">{row.count}</td>
           <td>
-            {#each row.rules.slice(0, top) as [id, n], i (id)}{i > 0 ? ", " : ""}<code>{id}</code>{`\u{A0}${n}`}{/each}
+            {#each row.rules.slice(0, top) as [id, n], i (id)}{i > 0 ? ", " : ""}<code>{id}</code>{`${NBSP}${n}`}{/each}
           </td>
         </tr>
       {/each}
