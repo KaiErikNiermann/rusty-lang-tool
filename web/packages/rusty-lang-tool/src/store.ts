@@ -84,7 +84,6 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
 /** Exponential backoff with jitter, so concurrent retries spread out. */
 function defaultBackoff(round: number): number {
   // Jitter only spreads retries; it needs no unpredictability.
-  // eslint-disable-next-line sonarjs/pseudo-random
   return 250 * 2 ** round + Math.floor(Math.random() * 200);
 }
 
