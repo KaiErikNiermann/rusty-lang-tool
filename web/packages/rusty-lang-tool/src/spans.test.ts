@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { byteRangeToUtf16, byteToUtf16, toDiagnostics } from "./spans.js";
@@ -28,8 +28,8 @@ describe("byteToUtf16", () => {
     expect([-5, 999, NaN, 1.7].map((offset) => map(offset))).toEqual([0, 2, 0, 1]);
   });
 
-  it("agrees with TextEncoder at every character boundary of random text", () => {
-    fc.assert(
+  it("agrees with TextEncoder at every character boundary of random text", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "grapheme", maxLength: 40 }), (text) => {
         const map = byteToUtf16(text);
         let u16 = 0;
@@ -62,8 +62,8 @@ describe("toDiagnostics", () => {
     expect(d?.byteRange).toEqual({ start, end: start + 6 });
   });
 
-  it("keeps every range inside the text and ordered, whatever the engine sends", () => {
-    fc.assert(
+  it("keeps every range inside the text and ordered, whatever the engine sends", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "grapheme", maxLength: 30 }), fc.integer(), fc.integer(), (text, a, b) => {
         const [d] = toDiagnostics(text, [raw(a, b)]);
         expect(d).toBeDefined();
