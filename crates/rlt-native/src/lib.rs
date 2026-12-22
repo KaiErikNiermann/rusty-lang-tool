@@ -8,21 +8,23 @@
 #![forbid(unsafe_code)]
 
 mod article;
-mod compound;
-pub use compound::CompoundSplitter;
 mod en_tokenize;
+mod german;
 mod lt_tokenize;
 mod srx_subset;
 mod synth;
 mod tagger;
 mod words;
+pub use german::CompoundSplitter;
 pub use words::NativeLexicon;
 
 pub use synth::{
     DictSynthesizer, ManualEntry, SynthError, SynthSources, build_artifact as build_synth_artifact,
     parse_manual_entries,
 };
-pub use tagger::{Tagger, TaggerError, WordData, build_artifact, build_from_triples};
+pub use tagger::{
+    GermanSources, Tagger, TaggerError, WordData, build_artifact, build_from_triples, build_german,
+};
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -75,8 +77,6 @@ pub struct NativeEngine {
     lt_chunker: bool,
     /// Elision clitics that split off a leading apostrophe-word (French/Italian); empty otherwise.
     elision: &'static [&'static str],
-    /// Add the lower-case form's analyses to the sentence-initial word (German).
-    sentence_start_lowercase: bool,
     word_tokenizer: WordTokenizer,
 }
 
@@ -90,14 +90,12 @@ impl NativeEngine {
             words: WordAnalyzer {
                 tagger: Arc::new(tagger),
                 word_tagger: WordTagger::Lookup,
-                compounds: None,
                 normalization: Normalization::None,
             },
             disambiguator: None,
             chunker: None,
             lt_chunker: true,
             elision: &[],
-            sentence_start_lowercase: false,
             word_tokenizer: WordTokenizer::Generic,
         }
     }
@@ -154,9 +152,7 @@ impl NativeEngine {
     /// fallback ([`DictSynthesizer::with_compounds`]); `None` if the language does not compound.
     #[must_use]
     pub fn compound_splitter(&self) -> Option<CompoundSplitter> {
-        self.words
-            .compounds
-            .map(|rules| CompoundSplitter::new(Arc::clone(&self.words.tagger), rules))
+        CompoundSplitter::new(&self.words.tagger)
     }
 
     /// The word lookups LT's rule filters make, over this engine's dictionary, with `pos_dict` (the
@@ -174,7 +170,6 @@ impl NativeEngine {
             words::LexiconParts {
                 word_tokenizer: self.word_tokenizer,
                 elision: self.elision,
-                first_word_lowercase: self.sentence_start_lowercase,
                 pos_dict,
                 spelling,
             },
@@ -205,19 +200,22 @@ impl NativeEngine {
         segment_srx: &str,
         tagger: &[u8],
     ) -> Result<Self, NativeError> {
+        let tagger = Tagger::from_bytes(tagger)?;
+        if cfg.word_tagger == WordTagger::German && tagger.german.is_none() {
+            let missing = "the tagger artifact has no German word lists";
+            return Err(TaggerError::Invalid(missing.to_owned()).into());
+        }
         Ok(Self {
             segmenter: Segmenter::from_srx(segment_srx, cfg.code)?,
             words: WordAnalyzer {
-                tagger: Arc::new(Tagger::from_bytes(tagger)?),
+                tagger: Arc::new(tagger),
                 word_tagger: cfg.word_tagger,
-                compounds: cfg.compounds.as_ref(),
                 normalization: cfg.normalization,
             },
             disambiguator: None,
             chunker: None,
             lt_chunker: cfg.lt_chunker,
             elision: cfg.elision,
-            sentence_start_lowercase: cfg.sentence_start_lowercase,
             word_tokenizer: cfg.word_tokenizer,
         })
     }
@@ -305,11 +303,10 @@ impl Engine for NativeEngine {
                 range.start,
                 &mut sentence,
             );
-            for token in &mut sentence {
-                let sentence_initial = token.span.start == range.start;
-                self.words
-                    .tag(token, self.sentence_start_lowercase && sentence_initial);
-                if !self.lt_chunker {
+            self.words
+                .tag(&text[range.clone()], range.start, &mut sentence[1..]);
+            if !self.lt_chunker {
+                for token in &mut sentence {
                     token.chunks = Some(Vec::new());
                 }
             }
@@ -429,13 +426,11 @@ pub fn english_lexicon(tagger: &[u8]) -> Result<NativeLexicon, NativeError> {
         WordAnalyzer {
             tagger: Arc::new(Tagger::from_bytes(tagger)?),
             word_tagger: en.word_tagger,
-            compounds: en.compounds.as_ref(),
             normalization: en.normalization,
         },
         words::LexiconParts {
             word_tokenizer: en.word_tokenizer,
             elision: en.elision,
-            first_word_lowercase: en.sentence_start_lowercase,
             pos_dict: None,
             spelling: None,
         },
@@ -722,25 +717,30 @@ mod tests {
 
     #[test]
     fn german_sentence_start_adds_lower_case_readings() {
-        use std::collections::BTreeMap;
+        use std::collections::HashSet;
 
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/segment.srx");
         let Ok(xml) = std::fs::read_to_string(path) else {
             eprintln!("skip: {path} not fetched");
             return;
         };
-        let word = |lemma: &str, tag: &str| WordData {
-            lemma: lemma.to_owned(),
-            tag: tag.to_owned(),
+        let word = |form: &str, lemma: &str, tag: &str| {
+            (form.to_owned(), lemma.to_owned(), tag.to_owned())
         };
-        let mut words = BTreeMap::new();
-        words.insert("Ich".to_owned(), vec![word("Ich", "SUB:NOM:SIN:NEU")]);
-        words.insert("ich".to_owned(), vec![word("ich", "PRO:PER:NOM:SIN:ALG")]);
-        let artifact = build_artifact(&words).unwrap();
+        let words = [
+            word("Ich", "Ich", "SUB:NOM:SIN:NEU"),
+            word("ich", "ich", "PRO:PER:NOM:SIN:ALG"),
+        ];
+        let sources = GermanSources {
+            parts: "",
+            exceptions: "",
+            spelling: "",
+            removed: &HashSet::new(),
+        };
+        let artifact = build_german(words, &sources).unwrap();
         let engine = |cfg: &'static LangConfig| {
             let tagger = Tagger::from_bytes(&artifact).unwrap();
             let mut e = NativeEngine::new(Segmenter::from_srx(&xml, "de").unwrap(), tagger);
-            e.sentence_start_lowercase = cfg.sentence_start_lowercase;
             e.word_tokenizer = cfg.word_tokenizer;
             e.words.word_tagger = cfg.word_tagger;
             e
@@ -765,7 +765,7 @@ mod tests {
                 vec!["SUB:NOM:SIN:NEU".to_owned()],
             ]
         );
-        // Languages without the flag keep the plain lookup.
+        // Other languages keep the plain lookup.
         assert_eq!(
             tags(&engine(&rlt_lang::RU), "Ich sagte"),
             [vec!["SUB:NOM:SIN:NEU".to_owned()]]

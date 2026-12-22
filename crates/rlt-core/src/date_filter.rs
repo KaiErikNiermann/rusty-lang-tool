@@ -727,7 +727,7 @@ fn preserve_case(input: &str, model: &str) -> String {
     };
     let capitalized = first.is_uppercase() && chars.all(|c| !c.is_alphabetic() || c.is_lowercase());
     if capitalized {
-        return crate::capitalize_first(&input.to_lowercase());
+        return crate::string_tools::uppercase_first_char(&input.to_lowercase());
     }
     if model
         .chars()

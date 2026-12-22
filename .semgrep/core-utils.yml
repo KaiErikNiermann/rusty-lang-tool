@@ -234,6 +234,29 @@ rules:
       - pattern-not: rkyv::from_bytes::<$T, $E>(&rlt_ir::align_bytes(...))
       - pattern-not: rkyv::access::<$T, $E>(&rlt_ir::align_bytes(...))
 
+  - id: use-string-tools-first-char-case
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      The first letter's case changed by hand. LT's `StringTools.uppercaseFirstChar` and
+      `lowercaseFirstChar` skip what stands before the first letter or digit and map one character
+      to one (`ß` stays), so use `rlt_core::string_tools::uppercase_first_char` or
+      `lowercase_first_char`.
+      FOUND 5 copies, 3 of which changed the first character whatever it was: two in `rlt-core`,
+      two in `rlt-native`, one in `rlt-spell`; all now call the shared pair. The patterns see 3 of
+      them; the other two were written over UTF-16 units and with `flat_map`.
+    paths:
+      exclude:
+        - "/crates/rlt-core/src/string_tools.rs"
+        # Python's `str.capitalize`, which the model was trained with.
+        - "/crates/rlt-tagger/"
+    patterns:
+      - pattern-either:
+          - pattern: $C.to_uppercase().collect::<String>() + $CHARS.as_str()
+          - pattern: $C.to_lowercase().collect::<String>() + $CHARS.as_str()
+          - pattern: $C.to_uppercase().chain($CHARS).collect()
+          - pattern: $C.to_lowercase().chain($CHARS).collect()
+
   - id: use-parse-manual-entries
     languages: [rust]
     severity: ERROR

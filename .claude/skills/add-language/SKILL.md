@@ -30,7 +30,7 @@ If the new language needs none of these, it is pure data. If it needs a NEW one,
    - `sources`: usually all false (`confusion:true` only if inspect shows ≥1 confusion pair).
    - `spell.alphabet`: the inspect-derived base letters (no combining marks).
    - `normalization`: `StripCombiningMarks` iff inspect reports an unvocalized dict for a mark-using script, else `None`.
-   - `compounds`: `None` unless the language productively compounds like German.
+   - `word_tagger`: `Lookup` unless the language has a tagger class of its own with more than the dictionary lookup, which then needs a port (`English`, `German`).
    Update the `lang_cfg`/CLI/wasm "known languages" error strings.
 
 4. **Build artifacts.** `cargo xtask build-lang --lang <code>` (tagger + disambig + grammar blob); optionally `build-confusion` if `confusion:true`. **Gate:** builds; triple count sane; record grammar coverage / opaque %.

@@ -47,11 +47,6 @@ pub(crate) fn is_letter(c: char) -> bool {
     })
 }
 
-/// `Character.isDigit(char)`: general category `Nd`.
-pub(crate) fn is_digit(c: char) -> bool {
-    bmp(c).is_some_and(|c| general_category(c) == GeneralCategory::DecimalNumber)
-}
-
 /// `Character.isAlphabetic(char)`: the Unicode `Alphabetic` property.
 pub(crate) fn is_alphabetic(c: char) -> bool {
     bmp(c).is_some_and(char::is_alphabetic)
@@ -82,11 +77,6 @@ pub(crate) fn is_space_char(c: char) -> bool {
 /// `Character.toTitleCase(char)`: the simple title-case mapping, unchanged outside the BMP.
 pub(crate) fn to_title_char(c: char) -> char {
     bmp(c).map_or(c, |c| keep_bmp(c, CaseMapper::new().simple_titlecase(c)))
-}
-
-/// `Character.toUpperCase(char)`: the simple upper-case mapping, unchanged outside the BMP.
-pub(crate) fn to_upper_char(c: char) -> char {
-    bmp(c).map_or(c, |c| keep_bmp(c, CaseMapper::new().simple_uppercase(c)))
 }
 
 /// `Character.toLowerCase(char)`: the simple lower-case mapping, unchanged outside the BMP.

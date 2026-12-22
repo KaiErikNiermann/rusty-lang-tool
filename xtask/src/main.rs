@@ -1166,8 +1166,21 @@ fn build_tagger(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     let n_removed = before - triples.len();
 
     let out = cfg.tagger_path();
-    let bytes = rlt_native::build_from_triples(triples)
-        .map_err(|e| anyhow::anyhow!("building tagger artifact: {e}"))?;
+    let bytes = if cfg.word_tagger == rlt_lang::WordTagger::German {
+        fetch_splitter_lists(cfg)?;
+        let [parts, exceptions, spelling] =
+            german_word_lists(cfg).map(|(_, path)| read_text(&path));
+        let sources = rlt_native::GermanSources {
+            parts: &parts?,
+            exceptions: &exceptions?,
+            spelling: &spelling?,
+            removed: &removed,
+        };
+        rlt_native::build_german(triples, &sources)
+    } else {
+        rlt_native::build_from_triples(triples)
+    }
+    .map_err(|e| anyhow::anyhow!("building tagger artifact: {e}"))?;
     std::fs::write(&out, &bytes).with_context(|| format!("writing {out}"))?;
     println!(
         "wrote {out}: {from_dict} triples from {source} + {n_added} added − {n_removed} removed, \
@@ -1175,6 +1188,38 @@ fn build_tagger(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
         bytes.len(),
     );
     Ok(())
+}
+
+/// The jar of the library LT splits German compounds with (Apache License 2.0), which has its word
+/// lists.
+const SPLITTER_JAR: &str =
+    "https://repo1.maven.org/maven2/de/danielnaber/jwordsplitter/4.7/jwordsplitter-4.7.jar";
+
+/// The word lists the German tagger artifact has besides the dictionary, with their paths: the
+/// compound splitter's two and LT's spelling list.
+fn german_word_lists(cfg: &rlt_lang::LangConfig) -> [(&'static str, String); 3] {
+    let (built, lt) = (cfg.resource_dir(), cfg.lt_resource_dir());
+    [
+        ("wordsGerman.txt", format!("{built}/wordsGerman.txt")),
+        (
+            "exceptionsGerman.txt",
+            format!("{built}/exceptionsGerman.txt"),
+        ),
+        ("spelling.txt", format!("{lt}/hunspell/spelling.txt")),
+    ]
+}
+
+/// Download the splitter's jar and extract its word lists into `resources/<lang>/`.
+fn fetch_splitter_lists(cfg: &rlt_lang::LangConfig) -> Result<()> {
+    let dir = cfg.resource_dir();
+    let jar = format!("{dir}/jwordsplitter.jar");
+    fetch_if_absent(&jar, SPLITTER_JAR)?;
+    let lists = "de/danielnaber/jwordsplitter/*German.txt";
+    run("unzip", &["-o", "-j", &jar, lists, "-d", &dir])
+}
+
+fn read_text(path: &str) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| format!("reading {path}"))
 }
 
 /// Build the grammar IR blob for `cfg` (grammar.xml → `resources/<lang>/grammar.rkyv`) via `rlt convert`.
@@ -1648,6 +1693,10 @@ fn manifest_inputs(
             true,
         ),
     ];
+    if cfg.word_tagger == rlt_lang::WordTagger::German {
+        let lists = german_word_lists(cfg);
+        inputs.extend(lists.map(|(name, path)| (name, path, "tagger.rkyv", false)));
+    }
     // The compound rule's lists, where the language has the rule ported.
     if let Some(rule) = &cfg.compound_rule {
         for &f in rule.files {
@@ -2760,10 +2809,7 @@ fn manual_entries(path: &str) -> Result<Vec<rlt_native::ManualEntry>> {
     if !Path::new(path).exists() {
         return Ok(Vec::new());
     }
-    Ok(rlt_native::parse_manual_entries(
-        &std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?,
-        path,
-    )?)
+    Ok(rlt_native::parse_manual_entries(&read_text(path)?, path)?)
 }
 
 /// [`manual_entries`] as `(inflected, lemma, tag)` triples.

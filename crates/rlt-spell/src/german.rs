@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
+use rlt_core::string_tools::uppercase_first_char;
 
 use crate::hunspell::Hunspell;
 use crate::lines::{load_words, read_lines};
@@ -426,34 +427,6 @@ fn clean_tags_and_escape_chars(s: &str) -> String {
     java::trim(&java::substring_before(s, '#').replace('\\', "")).to_owned()
 }
 
-/// `StringTools.uppercaseFirstChar` (`StringTools.java:291-293`, `changeFirstCharCase` 383-399):
-/// upper-case the first letter or digit, skipping what precedes it.
-fn uppercase_first_char(s: &str) -> String {
-    let units: Vec<u16> = s.encode_utf16().collect();
-    match units.len() {
-        0 => String::new(),
-        1 => java::to_upper(s),
-        n => {
-            let is_letter_or_digit = |u: u16| {
-                char::from_u32(u32::from(u))
-                    .is_some_and(|c| java::is_letter(c) || java::is_digit(c))
-            };
-            let mut pos = 0;
-            while !is_letter_or_digit(units[pos]) && n - 1 > pos {
-                pos += 1;
-            }
-            let first = char::from_u32(u32::from(units[pos])).map_or(units[pos], |c| {
-                let up = java::to_upper_char(c);
-                u16::try_from(u32::from(up)).unwrap_or(units[pos])
-            });
-            let mut out = units[..pos].to_vec();
-            out.push(first);
-            out.extend_from_slice(&units[pos + 1..]);
-            String::from_utf16_lossy(&out)
-        }
-    }
-}
-
 fn bad_line(why: &str, line: &str) -> SpellError {
     SpellError::Dictionary(format!("word list line {line:?}: {why}"))
 }
@@ -537,13 +510,5 @@ mod tests {
         assert!(is_multi_token("z.B."));
         assert!(is_multi_token("New York"));
         assert!(is_multi_token("Lehrer_in"));
-    }
-
-    #[test]
-    fn uppercase_first_char_skips_leading_non_letters() {
-        assert_eq!(uppercase_first_char("ab"), "Ab");
-        assert_eq!(uppercase_first_char("'ab"), "'Ab");
-        assert_eq!(uppercase_first_char("ä"), "Ä");
-        assert_eq!(uppercase_first_char(""), "");
     }
 }

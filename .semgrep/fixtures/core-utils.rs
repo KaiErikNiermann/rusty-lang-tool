@@ -21,6 +21,18 @@ fn cases(pattern: &str) {
     let _ = crate::lookaround::compile(&translated);
 }
 
+fn first_letters(s: &str) -> (String, String) {
+    let mut chars = s.chars();
+    let c = chars.next().unwrap_or_default();
+    // ruleid: use-string-tools-first-char-case
+    let upper = c.to_uppercase().collect::<String>() + chars.as_str();
+    // ruleid: use-string-tools-first-char-case
+    let lower: String = c.to_lowercase().chain(chars).collect();
+    // ok: use-string-tools-first-char-case
+    let whole = s.to_uppercase();
+    (upper + &whole, lower)
+}
+
 fn read_triple_file(text: &str) -> Vec<Triple> {
     // ruleid: use-parse-manual-entries
     text.lines().filter(|l| !l.starts_with('#')).filter_map(split_triple).collect()

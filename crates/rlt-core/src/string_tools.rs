@@ -35,25 +35,14 @@ pub fn is_mixed_case(s: &str) -> bool {
     !is_all_uppercase(s) && !is_capitalized_word(s) && is_not_all_lowercase(s)
 }
 
-/// `lowercaseFirstCharIfCapitalized` (lines 367-372 and 383-399): a capitalised word
-/// ([`is_capitalized_word`]) starts in lower case; anything else stays.
-///
-/// As in [`uppercase_first_char`], a one-character string is mapped whole, and otherwise a
-/// character whose lower case is longer (`İ`) keeps only its first code point, which is what
-/// Java's one-to-one `Character.toLowerCase` answers.
+/// `lowercaseFirstCharIfCapitalized` (lines 367-372): a capitalised word ([`is_capitalized_word`])
+/// starts in lower case; anything else stays.
 #[must_use]
 pub fn lowercase_first_char_if_capitalized(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(first) if is_capitalized_word(s) => {
-            let rest = chars.as_str();
-            if rest.is_empty() {
-                s.to_lowercase()
-            } else {
-                first.to_lowercase().take(1).chain(rest.chars()).collect()
-            }
-        }
-        _ => s.to_owned(),
+    if is_capitalized_word(s) {
+        lowercase_first_char(s)
+    } else {
+        s.to_owned()
     }
 }
 
@@ -78,35 +67,43 @@ pub fn is_not_word_string(s: &str) -> bool {
             .any(|c| c.general_category_group() == GeneralCategoryGroup::Letter)
 }
 
-/// `uppercaseFirstChar` (lines 291-293 and `changeFirstCharCase`, 383-399): upper-case the first
-/// letter or digit, skipping what comes before it; a one-character string is upper-cased whole.
-///
-/// Java's `Character.toUpperCase` maps one character to one, so a character whose upper case is
-/// longer (`ß`) stays as it is.
+/// `uppercaseFirstChar` (lines 291-293): the first letter or digit in upper case, whatever comes
+/// before it (`receive` → `Receive`, `'tis` → `'Tis`).
 #[must_use]
 pub fn uppercase_first_char(s: &str) -> String {
-    let mut chars = s.chars();
-    match (chars.next(), chars.next()) {
-        (None, _) => String::new(),
-        (Some(_), None) => s.to_uppercase(),
-        _ => {
-            let last = s.char_indices().last().map_or(0, |(i, _)| i);
-            let (pos, first) = s
-                .char_indices()
-                .find(|&(i, c)| c.is_alphanumeric() || i == last)
-                .unwrap_or((0, ' '));
-            let mut upper = first.to_uppercase();
-            let mapped = match (upper.next(), upper.next()) {
-                (Some(u), None) => u,
-                _ => first,
-            };
-            let mut out = String::with_capacity(s.len());
-            out.push_str(&s[..pos]);
-            out.push(mapped);
-            out.push_str(&s[pos + first.len_utf8()..]);
-            out
-        }
+    // Java's one-to-one `Character.toUpperCase` leaves a character whose upper case is longer (`ß`).
+    change_first_char_case(s, str::to_uppercase, |c| {
+        let mut upper = c.to_uppercase();
+        upper.next().filter(|_| upper.next().is_none())
+    })
+}
+
+/// `lowercaseFirstChar` (lines 358-360): the same in lower case.
+#[must_use]
+pub fn lowercase_first_char(s: &str) -> String {
+    // Of a longer lower case (`İ`), Java's `Character.toLowerCase` answers the first code point.
+    change_first_char_case(s, str::to_lowercase, |c| c.to_lowercase().next())
+}
+
+/// `changeFirstCharCase` (lines 383-399): a one-character string is mapped `whole`, and otherwise
+/// the first letter or digit, or the last character if there is none, by `one` (`None`: it stays).
+fn change_first_char_case(
+    s: &str,
+    whole: impl Fn(&str) -> String,
+    one: impl Fn(char) -> Option<char>,
+) -> String {
+    let Some((last, _)) = s.char_indices().next_back() else {
+        return String::new();
+    };
+    if last == 0 {
+        return whole(s);
     }
+    let first = (s.char_indices()).find(|&(i, c)| c.is_alphanumeric() || i == last);
+    let Some((at, c)) = first else {
+        return s.to_owned();
+    };
+    let mapped = one(c).unwrap_or(c);
+    format!("{}{mapped}{}", &s[..at], &s[at + c.len_utf8()..])
 }
 
 #[cfg(test)]
@@ -171,5 +168,17 @@ mod tests {
         assert_eq!(uppercase_first_char("ß"), "SS");
         assert_eq!(uppercase_first_char("--"), "--");
         assert_eq!(uppercase_first_char(""), "");
+    }
+    #[test]
+    fn lowercase_first_char_is_its_counterpart() {
+        for (s, lower) in [
+            ("Receive", "receive"),
+            ("-Ende", "-ende"),
+            ("Ü", "ü"),
+            ("İx", "ix"),
+            ("", ""),
+        ] {
+            assert_eq!(lowercase_first_char(s), lower);
+        }
     }
 }

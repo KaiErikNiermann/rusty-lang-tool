@@ -32,6 +32,12 @@
       "feeds": "disambig.rkyv",
       "optional": false
     },
+    "exceptionsGerman.txt": {
+      "sha256": "64e20db77f9bbe776075d44b0a817ec550969871945aa9f103d4185a346583ee",
+      "bytes": 16477,
+      "feeds": "tagger.rkyv",
+      "optional": false
+    },
     "grammar.xml": {
       "sha256": "debb40adfa8ade80593f77b1127c0842cb038a1bceaf02b1448eb6864773d761",
       "bytes": 5057300,
@@ -55,6 +61,18 @@
       "bytes": 55565,
       "feeds": "tagger.rkyv",
       "optional": true
+    },
+    "spelling.txt": {
+      "sha256": "66ee2355012b7d46cc513cc38c6c6bfdfac55ddffda22b81eaaed97267c8a180",
+      "bytes": 1126097,
+      "feeds": "tagger.rkyv",
+      "optional": false
+    },
+    "wordsGerman.txt": {
+      "sha256": "93742bb73050c58e1edca845a7f03b50e938b0515d8041c7e885859df605b951",
+      "bytes": 639695,
+      "feeds": "tagger.rkyv",
+      "optional": false
     }
   }
 }

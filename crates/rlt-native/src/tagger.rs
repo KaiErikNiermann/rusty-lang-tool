@@ -13,12 +13,14 @@
 //! The offline build (`build_artifact`) is fed by the P1 bootstrap (nlprule's tags) and, later, the
 //! AGID/Moby dictionary build.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use fst::{Map, MapBuilder};
+use fst::{Map, MapBuilder, raw::Fst};
 use rkyv::{Archive, Deserialize, Serialize};
 
 use rlt_core::{Reading, Token};
+
+use crate::german::{German, WordLists};
 
 /// One morphological analysis of a word: its base form and POS tag (LT tagset).
 #[derive(Debug, Clone, Archive, Serialize, Deserialize, serde::Serialize, serde::Deserialize)]
@@ -41,6 +43,8 @@ struct TaggerData {
     tags: Vec<String>,
     /// `entries[i]` = the `(lemma_index, tag_index)` analyses for the word whose fst value is `i`.
     entries: Vec<Vec<(u32, u32)>>,
+    /// What German tagging needs besides the dictionary; `None` for other languages.
+    german: Option<WordLists>,
 }
 
 /// Errors loading or building the tagger.
@@ -63,6 +67,21 @@ pub struct Tagger {
     lemmas: Vec<String>,
     tags: Vec<String>,
     entries: Vec<Vec<(u32, u32)>>,
+    pub(crate) german: Option<German>,
+}
+
+/// `bytes` as an fst that can be searched without panicking.
+///
+/// `Fst::new` checks only the header and footer; fst decodes nodes on lookup and panics on a
+/// malformed one (an integer underflow in `Node::new` found by the `tagger_load` fuzz target). Its
+/// CRC32 rejects any corrupted fst; about 0.1 ms on the 1 MB English fst (2026-11-23). A crafted fst
+/// with a matching checksum can still panic fst on lookup: the manifest's SHA-256 of every artifact
+/// is what keeps those out.
+pub(crate) fn verified(bytes: Vec<u8>) -> Result<Fst<Vec<u8>>, TaggerError> {
+    let fst = Fst::new(bytes).map_err(|e| TaggerError::Fst(e.to_string()))?;
+    fst.verify()
+        .map_err(|e| TaggerError::Fst(format!("checksum: {e}")))?;
+    Ok(fst)
 }
 
 impl Tagger {
@@ -76,15 +95,7 @@ impl Tagger {
         // allocators over-align and hide this; a mis-aligned slice or Miri surfaces it).
         let data = rkyv::from_bytes::<TaggerData, rkyv::rancor::Error>(&rlt_ir::align_bytes(bytes))
             .map_err(|e| TaggerError::Rkyv(e.to_string()))?;
-        let fst = Map::new(data.fst_bytes).map_err(|e| TaggerError::Fst(e.to_string()))?;
-        // `Map::new` checks only the header and footer; fst decodes nodes on lookup and panics on a
-        // malformed one (an integer underflow in `Node::new` found by the `tagger_load` fuzz target).
-        // Its CRC32 rejects any corrupted fst; about 0.1 ms on the 1 MB English fst (2026-11-23).
-        // A crafted fst with a matching checksum can still panic fst on lookup: the manifest's
-        // SHA-256 of every artifact is what keeps those out.
-        fst.as_fst()
-            .verify()
-            .map_err(|e| TaggerError::Fst(format!("checksum: {e}")))?;
+        let fst = Map::from(verified(data.fst_bytes)?);
         // rkyv checks the layout, not that the indices point into the tables: an out-of-range one
         // would panic on every lookup of its word. Check them once here, so a bad artifact fails
         // to load instead.
@@ -106,6 +117,7 @@ impl Tagger {
             lemmas: data.lemmas,
             tags: data.tags,
             entries: data.entries,
+            german: data.german.map(German::new).transpose()?,
         })
     }
 
@@ -166,6 +178,20 @@ impl Tagger {
             .collect()
     }
 
+    /// The same as readings.
+    pub(crate) fn readings_exact(&self, word: &str) -> Vec<Reading> {
+        let entry = self.exact_entry(word).unwrap_or_default();
+        entry
+            .iter()
+            .map(|&(li, ti)| {
+                Reading::new(
+                    self.lemmas[li as usize].as_str(),
+                    self.tags[ti as usize].as_str(),
+                )
+            })
+            .collect()
+    }
+
     /// Add the analyses of exactly `key` (no lower-case fallback) to `token`; whether it had any.
     pub fn tag_token_exact(&self, token: &mut Token, key: &str) -> bool {
         let entry = self.exact_entry(key).unwrap_or_default();
@@ -190,7 +216,7 @@ impl Tagger {
 }
 
 /// Add a reading to `token` unless it has the same one already.
-pub(crate) fn add_analysis(token: &mut Token, lemma: &str, tag: &str) {
+fn add_analysis(token: &mut Token, lemma: &str, tag: &str) {
     let same = |r: &Reading| r.lemma.as_deref() == Some(lemma) && r.tag.as_deref() == Some(tag);
     if !token.analyses.iter().any(same) {
         token.analyses.push(Reading {
@@ -212,6 +238,38 @@ pub fn build_from_triples<I>(triples: I) -> Result<Vec<u8>, TaggerError>
 where
     I: IntoIterator<Item = (String, String, String)>,
 {
+    build_artifact(&group(triples))
+}
+
+/// The word lists German tagging needs besides the dictionary, as their files' text.
+#[derive(Debug, Clone, Copy)]
+pub struct GermanSources<'a> {
+    /// `wordsGerman.txt` of the jWordSplitter jar.
+    pub parts: &'a str,
+    /// `exceptionsGerman.txt` of the same jar.
+    pub exceptions: &'a str,
+    /// LT's `de/hunspell/spelling.txt`.
+    pub spelling: &'a str,
+    /// LT's `de/removed.txt`, whose triples the dictionary is built without.
+    pub removed: &'a HashSet<(String, String, String)>,
+}
+
+/// [`build_from_triples`] for German, whose tagger also has the word lists of `sources`.
+///
+/// # Errors
+/// As [`build_from_triples`].
+pub fn build_german<I>(triples: I, sources: &GermanSources<'_>) -> Result<Vec<u8>, TaggerError>
+where
+    I: IntoIterator<Item = (String, String, String)>,
+{
+    let lists = WordLists::new(sources)?;
+    serialize(&group(triples), Some(lists))
+}
+
+fn group<I>(triples: I) -> BTreeMap<String, Vec<WordData>>
+where
+    I: IntoIterator<Item = (String, String, String)>,
+{
     let mut words: BTreeMap<String, Vec<WordData>> = BTreeMap::new();
     for (inflected, lemma, tag) in triples {
         if inflected.is_empty() || tag.is_empty() {
@@ -222,7 +280,7 @@ where
             entry.push(WordData { lemma, tag });
         }
     }
-    build_artifact(&words)
+    words
 }
 
 /// Build the tagger artifact bytes from a word → analyses map (offline). The `BTreeMap` gives the
@@ -235,6 +293,13 @@ where
 /// Panics if the dictionary interns more than `u32::MAX` (~4 billion) distinct lemmas or tags — far
 /// beyond any real morphology (the largest, Russian, has ~7M triples).
 pub fn build_artifact(words: &BTreeMap<String, Vec<WordData>>) -> Result<Vec<u8>, TaggerError> {
+    serialize(words, None)
+}
+
+fn serialize(
+    words: &BTreeMap<String, Vec<WordData>>,
+    german: Option<WordLists>,
+) -> Result<Vec<u8>, TaggerError> {
     use std::collections::HashMap;
 
     // Intern lemmas + tags into tables keyed by string slices borrowed from `words` (which outlives the
@@ -273,6 +338,7 @@ pub fn build_artifact(words: &BTreeMap<String, Vec<WordData>>) -> Result<Vec<u8>
         lemmas,
         tags,
         entries,
+        german,
     };
     rkyv::to_bytes::<rkyv::rancor::Error>(&data)
         .map(|b| b.to_vec())
@@ -294,8 +360,8 @@ mod tests {
     fn rejects_an_fst_that_fails_its_checksum() {
         // Found by fuzzing: without the checksum this loads, and looking up a word panics inside
         // fst (`attempt to subtract with overflow`, fst 0.4.7 raw/node.rs:658).
-        let crash = include_bytes!("testdata/tagger-fst-underflow.rkyv");
-        let err = Tagger::from_bytes(crash).err().expect("rejected");
+        let crash = include_bytes!("testdata/underflow.fst").to_vec();
+        let err = verified(crash).err().expect("rejected");
         assert!(matches!(err, TaggerError::Fst(_)), "{err}");
 
         let words: BTreeMap<String, Vec<WordData>> = ["walk", "walks", "walked", "talk", "talks"]

@@ -47,27 +47,10 @@ pub use synth::{Articles, Synthesizer};
 
 use serde::{Deserialize, Serialize};
 
-/// Upper-case the first character of `s`, leaving the rest unchanged (`receive` → `Receive`).
-pub fn capitalize_first(s: &str) -> String {
-    let mut chars = s.chars();
-    chars.next().map_or_else(String::new, |c| {
-        c.to_uppercase().collect::<String>() + chars.as_str()
-    })
-}
-
 /// `s` lower-cased character by character, the key for case-insensitive comparison of text in any
 /// script (ASCII-only folding leaves "Ü", "Ç" or Cyrillic capitals alone).
 pub fn fold_case(s: &str) -> impl Iterator<Item = char> + '_ {
     s.chars().flat_map(char::to_lowercase)
-}
-
-/// `s` with its first character lower-cased.
-#[must_use]
-pub fn lowercase_first(s: &str) -> String {
-    let mut chars = s.chars();
-    chars.next().map_or_else(String::new, |c| {
-        c.to_lowercase().collect::<String>() + chars.as_str()
-    })
 }
 
 /// Append `value` to `out` iff it is non-empty and not already present (order-preserving unique) —
@@ -82,7 +65,7 @@ pub fn push_unique(out: &mut Vec<String>, value: &str) {
 /// `receive`); leaves it untouched when `source` starts lower-case.
 pub(crate) fn recase(source: &str, candidate: &str) -> String {
     if source.chars().next().is_some_and(char::is_uppercase) {
-        capitalize_first(candidate)
+        string_tools::uppercase_first_char(candidate)
     } else {
         candidate.to_owned()
     }

@@ -13,6 +13,17 @@ The L2 rule corpus and L3 confusion sets are derived from LanguageTool
 derived from this data (resources/en.rkyv, resources/confusion.rkyv) are LGPL-2.1
 and are not committed; they are produced on demand.
 
+The lists in crates/rlt-native/src/german/lists.rs are LanguageTool's, taken from its
+German tagger and compound tokenizer.
+
+-------------------------------------------------------------------------------
+jWordSplitter (German compounds)  —  Apache-2.0
+-------------------------------------------------------------------------------
+crates/rlt-native/src/german/splitter.rs is a port of jWordSplitter 4.7
+(https://github.com/danielnaber/jwordsplitter) by Daniel Naber, Apache License 2.0.
+The German tagger artifact contains its word lists, which are fetched on demand and
+not committed.
+
 -------------------------------------------------------------------------------
 L4 edit-tagger model  —  NON-COMMERCIAL
 -------------------------------------------------------------------------------

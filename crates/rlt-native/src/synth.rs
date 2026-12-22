@@ -17,12 +17,13 @@ use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
 use rkyv::{Archive, Deserialize, Serialize};
-use rlt_core::{Articles, Synthesizer, capitalize_first};
+use rlt_core::string_tools::{lowercase_first_char, uppercase_first_char};
+use rlt_core::{Articles, Synthesizer};
 use rlt_lang::SynthPolicy;
 use rlt_morfologik::{Dictionary, parse_info};
 
 use crate::article::{self, ArticleLists};
-use crate::compound::{CompoundSplitter, lowercase_first};
+use crate::german::CompoundSplitter;
 
 /// Errors building or loading a synthesis artifact.
 #[derive(Debug, thiserror::Error)]
@@ -282,8 +283,8 @@ impl DictSynthesizer {
             return Vec::new();
         }
         let split = self.compounds.as_ref().and_then(|c| c.split_last(lemma));
-        let (first, hyphen, last) = match split {
-            Some((first, last)) => (first, "", last),
+        let (first, hyphen, last) = match &split {
+            Some((first, last)) => (first.as_str(), "", last.as_str()),
             None => match trimmed.rsplit_once('-') {
                 Some((first, last)) => (first, "-", last),
                 None => ("", "", trimmed),
@@ -291,11 +292,11 @@ impl DictSynthesizer {
         };
         let keep_upper = !hyphen.is_empty() && last.starts_with(char::is_uppercase);
         let mut out: Vec<String> = Vec::new();
-        for form in forms_of(&capitalize_first(last)) {
+        for form in forms_of(&uppercase_first_char(last)) {
             let form = if keep_upper {
                 form
             } else {
-                lowercase_first(&form)
+                lowercase_first_char(&form)
             };
             let joined = format!("{first}{hyphen}{form}");
             if !out.contains(&joined) {
@@ -413,7 +414,7 @@ mod tests {
     fn a_supplement_may_name_its_own_separator() {
         let entries = |text| parse_manual_entries(text, "added.txt");
         for text in [
-            "#separatorRegExp=;\nmails;mail;N m p\n",
+            "#separatorRegExp=;\nmails;mail;N m p;\n",
             "#separatorRegExp=[\\t;]\nmails\tmail;N m p\n",
         ] {
             let [entry] = &entries(text).unwrap()[..] else {

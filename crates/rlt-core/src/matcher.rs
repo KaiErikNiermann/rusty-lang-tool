@@ -1712,7 +1712,7 @@ impl<'a> CaseAdjust<'a> {
                 upper
             }
         } else if self.start_upper {
-            crate::capitalize_first(&suggestion)
+            crate::string_tools::uppercase_first_char(&suggestion)
         } else {
             suggestion
         }
@@ -2172,12 +2172,12 @@ fn apply_case(s: &str, case: Case, sample: &str) -> String {
     match case {
         Case::Upper => s.to_uppercase(),
         Case::Lower => s.to_lowercase(),
-        Case::StartUpper => crate::capitalize_first(s),
-        Case::StartLower => crate::lowercase_first(s),
-        Case::FirstUpper => crate::capitalize_first(&s.to_lowercase()),
+        Case::StartUpper => crate::string_tools::uppercase_first_char(s),
+        Case::StartLower => crate::string_tools::lowercase_first_char(s),
+        Case::FirstUpper => crate::string_tools::uppercase_first_char(&s.to_lowercase()),
         Case::Preserve if sample.chars().next().is_some_and(char::is_uppercase) => {
             if sample.chars().any(char::is_lowercase) {
-                crate::capitalize_first(s)
+                crate::string_tools::uppercase_first_char(s)
             } else {
                 s.to_uppercase()
             }

@@ -50,16 +50,9 @@ pub struct LangConfig {
     /// Empty for languages without apostrophe elision (en/de/ru/ar/es; English contractions are split by
     /// its [`WordTokenizer::English`]).
     pub elision: &'static [&'static str],
-    /// Compound-word splitting rules, if the language compounds (German does; English doesn't).
-    pub compounds: Option<Compounding>,
     /// LT's rule for compounds written as separate words (`DE_COMPOUNDS`, `EN_COMPOUNDS`), if the
     /// language has one ported.
     pub compound_rule: Option<CompoundRuleConfig>,
-    /// Whether a capitalised word at the very start of a sentence also gets the analyses of its
-    /// lower-case form, as LT's `GermanTagger.tag` does for the token at offset 0 (v6.8), so that
-    /// "Ich" is a pronoun as well as the noun "das Ich". Languages without it keep the tagger's
-    /// plain exact-then-lower-case lookup.
-    pub sentence_start_lowercase: bool,
     /// How words are split into tokens.
     pub word_tokenizer: WordTokenizer,
     /// How a token is looked up in the POS dictionary.
@@ -96,6 +89,9 @@ pub enum WordTagger {
     /// word, its lower-case form's readings; failing both, an all-upper-case word's capitalised form,
     /// then the `ing` form of a word ending in `in'`.
     English,
+    /// LT's `GermanTagger.tag` (v6.8): readings from the words around it, the parts of a compound and
+    /// the spelling list, for which the tagger artifact has extra word lists.
+    German,
 }
 
 /// Where a language's synthesis dictionary comes from and how its lookups are filtered.
@@ -358,17 +354,6 @@ static ENGLISH_COMPOUND_RULE: CompoundRuleConfig = CompoundRuleConfig {
         ],
     ],
 };
-
-/// Compound-word splitting parameters (e.g. German `Haus|tür`, with linking morphemes).
-#[derive(Debug, Clone, Copy)]
-pub struct Compounding {
-    /// Linking morphemes that may join constituents (`-s-`, `-es-`, `-n-`, `-en-`, …).
-    pub linking: &'static [&'static str],
-    /// Whether the head (which determines the compound's POS) is the last constituent.
-    pub head_is_last: bool,
-    /// Minimum byte length of a constituent (avoids splitting into fragments).
-    pub min_part_len: usize,
-}
 
 /// LT repo `…/resource/<module>` path, as a compile-time `&'static str`.
 ///
@@ -643,9 +628,7 @@ pub static EN: LangConfig = LangConfig {
     },
     normalization: Normalization::None,
     elision: &[],
-    compounds: None,
     compound_rule: Some(ENGLISH_COMPOUND_RULE),
-    sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::English,
     word_tagger: WordTagger::English,
     // `EnglishSynthesizer` (LT v6.8, `languagetool-language-modules/en/.../synthesis/en/
@@ -702,16 +685,10 @@ pub static DE: LangConfig = LangConfig {
     },
     normalization: Normalization::None,
     elision: &[],
-    compounds: Some(Compounding {
-        linking: &["s", "es", "n", "en", "er", "e", "ens", "ns"],
-        head_is_last: true,
-        min_part_len: 3,
-    }),
     compound_rule: Some(GERMAN_COMPOUND_RULE),
-    sentence_start_lowercase: true,
     // `GermanWordTokenizer` (v6.8): the base tokenizer plus `_` and the single low quotation mark.
     word_tokenizer: WordTokenizer::LanguageTool { extra: "_‚" },
-    word_tagger: WordTagger::Lookup,
+    word_tagger: WordTagger::German,
     // `GermanSynthesizer` (LT v6.8): its `REMOVE` list and `lookup` case guard, reading
     // `german_synth.dict` and `german_tags.txt` from the same jar as the POS dictionary.
     synth: Some(SynthConfig {
@@ -785,9 +762,7 @@ pub static RU: LangConfig = LangConfig {
     },
     normalization: Normalization::None,
     elision: &[],
-    compounds: None,
     compound_rule: None,
-    sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
     synth: None,
@@ -821,9 +796,7 @@ pub static AR: LangConfig = LangConfig {
     },
     normalization: Normalization::StripCombiningMarks,
     elision: &[],
-    compounds: None,
     compound_rule: None,
-    sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
     synth: None,
@@ -862,9 +835,7 @@ pub static FR: LangConfig = LangConfig {
         "l'", "d'", "j'", "m'", "t'", "s'", "n'", "c'", "ç'", "qu'", "jusqu'", "lorsqu'",
         "puisqu'", "quoiqu'", "quelqu'",
     ],
-    compounds: None,
     compound_rule: None,
-    sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
     synth: None,
@@ -898,9 +869,7 @@ pub static ES: LangConfig = LangConfig {
     },
     normalization: Normalization::None,
     elision: &[],
-    compounds: None,
     compound_rule: None,
-    sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
     synth: None,
@@ -939,9 +908,7 @@ pub static IT: LangConfig = LangConfig {
         "l'", "un'", "dell'", "all'", "nell'", "sull'", "dall'", "coll'", "quest'", "quell'", "c'",
         "d'", "n'", "v'", "m'", "t'", "s'", "anch'", "gliel'", "sant'", "bell'", "grand'",
     ],
-    compounds: None,
     compound_rule: None,
-    sentence_start_lowercase: false,
     word_tokenizer: WordTokenizer::Generic,
     word_tagger: WordTagger::Lookup,
     synth: None,
@@ -978,7 +945,6 @@ mod tests {
                 "https://repo1.maven.org/maven2/de/danielnaber/german-pos-dict/1.2.4/german-pos-dict-1.2.4.jar"
             )
         );
-        assert!(de.compounds.is_some() && en.compounds.is_none());
 
         // Russian: repo-shipped dict (no Maven URL); the .dict/.info resolve into the LT checkout.
         let ru = config("ru").unwrap();
