@@ -35,6 +35,28 @@ pub fn is_mixed_case(s: &str) -> bool {
     !is_all_uppercase(s) && !is_capitalized_word(s) && is_not_all_lowercase(s)
 }
 
+/// `lowercaseFirstCharIfCapitalized` (lines 367-372 and 383-399): a capitalised word
+/// ([`is_capitalized_word`]) starts in lower case; anything else stays.
+///
+/// As in [`uppercase_first_char`], a one-character string is mapped whole, and otherwise a
+/// character whose lower case is longer (`İ`) keeps only its first code point, which is what
+/// Java's one-to-one `Character.toLowerCase` answers.
+#[must_use]
+pub fn lowercase_first_char_if_capitalized(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) if is_capitalized_word(s) => {
+            let rest = chars.as_str();
+            if rest.is_empty() {
+                s.to_lowercase()
+            } else {
+                first.to_lowercase().take(1).chain(rest.chars()).collect()
+            }
+        }
+        _ => s.to_owned(),
+    }
+}
+
 /// `isPunctuationMark` (lines 87, 743-745): one character of Unicode category P, or `'`.
 #[must_use]
 pub fn is_punctuation_mark(s: &str) -> bool {
@@ -120,6 +142,25 @@ mod tests {
         assert!(!is_mixed_case("NASA"));
         // A letter without case is "not lower-case" (`isNotAllLowercase`, line 224).
         assert!(is_mixed_case("abc中"));
+    }
+
+    #[test]
+    fn only_a_capitalised_word_is_lower_cased() {
+        for (word, expected) in [
+            ("Haus", "haus"),
+            ("A", "a"),
+            ("HAus", "HAus"),
+            ("haus", "haus"),
+            ("\"Haus", "\"Haus"),
+            ("İs", "is"),
+            ("", ""),
+        ] {
+            assert_eq!(
+                lowercase_first_char_if_capitalized(word),
+                expected,
+                "{word}"
+            );
+        }
     }
 
     #[test]

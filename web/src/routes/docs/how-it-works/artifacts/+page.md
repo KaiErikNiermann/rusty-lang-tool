@@ -16,7 +16,7 @@ In `resources/<lang>/`, at the paths <Src path="crates/rlt-lang/src/lib.rs" item
 | `grammar.rkyv` | the grammar rules as IR, plus their chunk constraints | `build-blob` | <Src path="crates/rlt-core/src/matcher.rs" item="IrMatcher::from_rkyv_bytes" /> | yes |
 | `disambig.rkyv` | the disambiguation rules as IR | `build-disambig` | <Src path="crates/rlt-core/src/matcher.rs" item="Disambiguator::from_rkyv_bytes" /> | no: without it, words keep every reading the dictionary gives |
 | `confusion.rkyv` | L3's word and tag n-gram counts for the confusion pairs | `build-confusion` | <Src path="crates/rlt-core/src/disambig.rs" item="ConfusionChecker" /> | no: without it, L3 finds nothing |
-| `synth.rkyv` | the synthesis dictionary and its tag list | `build-synth` | <Src path="crates/rlt-native/src/synth.rs" item="DictSynthesizer::from_bytes" /> | where the language has synthesis |
+| `synth.rkyv` | the synthesis dictionary, its tag list and, for English, the "a"/"an" exception lists | `build-synth` | <Src path="crates/rlt-native/src/synth.rs" item="DictSynthesizer::from_bytes" /> | where the language has synthesis |
 | `compound-rule.txt` | the word lists of LanguageTool's compound rule | `build-compound-rule` | <Src path="crates/rlt-native/src/lib.rs" item="compound_rule" /> | where the language has that rule |
 | `chunker.rkyv` | the English chunker's three models | `build-chunker` | <Src path="crates/rlt-chunk/src/english.rs" item="EnglishChunker::from_bytes" /> | no; English, CLI only |
 | `spell.rkyv` | LanguageTool's speller data | `build-spell` | <Src path="crates/rlt-spell/src/lib.rs" item="LtSpelling::from_bytes" /> | no; en and de, CLI only |

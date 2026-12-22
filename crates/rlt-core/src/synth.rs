@@ -14,7 +14,21 @@ use std::sync::Arc;
 
 use regex::Regex;
 
+use crate::string_tools::lowercase_first_char_if_capitalized;
 use crate::{Token, java_regex};
+
+/// The tag that offers a word with "a"/"an" and with "the" (`EnglishSynthesizer.java` line 56,
+/// LT v6.8).
+const ADD_DETERMINER: &str = "+DT";
+
+/// The tag that offers a word with "a"/"an" only (`EnglishSynthesizer.java` line 59).
+const ADD_IND_DETERMINER: &str = "+INDT";
+
+/// A language's indefinite article (LT's `AvsAnRule.suggestAorAn`).
+pub trait Articles {
+    /// `word` after the article it takes, or `word` alone where that cannot be told.
+    fn suggest_a_or_an(&self, word: &str) -> String;
+}
 
 /// A source of inflected word forms for one language (LT's `Synthesizer`).
 ///
@@ -29,6 +43,71 @@ pub trait Synthesizer: Send + Sync {
     /// `synthesize(token, posTag, true)`, which matches the pattern against the language's list of
     /// possible tags with `Matcher.matches`).
     fn synthesize_matching(&self, lemma: &str, tags: &Regex) -> Vec<String>;
+
+    /// The articles behind the `+DT` and `+INDT` tags; `None` where the language has none, and
+    /// the two are then ordinary tags.
+    fn articles(&self) -> Option<&dyn Articles> {
+        None
+    }
+
+    /// [`Synthesizer::synthesize_matching`] with `determiner` written before every form (LT
+    /// `EnglishSynthesizer.lookup`, lines 135-141, whose exception filter then sees the two
+    /// together).
+    fn synthesize_determined(&self, lemma: &str, tags: &Regex, determiner: &str) -> Vec<String> {
+        self.synthesize_matching(lemma, tags)
+            .into_iter()
+            .map(|form| format!("{determiner}{form}"))
+            .collect()
+    }
+}
+
+/// The article a tag regex asks for by ending in `\+INDT` or `\+DT`.
+#[derive(Clone, Copy)]
+enum Determiner<'a> {
+    None,
+    Indefinite(&'a dyn Articles),
+    Definite,
+}
+
+impl<'a> Determiner<'a> {
+    /// `EnglishSynthesizer.synthesize(token, posTag, true)` (lines 108-117): the regex without
+    /// the suffix and the `\` before it, and the article the suffix names.
+    fn split<'t>(target: &'t str, articles: Option<&'a dyn Articles>) -> (&'t str, Self) {
+        let cut = |suffix: &str| {
+            // LT cuts at the first occurrence of the suffix, not the one at the end.
+            target
+                .ends_with(suffix)
+                .then(|| target.find(suffix)?.checked_sub(1))
+                .flatten()
+                .and_then(|end| target.get(..end))
+        };
+        match articles {
+            Some(articles) => {
+                if let Some(tags) = cut(ADD_IND_DETERMINER) {
+                    (tags, Self::Indefinite(articles))
+                } else if let Some(tags) = cut(ADD_DETERMINER) {
+                    (tags, Self::Definite)
+                } else {
+                    (target, Self::None)
+                }
+            }
+            None => (target, Self::None),
+        }
+    }
+
+    /// The forms of `lemma` for `tags`, each after the article `lemma` takes (lines 112-113: the
+    /// article is chosen by the lemma, up to and including the first space of the suggestion).
+    fn synthesize(self, synth: &dyn Synthesizer, lemma: &str, tags: &Regex) -> Vec<String> {
+        match self {
+            Self::None => synth.synthesize_matching(lemma, tags),
+            Self::Definite => synth.synthesize_determined(lemma, tags, "the "),
+            Self::Indefinite(articles) => {
+                let suggestion = articles.suggest_a_or_an(lemma);
+                let end = suggestion.find(' ').map_or(0, |space| space + 1);
+                synth.synthesize_determined(lemma, tags, &suggestion[..end])
+            }
+        }
+    }
 }
 
 /// Whether `tag` says nothing about the word itself: the tag of a word the tagger does not know (a
@@ -62,11 +141,18 @@ impl CompiledSynth {
         postag_replace: Option<&str>,
         lemma: Option<&str>,
     ) -> Option<Self> {
-        let translated = java_regex::translate(postag);
+        let regexp = postag_regexp || lemma.is_some();
+        // A plain `postag` is a tag, not a regex: `+DT` would not even compile unescaped.
+        let source = if regexp {
+            postag.to_owned()
+        } else {
+            regex::escape(postag)
+        };
+        let translated = java_regex::translate(&source);
         let tag_find = crate::regex_cache::compile(&translated)?;
         Some(Self {
             postag: postag.to_owned(),
-            regexp: postag_regexp || lemma.is_some(),
+            regexp,
             tag_full: crate::regex_cache::compile(&format!("^(?:{translated})$"))?,
             replace: postag_replace
                 .map(|r| java_regex::translate_replacement(r, tag_find.captures_len() - 1)),
@@ -88,6 +174,9 @@ impl CompiledSynth {
         suppress: bool,
     ) -> Option<Vec<String>> {
         if !self.regexp {
+            if let Some(forms) = self.determined_word(synth, &token.text) {
+                return Some(forms);
+            }
             // LT line 272-280: the `postag` attribute itself is the tag; nothing found is nothing
             // offered (LT then cuts the suggestion's own text out of the message as well, which
             // is not reproduced: the suggestion is dropped).
@@ -114,15 +203,33 @@ impl CompiledSynth {
             if token.tags.iter().all(|t| is_no_analysis(t)) {
                 forms.insert(token.text.clone());
             }
-        } else if let Ok(tags) = Regex::new(&format!("^(?:{})$", java_regex::translate(&target))) {
-            for lemma in &lemmas {
-                forms.extend(synth.synthesize_matching(lemma, &tags));
+        } else {
+            let (pattern, determiner) = Determiner::split(&target, synth.articles());
+            if let Ok(tags) = Regex::new(&format!("^(?:{})$", java_regex::translate(pattern))) {
+                for lemma in &lemmas {
+                    forms.extend(determiner.synthesize(synth, lemma, &tags));
+                }
             }
         }
         if forms.is_empty() {
             // LT line 268: nothing synthesized shows as `(word)`; `suppress_misspelled` removes
             // such suggestions afterwards (`PatternRuleMatcher.removeSuppressMisspelled`).
             return (!suppress).then(|| vec![format!("({word})")]);
+        }
+        Some(forms.into_iter().collect())
+    }
+
+    /// The forms of a plain `+DT` or `+INDT`, made from the token's text rather than its lemmas
+    /// (`EnglishSynthesizer.synthesize`, lines 83-88), sorted and unique like every other match.
+    /// `None` for any other tag, or a language without articles.
+    fn determined_word(&self, synth: &dyn Synthesizer, word: &str) -> Option<Vec<String>> {
+        let definite = self.postag == ADD_DETERMINER;
+        if !definite && self.postag != ADD_IND_DETERMINER {
+            return None;
+        }
+        let mut forms = BTreeSet::from([synth.articles()?.suggest_a_or_an(word)]);
+        if definite {
+            forms.insert(format!("the {}", lowercase_first_char_if_capitalized(word)));
         }
         Some(forms.into_iter().collect())
     }
@@ -386,6 +493,101 @@ mod tests {
             CompiledSynth::new("VER:(.*)2:SIN:(.+)", true, Some("VER:$12:PLU:$2"), None).unwrap();
         let t = token("fragst", &["VER:2:SIN:PRÄ:NON"], &["fragen"]);
         assert_eq!(c.target_tag(&t.tags), "VER:2:PLU:PRÄ:NON");
+    }
+
+    /// A [`Table`] with articles: "an" before a vowel, nothing before an all-capitals word.
+    struct WithArticles(Table);
+
+    impl Articles for WithArticles {
+        fn suggest_a_or_an(&self, word: &str) -> String {
+            if word.chars().all(char::is_uppercase) {
+                word.to_owned()
+            } else if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                format!("an {word}")
+            } else {
+                format!("a {word}")
+            }
+        }
+    }
+
+    impl Synthesizer for WithArticles {
+        fn synthesize(&self, lemma: &str, tag: &str) -> Vec<String> {
+            self.0.synthesize(lemma, tag)
+        }
+
+        fn synthesize_matching(&self, lemma: &str, tags: &Regex) -> Vec<String> {
+            self.0.synthesize_matching(lemma, tags)
+        }
+
+        fn articles(&self) -> Option<&dyn Articles> {
+            Some(self)
+        }
+    }
+
+    fn nouns() -> WithArticles {
+        WithArticles(
+            Table::default()
+                .with("egg", "NN", &["egg"])
+                .with("egg", "NN:UN", &["eggs"])
+                .with("egg", "NNS", &["eggs"])
+                .with("NGO", "NN", &["NGO"]),
+        )
+    }
+
+    fn forms_of(postag: &str, regexp: bool, t: &Token) -> Option<Vec<String>> {
+        let c = CompiledSynth::new(postag, regexp, None, None).unwrap();
+        c.forms(&nouns(), t, false)
+    }
+
+    #[test]
+    fn plain_determiner_tags_are_made_from_the_text_not_the_lemma() {
+        // `EnglishSynthesizer.java` lines 83-88; an unknown word has no lemma and still gets one.
+        let t = token("Eggs", &["UNKNOWN"], &[]);
+        assert_eq!(
+            forms_of("+INDT", false, &t),
+            Some(vec!["a Eggs".to_owned()])
+        );
+        assert_eq!(
+            forms_of("+DT", false, &t),
+            Some(vec!["a Eggs".to_owned(), "the eggs".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_tag_regex_ending_in_a_determiner_inflects_the_lemma_behind_the_article() {
+        // Lines 107-128: no tag of the token matches, so the whole `postag` is the target.
+        let t = token("eggs", &["NNS"], &["egg"]);
+        assert_eq!(
+            forms_of(r"NN|NN:.*\+INDT", true, &t),
+            Some(vec!["an egg".to_owned(), "an eggs".to_owned()])
+        );
+        assert_eq!(
+            forms_of(r"NN\+DT", true, &t),
+            Some(vec!["the egg".to_owned()])
+        );
+        // An article that cannot be told is left out (line 113).
+        let ngo = token("NGOs", &["NNS"], &["NGO"]);
+        assert_eq!(
+            forms_of(r"NN\+INDT", true, &ngo),
+            Some(vec!["NGO".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_matching_tag_of_the_token_takes_the_determiner_suffix_away() {
+        // `getTargetPosTag` picks the reading's own tag, which asks for no article.
+        let t = token("egg", &["NN"], &["egg"]);
+        assert_eq!(
+            forms_of(r"NN|NN:.*\+INDT", true, &t),
+            Some(vec!["egg".to_owned()])
+        );
+    }
+
+    #[test]
+    fn without_articles_the_determiner_tags_are_ordinary_tags() {
+        let t = token("eggs", &["NNS"], &["egg"]);
+        let c = CompiledSynth::new("+DT", false, None, None).unwrap();
+        assert_eq!(c.forms(&adjectives(), &t, false), None);
     }
 
     #[test]

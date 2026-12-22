@@ -1355,6 +1355,15 @@ fn build_synth(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     for name in SYNTH_REMOVED {
         removed.extend(read(name)?);
     }
+    let mut lists = [String::new(), String::new()];
+    if let Some(names) = synth.article_lists {
+        let dir = cfg.lt_rules_dir();
+        for (list, name) in lists.iter_mut().zip(names) {
+            let path = format!("{dir}/{name}");
+            *list = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
+        }
+    }
+    let [det_a, det_an] = lists;
     let out = cfg.synth_path();
     let bytes = rlt_native::build_synth_artifact(&rlt_native::SynthSources {
         dict,
@@ -1362,6 +1371,8 @@ fn build_synth(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
         tags: &tags,
         added: &added,
         removed: &removed,
+        det_a: &det_a,
+        det_an: &det_an,
     })
     .map_err(|e| anyhow::anyhow!("building synthesis artifact: {e}"))?;
     std::fs::write(&out, &bytes).with_context(|| format!("writing {out}"))?;
@@ -1641,6 +1652,13 @@ fn manifest_inputs(
     if let Some(rule) = &cfg.compound_rule {
         for &f in rule.files {
             inputs.push((f, format!("{res}/{f}"), "compound-rule.txt", false));
+        }
+    }
+    // The synthesizer's "a"/"an" lists.
+    if let Some(names) = cfg.synth.and_then(|s| s.article_lists) {
+        let dir = cfg.lt_rules_dir();
+        for name in names {
+            inputs.push((name, format!("{dir}/{name}"), "synth.rkyv", false));
         }
     }
     inputs

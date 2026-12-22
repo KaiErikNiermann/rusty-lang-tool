@@ -43,7 +43,7 @@ pub use disambig::ConfusionChecker;
 pub use lexicon::Lexicon;
 pub use matcher::compound_rule::{AntiToken, CompoundRule, CompoundRuleSpec};
 pub use matcher::{Disambiguator, IrMatcher};
-pub use synth::Synthesizer;
+pub use synth::{Articles, Synthesizer};
 
 use serde::{Deserialize, Serialize};
 

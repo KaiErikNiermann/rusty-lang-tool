@@ -17,10 +17,11 @@ use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
 use rkyv::{Archive, Deserialize, Serialize};
-use rlt_core::{Synthesizer, capitalize_first};
+use rlt_core::{Articles, Synthesizer, capitalize_first};
 use rlt_lang::SynthPolicy;
 use rlt_morfologik::{Dictionary, parse_info};
 
+use crate::article::{self, ArticleLists};
 use crate::compound::{CompoundSplitter, lowercase_first};
 
 /// Errors building or loading a synthesis artifact.
@@ -106,6 +107,10 @@ struct SynthData {
     added: Vec<(String, String)>,
     /// `(lemma|tag, form)` pairs from `removed.txt` and `do-not-synthesize.txt`.
     removed: Vec<(String, String)>,
+    /// The words of `det_a.txt`, which take "a" (empty where the language has no articles).
+    requires_a: Vec<String>,
+    /// The words of `det_an.txt`, which take "an".
+    requires_an: Vec<String>,
 }
 
 /// The inputs of [`build_artifact`], as read from the LT jar and checkout.
@@ -120,6 +125,10 @@ pub struct SynthSources<'a> {
     pub added: &'a [ManualEntry],
     /// Entries of `removed.txt` and `do-not-synthesize.txt` (both only ever remove forms).
     pub removed: &'a [ManualEntry],
+    /// The text of `det_a.txt`; empty where the language has no article lists.
+    pub det_a: &'a str,
+    /// The text of `det_an.txt`; empty likewise.
+    pub det_an: &'a str,
 }
 
 /// `lemma|tag`, the key LT's lookup uses (`BaseSynthesizer.lookup`, line 206).
@@ -160,6 +169,8 @@ pub fn build_artifact(sources: &SynthSources<'_>) -> Result<Vec<u8>, SynthError>
         tags,
         added: pairs(sources.added),
         removed: pairs(sources.removed),
+        requires_a: article::parse_list(sources.det_a),
+        requires_an: article::parse_list(sources.det_an),
     };
     rkyv::to_bytes::<rkyv::rancor::Error>(&data)
         .map(|b| b.to_vec())
@@ -187,6 +198,8 @@ pub struct DictSynthesizer {
     /// Splits a lemma for the compound fallback (`policy.compound_forms`); without one, only the
     /// hyphen split of that fallback runs.
     compounds: Option<CompoundSplitter>,
+    /// The "a"/"an" lists, where the language has them.
+    articles: Option<ArticleLists>,
 }
 
 impl DictSynthesizer {
@@ -200,13 +213,10 @@ impl DictSynthesizer {
         let meta = parse_info(&data.info).map_err(|e| SynthError::Dictionary(e.to_string()))?;
         let dict =
             Dictionary::new(data.dict, meta).map_err(|e| SynthError::Dictionary(e.to_string()))?;
-        Ok(Self::with_lexicon(
-            Box::new(dict),
-            data.tags,
-            data.added,
-            data.removed,
-            policy,
-        ))
+        let mut loaded =
+            Self::with_lexicon(Box::new(dict), data.tags, data.added, data.removed, policy);
+        loaded.articles = ArticleLists::new(data.requires_a, data.requires_an);
+        Ok(loaded)
     }
 
     fn with_lexicon(
@@ -231,6 +241,7 @@ impl DictSynthesizer {
             removed: removed_by_key,
             policy,
             compounds: None,
+            articles: None,
         }
     }
 
@@ -337,6 +348,21 @@ impl Synthesizer for DictSynthesizer {
         if forms.is_empty() && self.policy.compound_forms {
             return self.compound_forms(lemma, |l| self.lookup_matching(l, tags));
         }
+        self.drop_forbidden(forms)
+    }
+
+    fn articles(&self) -> Option<&dyn Articles> {
+        self.articles.as_ref().map(|a| a as &dyn Articles)
+    }
+
+    // `EnglishSynthesizer` filters its exceptions after the determiner is in place (line 128), so
+    // no form behind an article is one of them.
+    fn synthesize_determined(&self, lemma: &str, tags: &Regex, determiner: &str) -> Vec<String> {
+        let forms = self
+            .lookup_matching(lemma, tags)
+            .into_iter()
+            .map(|form| format!("{determiner}{form}"))
+            .collect();
         self.drop_forbidden(forms)
     }
 }
@@ -571,6 +597,15 @@ mod tests {
         let forms = s.synthesize_matching("be", &re);
         assert!(forms.contains(&"is".to_owned()), "{forms:?}");
         assert!(forms.iter().all(|f| !f.starts_with('\'')), "{forms:?}");
+        // The article lists travel in the artifact. LT 6.8 answers ["a friend", "the friend"]
+        // for `+DT` and "an hour" for `NN|NN:.*\\+INDT` (`tools/article-probe`).
+        let articles = s.articles().expect("English has articles");
+        assert_eq!(articles.suggest_a_or_an("friend"), "a friend");
+        let re = Regex::new("^(?:NN|NN:.*)$").unwrap();
+        assert!(
+            s.synthesize_determined("hour", &re, "an ")
+                .contains(&"an hour".to_owned())
+        );
     }
 
     #[test]

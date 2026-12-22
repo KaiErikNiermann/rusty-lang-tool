@@ -20,6 +20,18 @@
       "feeds": "confusion.rkyv",
       "optional": true
     },
+    "det_a.txt": {
+      "sha256": "658248ca07325973372506c99460c2563bf63281cf887de247d1bc60c545c18d",
+      "bytes": 8281,
+      "feeds": "synth.rkyv",
+      "optional": false
+    },
+    "det_an.txt": {
+      "sha256": "2f4d8329de649f1a5b3f6d9b116d8396b34f2efcf2d1b61cfa8056e16d42a952",
+      "bytes": 23085,
+      "feeds": "synth.rkyv",
+      "optional": false
+    },
     "disambiguation.xml": {
       "sha256": "79dc93188b002f0d017ba5831758b290f7925b618b58ece37371b3892ee81f61",
       "bytes": 839764,

@@ -156,6 +156,8 @@ fn german_verb_forms(
         tags: &text("de/german_tags.txt")?,
         added: &added,
         removed: &removed,
+        det_a: "",
+        det_an: "",
     })
     .map_err(|e| anyhow::anyhow!("building the German synthesizer: {e}"))?;
     // `GermanSynthesizer.lookup` (lines 54-68): a form keeps its lemma's case class, except for

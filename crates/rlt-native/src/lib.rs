@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+mod article;
 mod compound;
 pub use compound::CompoundSplitter;
 mod en_tokenize;

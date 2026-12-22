@@ -109,6 +109,10 @@ pub struct SynthConfig {
     pub jar_tags_path: &'static str,
     /// The language synthesizer's own filters on top of the dictionary.
     pub policy: SynthPolicy,
+    /// The exception lists of the language's "a"/"an" choice, in
+    /// [`LangConfig::lt_rules_dir`]: the words taking "a", then those taking "an". A language
+    /// with them has the `+DT` and `+INDT` synthesis tags.
+    pub article_lists: Option<[&'static str; 2]>,
 }
 
 /// Filters a language's `Synthesizer` subclass applies to dictionary lookups.
@@ -676,7 +680,8 @@ pub static EN: LangConfig = LangConfig {
     // `EnglishSynthesizer` (LT v6.8, `languagetool-language-modules/en/.../synthesis/en/
     // EnglishSynthesizer.java`): `BaseSynthesizer` over `english_synth.dict` and `english_tags.txt`
     // from the POS-dict jar, minus the forms its `isException` drops (lines 53 and 143-146). No case
-    // guard: it does not override `lookup`. Its `+DT`/`+INDT` article tags are handled by the matcher.
+    // guard: it does not override `lookup`. Its `+DT`/`+INDT` article tags choose "a" or "an" as
+    // `AvsAnRule` does, from `det_a.txt` and `det_an.txt`.
     synth: Some(SynthConfig {
         jar_dict_path: "org/languagetool/resource/en/english_synth.dict",
         jar_info_path: "org/languagetool/resource/en/english_synth.info",
@@ -696,6 +701,7 @@ pub static EN: LangConfig = LangConfig {
             drop_apostrophe_initial: true,
             compound_forms: false,
         },
+        article_lists: Some(["det_a.txt", "det_an.txt"]),
     }),
 };
 
@@ -791,6 +797,7 @@ pub static DE: LangConfig = LangConfig {
             drop_apostrophe_initial: false,
             compound_forms: true,
         },
+        article_lists: None,
     }),
 };
 
