@@ -28,6 +28,44 @@ pub(super) struct Pattern {
     pub(super) optional: usize,
     /// Some element is inside `<unify>`.
     pub(super) unifies: bool,
+    /// The most tokens a match can span; `None` if a `skip` or `max` has no limit.
+    pub(super) reach: Option<usize>,
+}
+
+/// What the attempts of one pattern on one sentence have found out, so that the next ones do not
+/// search the same tokens again: without it, a pattern with an unlimited `skip` or `max` reads the
+/// rest of the sentence from every token. It holds while the tokens do not change.
+#[derive(Default)]
+pub(super) struct Memo {
+    elements: Vec<ElementMemo>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct ElementMemo {
+    /// The element's last search over skipped tokens: from which token, and the token it found, or
+    /// `None` if there was none up to the end of the sentence.
+    found: Option<(usize, Option<usize>)>,
+    /// The last run of an element without a `max`: its first token and its end, and whether it came
+    /// after a skip, which decides the exceptions it is tested for.
+    run: Option<(usize, usize, bool)>,
+}
+
+impl Memo {
+    /// Whether attempts of `pattern` can repeat a long search. A pattern with `<unify>` cannot use
+    /// a memo, as its tests leave the readings they matched behind.
+    pub(super) fn helps(pattern: &Pattern) -> bool {
+        pattern.reach.is_none() && !pattern.unifies
+    }
+
+    /// The memo for an attempt of `pattern`: this one, sized for it, if it helps.
+    fn prepared(&mut self, pattern: &Pattern) -> Option<&mut Self> {
+        if !Self::helps(pattern) {
+            return None;
+        }
+        self.elements
+            .resize(pattern.elements.len(), ElementMemo::default());
+        Some(self)
+    }
 }
 
 /// What one element captured: a token range, or `None` for an optional element left out.
@@ -80,14 +118,16 @@ impl Sentence<'_> {
     /// captures in `scratch`. `shielded` says which tokens the rule's antipatterns cover: no element
     /// matches those. It is asked only once the rule's second element matches somewhere, as the
     /// answer takes running all of its antipatterns; for a plain pattern, where a shielded token can only
-    /// make the match fail, once all of it matches.
+    /// make the match fail, once all of it matches. `memo` is the pattern's own for the sentence.
     pub(super) fn match_from(
         &self,
         pattern: &Pattern,
         start: usize,
         scratch: &mut Scratch,
+        memo: &mut Memo,
         shielded: &mut dyn FnMut(usize) -> bool,
     ) -> Option<usize> {
+        let mut memo = memo.prepared(pattern);
         let elements = &pattern.elements;
         let size = elements.len();
         let len = self.tokens.len();
@@ -109,14 +149,33 @@ impl Sentence<'_> {
         let mut skip: isize = 0;
         for (k, element) in elements.iter().enumerate() {
             scratch.blocked = false;
-            let (len, at) = (signed(len), signed(next));
-            if skip + at >= len || skip < 0 {
-                skip = len - (at + 1);
+            let (total, at) = (signed(len), signed(next));
+            if skip + at >= total || skip < 0 {
+                skip = total - (at + 1);
             }
-            let last = (at + skip).min(len - signed(size - k) + signed(pattern.optional));
+            // The last token that leaves one for each element after it.
+            let limit = (total - 1).min(total - signed(size - k) + signed(pattern.optional));
+            let last = usize::try_from(limit.min(at + skip)).ok()?;
+            let to_the_end = at + skip >= limit;
             let previous = k.checked_sub(1).map(|p| &elements[p]);
             let mut found = None;
-            for token in next..=usize::try_from(last).ok()? {
+            // What the element matches after a skip does not depend on where the match started, but
+            // for a reference to its first token.
+            let mut own = memo
+                .as_mut()
+                .map(|m| &mut m.elements[k])
+                .filter(|_| !element.has_ref);
+            // Whether an optional element is left out depends on others.
+            let after_skip = skip > 0 && !element.optional;
+            let mut from = next;
+            if let Some(memo) = own.as_ref().filter(|_| after_skip) {
+                match memo.found {
+                    Some((searched, None)) if searched <= next => return None,
+                    Some((searched, Some(at))) if searched <= next && next <= at => from = at,
+                    _ => {}
+                }
+            }
+            for token in from..=last {
                 let test = Test {
                     element: k,
                     previous,
@@ -125,15 +184,21 @@ impl Sentence<'_> {
                     skip,
                 };
                 let mut ask = |t: usize| !(pattern.plain || wait && k == 0) && shielded(t);
-                let holds = self.holds(pattern, &test, scratch, &mut ask);
-                if element.optional && self.left_out(pattern, &test, scratch, &mut ask) {
-                    found = Some(None);
-                } else if holds {
-                    let end = self.take_more(pattern, &test, scratch, &mut ask);
-                    found = Some(Some((token, end)));
-                }
+                found = self.take(pattern, &test, scratch, own.as_deref(), &mut ask);
                 if found.is_some() {
                     break;
+                }
+            }
+            if let Some(memo) = &mut own {
+                let settled = found.is_some() || to_the_end && !scratch.blocked;
+                if after_skip && from == next && settled {
+                    memo.found = Some((next, found.flatten().map(|(at, _)| at)));
+                }
+                match found {
+                    Some(Some((begin, end))) if end > begin + 1 => {
+                        memo.run = Some((begin, end, skip > 0));
+                    }
+                    _ => {}
                 }
             }
             let capture = found?;
@@ -161,6 +226,38 @@ impl Sentence<'_> {
             scratch.unified = unify(self.tokens, members)?;
         }
         Some(next)
+    }
+
+    /// What the element of `test` captures if it is settled on this token: `None` if it is not.
+    fn take(
+        &self,
+        pattern: &Pattern,
+        test: &Test<'_>,
+        scratch: &mut Scratch,
+        memo: Option<&ElementMemo>,
+        shielded: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<Capture> {
+        let element = &pattern.elements[test.element];
+        let token = test.token;
+        let holds = self.holds(pattern, test, scratch, shielded);
+        if element.optional && self.left_out(pattern, test, scratch, shielded) {
+            return Some(None);
+        }
+        if !holds {
+            return None;
+        }
+        // An exception hit while looking at the elements after an optional one ends its run at once.
+        let run = memo
+            .filter(|_| !scratch.blocked)
+            .and_then(|m| m.run)
+            .filter(|&(begin, end, skipped)| {
+                element.max.is_none() && (begin..end).contains(&token) && skipped == (test.skip > 0)
+            });
+        let end = match run {
+            Some((_, end, _)) => end,
+            None => self.take_more(pattern, test, scratch, shielded),
+        };
+        Some(Some((token, end)))
     }
 
     /// Whether the optional element of `test` is left out: one of the elements after it, up to the
@@ -286,8 +383,10 @@ impl Sentence<'_> {
         let mut covered = vec![false; self.tokens.len()];
         let mut scratch = Scratch::default();
         for pattern in antipatterns {
+            let mut memo = Memo::default();
             for start in words.starts(pattern) {
-                let found = sentence.match_from(pattern, start, &mut scratch, &mut |_| false);
+                let found =
+                    sentence.match_from(pattern, start, &mut scratch, &mut memo, &mut |_| false);
                 if found.is_some() {
                     // An antipattern without a marker is marked whole (`PatternRuleHandler`, lines
                     // 588-592), so what its elements skip is covered as well.
@@ -424,7 +523,80 @@ impl UnifyRegion {
 
 #[cfg(test)]
 mod tests {
-    use super::Target;
+    use rlt_ir::{Construct, ExceptionPat, ExceptionScope, TokenPat};
+
+    use super::super::compile_pattern;
+    use super::{Memo, Scratch, Sentence, Target};
+    use crate::testing::token;
+
+    /// The pattern numbered `code`: three elements, each with one of the words, `min`, `max`, `skip`
+    /// and `scope="next"` exceptions a digit of it picks.
+    fn pattern(mut code: usize) -> Vec<Construct> {
+        let mut pick = |n: usize| {
+            let digit = code % n;
+            code /= n;
+            digit
+        };
+        (0..3)
+            .map(|_| {
+                Construct::Token(TokenPat {
+                    text: [Some("a"), Some("b"), None][pick(3)].map(str::to_owned),
+                    min: [None, Some(0)][pick(2)],
+                    max: [None, Some(-1)][pick(2)],
+                    skip: [None, Some(1), Some(-1)][pick(3)],
+                    exceptions: [None, Some("b")][pick(2)]
+                        .map(|text| ExceptionPat {
+                            text: Some(text.to_owned()),
+                            scope: ExceptionScope::Next,
+                            ..ExceptionPat::default()
+                        })
+                        .into_iter()
+                        .collect(),
+                    ..TokenPat::default()
+                })
+            })
+            .collect()
+    }
+
+    /// A shared [`Memo`] changes no attempt's outcome: every start gives what it gives with a new one.
+    #[test]
+    #[cfg_attr(miri, ignore = "hundreds of thousands of matches")]
+    fn a_memo_changes_no_match() {
+        let texts = ["abcab", "aacba", "cabcb", "bbaac", "acaca", "abab"];
+        for code in (0..72_usize.pow(3)).step_by(7) {
+            let Some(pattern) = compile_pattern(&pattern(code)) else {
+                continue;
+            };
+            for (n, text) in texts.iter().enumerate() {
+                let words = text.split("").filter(|w| !w.is_empty());
+                let tokens: Vec<_> = words.map(|w| token(w, &["X"], &[w])).collect();
+                let sentence = Sentence {
+                    tokens: &tokens,
+                    synth: None,
+                    skip_immunized: true,
+                };
+                // One token is covered by an antipattern in some of the texts.
+                let mut shielded = |t: usize| n % 2 == 1 && t == 2;
+                let (mut one, mut other) = (Scratch::default(), Scratch::default());
+                let mut memo = Memo::default();
+                for start in 0..tokens.len() {
+                    let shared =
+                        sentence.match_from(&pattern, start, &mut one, &mut memo, &mut shielded);
+                    let fresh = sentence.match_from(
+                        &pattern,
+                        start,
+                        &mut other,
+                        &mut Memo::default(),
+                        &mut shielded,
+                    );
+                    assert_eq!(shared, fresh, "pattern {code}, {text:?} from {start}");
+                    if shared.is_some() {
+                        assert_eq!(one.captures, other.captures, "pattern {code}, {text:?}");
+                    }
+                }
+            }
+        }
+    }
 
     fn target(
         marker: Option<(usize, usize)>,

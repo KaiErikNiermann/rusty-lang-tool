@@ -40,7 +40,7 @@ mod scan;
 mod unify;
 
 pub use disambiguator::Disambiguator;
-use scan::{Capture, Pattern, Scratch, Sentence, UnifyRegion};
+use scan::{Capture, Memo, Pattern, Scratch, Sentence, UnifyRegion};
 
 /// The IR-rule grammar checker: compiles a rule set once, then matches it over each analysis.
 pub struct IrMatcher {
@@ -324,6 +324,7 @@ impl IrMatcher {
         };
         // Per rule, the tokens its antipatterns cover, worked out when first asked for.
         let mut covered: HashMap<usize, Vec<bool>> = HashMap::new();
+        let (mut memos, mut no_memo): (HashMap<usize, Memo>, _) = (HashMap::new(), Memo::default());
         for (start, tried) in tried.into_iter().enumerate() {
             first_ok.fill(0);
             for ri in tried {
@@ -350,7 +351,12 @@ impl IrMatcher {
                             .entry(ri)
                             .or_insert_with(|| sentence.covered(&rule.antipatterns, &words))[token]
                 };
-                let found = sentence.match_from(&rule.pattern, start, scratch, &mut shielded);
+                let memo = if Memo::helps(&rule.pattern) {
+                    memos.entry(ri).or_default()
+                } else {
+                    &mut no_memo
+                };
+                let found = sentence.match_from(&rule.pattern, start, scratch, memo, &mut shielded);
                 if let Some(end) = found {
                     let verdict = match &rule.filter {
                         None => Verdict::Keep(Vec::new()),
@@ -638,6 +644,11 @@ struct Elem {
 }
 
 impl Elem {
+    /// The most tokens it can take and skip; `None` if there is no limit.
+    fn reach(&self) -> Option<usize> {
+        self.max?.checked_add(usize::try_from(self.skip).ok()?)
+    }
+
     /// Whether it always takes exactly one token, right before the next element's.
     fn is_single(&self) -> bool {
         !self.optional && self.max == Some(1) && self.skip == 0
@@ -1185,6 +1196,7 @@ fn compile_pattern(constructs: &[Construct]) -> Option<Pattern> {
         plain: elements.iter().all(Elem::is_single),
         optional: elements.iter().filter(|e| e.optional).count(),
         unifies: elements.iter().any(|e| e.unify.is_some()),
+        reach: elements.iter().map(Elem::reach).sum(),
         elements,
         marker,
     })
@@ -3078,16 +3090,17 @@ mod tests {
             synth: None,
             skip_immunized: true,
         };
-        let mut scratch = Scratch::default();
+        let (mut scratch, mut memo) = (Scratch::default(), Memo::default());
         for start in 0..n {
-            let found = sentence.match_from(&pattern, start, &mut scratch, &mut |_| false);
+            let found =
+                sentence.match_from(&pattern, start, &mut scratch, &mut memo, &mut |_| false);
             assert_eq!(found, None);
         }
         scratch.steps
     }
 
-    /// An element settles on its first token, so a start costs at most one pass over the sentence
-    /// however many elements skip.
+    /// What a skip finds is kept for the starts after it, so all of them together read the sentence
+    /// a few times, not once each.
     #[test]
     #[cfg_attr(miri, ignore = "a work-bound test; tens of minutes under miri")]
     fn skip_patterns_do_bounded_work() {
@@ -3100,7 +3113,7 @@ mod tests {
         pattern.push(lit("z"));
         let n = 300;
         let steps = steps(&pattern, n);
-        let bound = (n * (n + pattern.len())) as u64;
+        let bound = (3 * n * pattern.len()) as u64;
         assert!(steps <= bound, "{steps} tests, more than {bound}");
     }
 

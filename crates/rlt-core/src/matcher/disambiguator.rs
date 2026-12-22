@@ -4,11 +4,12 @@
 //! tagging/disambiguation/rules/`, v6.8). Each rule finds its matches with the same loop as a
 //! grammar rule ([`super::scan`]) and changes the readings of the tokens it marks.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rlt_ir::{Construct, DisambigRule, NewReading, TagAction};
 
-use super::scan::{Pattern, Scratch, Sentence, Target};
+use super::scan::{Memo, Pattern, Scratch, Sentence, Target};
 use super::{TextWords, compile_pattern, last_tokens, marker_token_range, uses_chunks};
 use crate::disambig_filter::{DisambigFilter, FilterLexicons};
 use crate::lookaround::TextRegex;
@@ -233,21 +234,24 @@ impl CompiledDisambig {
         tokens: &mut [Token],
         scratch: &mut Scratch,
     ) {
-        let mut replaced: Vec<(usize, Token)> = Vec::new();
+        let mut replaced: BTreeMap<usize, Token> = BTreeMap::new();
+        let mut antipatterns = Antipatterns::new(antipatterns, words);
+        let mut memo = Memo::default();
         for start in words.starts(&self.pattern) {
             let sentence = Sentence {
                 tokens,
                 synth: None,
                 skip_immunized: false,
             };
-            let found = sentence.match_from(&self.pattern, start, scratch, &mut |_| false);
+            let found =
+                sentence.match_from(&self.pattern, start, scratch, &mut memo, &mut |_| false);
             let Some(end) = found else {
                 continue;
             };
             if self.filter.as_ref().is_some_and(|f| {
                 let texts = |i: usize| tokens.get(i).map(|t| t.text.clone());
                 !f.accepts(&texts, start, &last_tokens(&scratch.captures), lexicons)
-            }) || suppressed(antipatterns, words, tokens, start..end)
+            }) || antipatterns.suppress(tokens, start..end)
             {
                 continue;
             }
@@ -255,14 +259,13 @@ impl CompiledDisambig {
             let target = Target::of(self.pattern.marker, &scratch.captures, start);
             if self.action.in_place() {
                 self.action.change(tokens, &target);
+                memo = Memo::default();
             } else {
                 for (i, readings) in self.action.readings(tokens, &replaced, &target, scratch) {
-                    let slot = replaced.iter().position(|(at, _)| *at == i);
-                    let slot = slot.unwrap_or_else(|| {
-                        replaced.push((i, tokens[i].clone()));
-                        replaced.len() - 1
-                    });
-                    replaced[slot].1.replace_readings(readings);
+                    replaced
+                        .entry(i)
+                        .or_insert_with(|| tokens[i].clone())
+                        .replace_readings(readings);
                 }
             }
         }
@@ -329,15 +332,12 @@ impl Action {
     fn readings(
         &self,
         tokens: &[Token],
-        replaced: &[(usize, Token)],
+        replaced: &BTreeMap<usize, Token>,
         target: &Target,
         scratch: &Scratch,
     ) -> Vec<(usize, Vec<Reading>)> {
         let range = target.tokens(tokens.len());
-        let current = |i: usize| {
-            let new = replaced.iter().find(|(at, _)| *at == i);
-            new.map_or(&tokens[i], |(_, token)| token)
-        };
+        let current = |i: usize| replaced.get(&i).unwrap_or(&tokens[i]);
         // `filter` and `replace` without `<wd>`s change one token, whatever the marker holds.
         let first = target.from.min(tokens.len().saturating_sub(1));
         match self {
@@ -395,35 +395,65 @@ fn retagged(token: &Token, postag: Option<&String>) -> Reading {
     }
 }
 
-/// Whether one of a disambiguation rule's antipatterns keeps it from applying to its match `range`
-/// (`keepByDisambig`): the antipattern's marked text overlaps the match, or touches it.
-fn suppressed(
-    antipatterns: &[Pattern],
-    words: &TextWords,
-    tokens: &[Token],
-    range: std::ops::Range<usize>,
-) -> bool {
-    let (from, to) = (
-        tokens[range.start].span.start,
-        tokens[range.end - 1].span.end,
-    );
-    let sentence = Sentence {
-        tokens,
-        synth: None,
-        skip_immunized: true,
-    };
-    let mut scratch = Scratch::default();
-    antipatterns.iter().any(|p| {
-        words.starts(p).into_iter().any(|start| {
-            sentence
-                .match_from(p, start, &mut scratch, &mut |_| false)
-                .is_some_and(|end| {
-                    let (a, b) = marker_token_range(p.marker, &scratch.captures, start, end);
-                    let (a, b) = (tokens[a].span.start, tokens[b - 1].span.end);
-                    a < b && (a <= from && b >= from || a <= to && b >= to || a >= from && b <= to)
-                })
+/// A disambiguation rule's antipatterns on one sentence.
+struct Antipatterns<'a> {
+    patterns: &'a [Pattern],
+    words: &'a TextWords,
+    /// Per pattern, the tokens it can start at, once the rule has matched somewhere: an action
+    /// changes no words.
+    starts: Vec<Vec<usize>>,
+    scratch: Scratch,
+}
+
+impl<'a> Antipatterns<'a> {
+    fn new(patterns: &'a [Pattern], words: &'a TextWords) -> Self {
+        Self {
+            patterns,
+            words,
+            starts: Vec::new(),
+            scratch: Scratch::default(),
+        }
+    }
+
+    /// Whether one of them keeps the rule from applying to its match `range` (`keepByDisambig`):
+    /// the antipattern's marked text overlaps the match, or touches it.
+    fn suppress(&mut self, tokens: &[Token], range: std::ops::Range<usize>) -> bool {
+        if self.starts.is_empty() {
+            self.starts = self.patterns.iter().map(|p| self.words.starts(p)).collect();
+        }
+        let (from, to) = (
+            tokens[range.start].span.start,
+            tokens[range.end - 1].span.end,
+        );
+        let sentence = Sentence {
+            tokens,
+            synth: None,
+            skip_immunized: true,
+        };
+        self.patterns.iter().zip(&self.starts).any(|(p, starts)| {
+            // A match that ends before the token next to `range`, or starts after the other one,
+            // cannot touch it.
+            let near = range
+                .start
+                .saturating_sub(p.reach.unwrap_or(range.start) + 1);
+            let first = starts.partition_point(|&s| s < near);
+            let last = starts.partition_point(|&s| s <= range.end);
+            let mut memo = Memo::default();
+            starts[first..last].iter().any(|&start| {
+                sentence
+                    .match_from(p, start, &mut self.scratch, &mut memo, &mut |_| false)
+                    .is_some_and(|end| {
+                        let (a, b) =
+                            marker_token_range(p.marker, &self.scratch.captures, start, end);
+                        let (a, b) = (tokens[a].span.start, tokens[b - 1].span.end);
+                        a < b
+                            && (a <= from && b >= from
+                                || a <= to && b >= to
+                                || a >= from && b <= to)
+                    })
+            })
         })
-    })
+    }
 }
 
 /// Compile a [`DisambigRule`]; `None` if its action is unsupported or its pattern contains something
