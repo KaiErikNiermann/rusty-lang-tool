@@ -945,10 +945,8 @@ fn fetch_lt(version: &str) -> Result<()> {
         "disambiguation-global.xml",
         "spelling_global.txt",
     ] {
+        // Written each time: a copy left from another release would go unnoticed.
         let dest = format!("resources/{name}");
-        if Path::new(&dest).exists() {
-            continue;
-        }
         let blob = format!(
             "{version}:languagetool-core/src/main/resources/org/languagetool/resource/{name}"
         );
