@@ -30,17 +30,17 @@ Each sentence starts with the zero-width `SENT_START` token the engine adds, and
 </Step>
 <Step title="Skip rules that cannot match">
 
-A rule whose required words are not all in the sentence is not tried there, like LanguageTool's <LtSrc path="languagetool-core/src/main/java/org/languagetool/rules/patterns/PatternRule.java" tag="v6.8" lines="213-220">canBeIgnoredFor</LtSrc>. <Src path="crates/rlt-core/src/matcher.rs" item="CompiledRule::required_words" />
+A rule whose required words are not all in the sentence is not tried there, like LanguageTool's <LtSrc path="languagetool-core/src/main/java/org/languagetool/rules/patterns/PatternRule.java" tag="v6.8" lines="213-220">canBeIgnoredFor</LtSrc>. A rule with a word at a fixed place is tried only where that word stands. <Src path="crates/rlt-core/src/matcher/../matcher.rs" item="TextWords" />
 
 </Step>
 <Step title="Match at each position">
 
-Try each remaining rule at each token, backtracking over `min`, `max` and `skip`; failures are remembered, so a position is not retried for the same element. <Src path="crates/rlt-core/src/matcher.rs" item="match_elements" />
+Try each remaining rule at each token. Each element takes the first token it can, within what `min`, `max` and `skip` allow, and is not reconsidered if a later element fails, as in LanguageTool's <LtSrc path="languagetool-core/src/main/java/org/languagetool/rules/patterns/AbstractPatternRulePerformer.java" tag="v6.8">AbstractPatternRulePerformer</LtSrc>. <Src path="crates/rlt-core/src/matcher/scan.rs" item="Sentence::match_from" />
 
 </Step>
 <Step title="Test antipatterns">
 
-Discard the match if an antipattern matches over it. Only starts the antipattern could reach from are searched. <Src path="crates/rlt-core/src/matcher.rs" item="antipatterns_suppress" />
+A rule cannot match a token that one of its antipatterns covers. The antipatterns run only once a match depends on them. <Src path="crates/rlt-core/src/matcher/scan.rs" item="Sentence::covered" />
 
 </Step>
 <Step title="Run the filter">
@@ -85,18 +85,21 @@ A token that a disambiguation rule `immunize`d never matches a grammar rule. The
 
 | Filter | Languages |
 | --- | --- |
-| `FutureDateFilter`, `DateCheckFilter`, `NewYearDateFilter` | de, en |
+| `DateCheckFilter` | all seven |
+| `NewYearDateFilter` | de, en, es, fr |
+| `FutureDateFilter`, `YMDNewYearDateFilter` | de, en |
+| `GermanNumberInWordFilter`, `EnglishNumberInWordFilter` | de, en |
 | `OrdinalSuffixFilter`, `AdverbFilter`, `FindSuggestionsFilter`, `EnglishSuppressMisspelledSuggestionsFilter` | en |
-| `InsertCommaFilter`, `RemoveUnknownCompoundsFilter`, `PotentialCompoundFilter` | de |
+| `InsertCommaFilter`, `RemoveUnknownCompoundsFilter`, `PotentialCompoundFilter`, `CompoundCheckFilter`, `ValidWordFilter` | de |
 | `MultitokenSpellerFilter` | de, en |
 | `UnderlineSpacesFilter` | all |
 | `RegexAntiPatternFilter`, on `<regexp>` rules | all (<Src path="crates/rlt-core/src/matcher.rs" item="compile_regexp_rule" />) |
 
 ## Disambiguation uses the same matcher
 
-Disambiguation rules compile and match through the same code, then change the tokens' readings instead of reporting (<Src path="crates/rlt-core/src/matcher.rs" item="Disambiguator" />):
+Disambiguation rules compile and match through the same code, then change the tokens' readings instead of reporting (<Src path="crates/rlt-core/src/matcher/disambiguator.rs" item="Disambiguator" />):
 
 - rules run in file order, one sentence at a time, each seeing the edits of those before it
-- a rule needing chunk tags is skipped on a sentence that has none
-- `filter` acts on the first marked token only; `immunize` hides the token from grammar rules
-- `replace` keeps only the given reading when the token has it. Where it does not, LanguageTool replaces the readings outright, and this adds the reading instead: replacing outright removed tags later grammar rules needed, wherever a rule fired on a reading the dictionary over-generates (<Src path="crates/rlt-core/src/matcher.rs" item="apply_action" />)
+- the tokens an action changes are worked out as LanguageTool does, including where an element with `min="0"` was left out (<Src path="crates/rlt-core/src/matcher/scan.rs" item="Target" />)
+- `<unify>` checks that readings agree in the features a rule names, and its `unify` action keeps only those that do (<Src path="crates/rlt-core/src/matcher/unify.rs" />)
+- `immunize` hides the token from grammar rules, `ignore_spelling` from the speller

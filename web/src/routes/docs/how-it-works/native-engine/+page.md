@@ -29,7 +29,7 @@ One of three tokenizers, chosen by the language: a port of LanguageTool's <LtSrc
 </Step>
 <Step title="Tag" tag="tagger.rkyv">
 
-Look each word up in the POS dictionary for its lemmas and tags, then add tags for its shape (number, punctuation, unknown word). German compounds the dictionary lacks take the readings of their last part. <Src path="crates/rlt-native/src/words.rs" item="WordAnalyzer::tag" />
+Look each word up in the POS dictionary for its readings, each a lemma and a tag. German compounds the dictionary lacks take the readings of their last part. <Src path="crates/rlt-native/src/words.rs" item="WordAnalyzer::tag" />
 
 </Step>
 <Step title="Chunk" tag="English">
@@ -44,12 +44,12 @@ The last token gets the `SENT_END` tag.
 </Step>
 <Step title="Disambiguate" tag="disambig.rkyv">
 
-LanguageTool's disambiguation rules remove, narrow or add readings, and mark tokens grammar rules must not touch; the rules run through the grammar matcher ([Matcher](/docs/how-it-works/matcher)). <Src path="crates/rlt-core/src/matcher.rs" item="Disambiguator::disambiguate" />
+LanguageTool's disambiguation rules remove, narrow or add readings, and mark tokens grammar rules must not touch; the rules run through the grammar matcher ([Matcher](/docs/how-it-works/matcher)). Number and punctuation tags come from these rules or the dictionary, as in LanguageTool, not from the tagger. <Src path="crates/rlt-core/src/matcher/disambiguator.rs" item="Disambiguator::disambiguate" />
 
 </Step>
 </Steps>
 
-The result is one flat list of tokens, sentence after sentence (<Src path="crates/rlt-core/src/lib.rs" item="Analysis" />). Each <Src path="crates/rlt-core/src/lib.rs" item="Token" /> has its text, byte span, tags, lemmas, chunk tags, and whether it is immunized.
+The result is one flat list of tokens, sentence after sentence (<Src path="crates/rlt-core/src/lib.rs" item="Analysis" />). Each <Src path="crates/rlt-core/src/lib.rs" item="Token" /> has its text, byte span, readings (lemma and tag pairs), chunk tags, and whether grammar rules or the speller must leave it alone.
 
 ## Per language
 
@@ -63,7 +63,8 @@ The result is one flat list of tokens, sentence after sentence (<Src path="crate
 | `sentence_start_lowercase` | whether a sentence's first word also gets its lowercase readings (German) |
 | `elision` | the clitics split off a word (French, Italian) |
 | `compounds` | how unknown compounds are split (German) |
-| `tagset` | the language's sentence, number, punctuation and unknown-word tags |
+| `global_disambiguation` | whether LanguageTool's disambiguation rules for all languages run after the language's own (en, de, fr, es) |
+| `lt_chunker` | whether LanguageTool has a chunker for the language, which decides how `chunk` tests treat a token without chunk tags |
 | `synth` | where the synthesis dictionary comes from, if any |
 
 ## The dictionaries

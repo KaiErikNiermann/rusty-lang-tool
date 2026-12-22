@@ -61,7 +61,7 @@ Case sensitivity follows LanguageTool's rules for each token and exception, incl
 
 A construct it cannot express becomes `Construct::Unsupported`, and the matcher skips the rule:
 
-- `<unify>` and `<unify-ignore>` (agreement checks across tokens)
+- `<unify>` and `<unify-ignore>` (agreement checks across tokens) in a grammar rule; disambiguation rules have them
 - a `<phraseref>` to a phrase that is not defined
 - a token with `setpos`, or more than one `<match>`
 - an `<or>` holding a `<match>`, and an empty `<and>` or `<or>`
@@ -85,8 +85,8 @@ All in <Src path="crates/rlt-ir/src/lib.rs" />.
 | <Src path="crates/rlt-ir/src/lib.rs" item="Suggestion" /> | a list of parts: text, a matched token, a synthesized form, skipped tokens |
 | <Src path="crates/rlt-ir/src/lib.rs" item="Case" /> | LanguageTool's `case_conversion` values |
 | <Src path="crates/rlt-ir/src/lib.rs" item="DisambigRule" /> | a disambiguation rule: pattern, antipatterns and a tag action |
-| <Src path="crates/rlt-ir/src/lib.rs" item="TagAction" /> | `replace`, `add`, `remove`, `filter`, `immunize` |
+| <Src path="crates/rlt-ir/src/lib.rs" item="TagAction" /> | LanguageTool's disambiguation actions: replace, add, remove or filter readings, unify, immunize, ignore for spelling |
 
 ## Disambiguation rules
 
-`disambiguation.xml` goes the same way into `disambig.rkyv`, through a hand-written reader since the file has no schema (<Src path="crates/rlt-convert/src/disambig.rs" item="lower_disambiguation" />). A rule with `<unify>`, a `<match>` inside a token, or an action other than the five above is kept but marked unsupported, and the engine skips it (<Src path="crates/rlt-convert/src/disambig.rs" item="lower_action" />).
+`disambiguation.xml` goes the same way into `disambig.rkyv`, through a hand-written reader since the file has no schema (<Src path="crates/rlt-convert/src/disambig.rs" item="lower_disambiguation" />). Languages for which LanguageTool also runs `disambiguation-global.xml` get its rules after their own. A rule it cannot express is kept but marked unsupported, and the engine skips it; as of LanguageTool 6.8 none of the seven languages has one (<Src path="crates/rlt-convert/src/disambig.rs" item="lower_action" />).
