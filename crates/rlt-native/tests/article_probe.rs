@@ -14,9 +14,9 @@ use rlt_native::DictSynthesizer;
 const SAMPLES: &str = include_str!("../../../tools/article-probe/samples.tsv");
 
 /// A rule marking any one token before a lower-case one and suggesting
-/// `<match no="1" postag="…">` between brackets.
+/// `<match no="1" postag="…">` between `X<` and `>`.
 ///
-/// The lower-case token and the brackets keep the matcher from re-casing the suggestion to the
+/// The lower-case token and the capital keep the matcher from re-casing the suggestion to the
 /// matched text, so what comes out is what the synthesizer answered.
 fn matcher(postag: &str, regexp: bool, synth: Arc<dyn Synthesizer>) -> IrMatcher {
     let rule = Rule {
@@ -34,7 +34,7 @@ fn matcher(postag: &str, regexp: bool, synth: Arc<dyn Synthesizer>) -> IrMatcher
         message: String::new(),
         suggestions: vec![Suggestion {
             parts: vec![
-                SugPart::Text("<".to_owned()),
+                SugPart::Text("X<".to_owned()),
                 SugPart::Synth {
                     no: 1,
                     case: Case::Keep,
@@ -73,7 +73,7 @@ fn suggestions(matcher: &IrMatcher, word: &str, lemma: &str) -> Vec<String> {
         .into_iter()
         .flat_map(|d| d.suggestions)
         .map(|s| {
-            let inner = s.replacement.strip_prefix('<');
+            let inner = s.replacement.strip_prefix("X<");
             inner
                 .and_then(|r| r.strip_suffix('>'))
                 .unwrap_or(&s.replacement)
