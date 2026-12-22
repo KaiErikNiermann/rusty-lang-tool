@@ -2,7 +2,7 @@
 //! build-spell` extracts them from LT's jars.
 //!
 //! The artifact keeps the resource files as LanguageTool ships them, keyed by their path under
-//! `org/languagetool/resource/`, so that every rule for reading them (comments, `#` tags, flag
+//! `org/languagetool/resource/` (or `org/languagetool/rules/`), so that every rule for reading them (comments, `#` tags, flag
 //! expansion, line joining across concatenated files) runs in this crate as it does in Java. The one
 //! derived table is German's verb forms: `LineExpander` expands `ab_reisen` lines through the German
 //! synthesizer, whose dictionary is too large to ship for that alone, so `build-spell` stores the
@@ -10,13 +10,19 @@
 
 use rkyv::{Archive, Deserialize, Serialize};
 
-/// Format version; bumped whenever [`SpellData`]'s layout or meaning changes.
-pub const SPELL_FORMAT_VERSION: u32 = 1;
+/// Format version; bumped whenever [`SpellData`]'s layout or meaning changes, or a language needs
+/// another file. 2: German has `rules/de/addedCompound.txt`.
+pub const SPELL_FORMAT_VERSION: u32 = 2;
+
+/// The start of the paths of files that LT keeps with its rules (`getFromRulesDirAsStream`), not
+/// with its resources. No language has the code `rules`.
+pub const RULES_PREFIX: &str = "rules/";
 
 /// One resource file, byte for byte.
 #[derive(Debug, Clone, Archive, Serialize, Deserialize)]
 pub struct ResourceFile {
-    /// The path under `org/languagetool/resource/`, e.g. `en/hunspell/spelling.txt`.
+    /// The path under `org/languagetool/resource/`, e.g. `en/hunspell/spelling.txt`; a path that
+    /// starts with [`RULES_PREFIX`] is under `org/languagetool/` instead.
     pub path: String,
     /// The file's bytes.
     pub bytes: Vec<u8>,

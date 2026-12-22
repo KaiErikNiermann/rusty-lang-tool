@@ -1,11 +1,14 @@
 //! LanguageTool's rule filters that ask the language's speller (through [`Lexicon`]):
 //! `MultitokenSpellerFilter`, `AbstractSuppressMisspelledSuggestionsFilter` (English), and the
-//! German `RemoveUnknownCompoundsFilter` and `PotentialCompoundFilter`.
+//! German `RemoveUnknownCompoundsFilter`, `PotentialCompoundFilter` and `ValidWordFilter`, and
+//! `AbstractNumberInWordFilter` (English and German).
 //!
 //! Ported from LT v6.8: `languagetool-core/src/main/java/org/languagetool/rules/spelling/multitoken/
 //! MultitokenSpellerFilter.java`, `languagetool-core/src/main/java/org/languagetool/rules/
 //! AbstractSuppressMisspelledSuggestionsFilter.java` and `languagetool-language-modules/de/src/main/
-//! java/org/languagetool/rules/de/{RemoveUnknownCompoundsFilter,PotentialCompoundFilter}.java`.
+//! java/org/languagetool/rules/de/{RemoveUnknownCompoundsFilter,PotentialCompoundFilter,
+//! ValidWordFilter}.java`, and `languagetool-core/src/main/java/org/languagetool/rules/
+//! AbstractNumberInWordFilter.java`.
 //! Each function returns `None` when the lexicon has no spelling data, and the caller rejects the
 //! match then: the rule cannot run as LT runs it.
 
@@ -62,6 +65,34 @@ pub(crate) fn potential_compound(
     } else {
         vec![joined]
     })
+}
+
+/// `ValidWordFilter.acceptRuleMatch` (lines 36-46): whether the match stands, i.e. the spelling
+/// rule rejects `word1` joined to `word2`, both as written and with `word2` in lower case
+/// ("(Promotions)Studierende" is one word, "(vielleicht)der" is two).
+pub(crate) fn joins_to_no_word(lexicon: &dyn Lexicon, word1: &str, word2: &str) -> Option<bool> {
+    let as_written = lexicon.is_misspelled(&format!("{word1}{word2}"))?;
+    let lower = lexicon.is_misspelled(&format!("{word1}{}", word2.to_lowercase()))?;
+    Some(as_written && lower)
+}
+
+/// `AbstractNumberInWordFilter.acceptRuleMatch` (lines 43-69): `word` with its zeros read as the
+/// letter o, and `word` without its digits, each if the spelling rule accepts it.
+///
+/// With neither accepted, LT asks its speller for corrections of the word without digits
+/// (`getSuggestions`). Its ranked suggestions are not ported, so the list is empty then and the
+/// match is dropped: a word with a digit and a second mistake goes unreported.
+pub(crate) fn number_in_word(lexicon: &dyn Lexicon, word: &str) -> Option<Vec<String>> {
+    let zero_as_o = word.replace('0', "o");
+    let without_digits = word.replace(|c: char| c.is_ascii_digit(), "");
+    let mut suggestions = Vec::new();
+    if zero_as_o != word && !lexicon.is_misspelled(&zero_as_o)? {
+        suggestions.push(zero_as_o);
+    }
+    if !lexicon.is_misspelled(&without_digits)? {
+        suggestions.push(without_digits);
+    }
+    Some(suggestions)
 }
 
 /// `MultitokenSpellerFilter.acceptRuleMatch` (lines 36-96): the multi-word speller's suggestions
@@ -212,6 +243,27 @@ mod tests {
                 ][..]
             )
         );
+    }
+
+    #[test]
+    fn a_missing_space_after_a_bracket_needs_two_words() {
+        let lex = Words(&["Promotionsstudierende", "Haustür"], &[]);
+        assert_eq!(
+            joins_to_no_word(&lex, "Promotionss", "Tudierende"),
+            Some(false)
+        );
+        assert_eq!(joins_to_no_word(&lex, "Haus", "tür"), Some(false));
+        assert_eq!(joins_to_no_word(&lex, "vielleicht", "der"), Some(true));
+    }
+
+    #[test]
+    fn a_digit_in_a_word_is_an_o_or_a_slip() {
+        // The examples of en NUMBERS_IN_WORDS.
+        let lex = Words(&["Good", "God", "Aft"], &[]);
+        let suggestions = |w| number_in_word(&lex, w).expect("spelling data");
+        assert_eq!(suggestions("Go0d"), ["Good", "God"]);
+        assert_eq!(suggestions("A3ft"), ["Aft"]);
+        assert_eq!(suggestions("Xq3z"), [] as [&str; 0]);
     }
 
     #[test]

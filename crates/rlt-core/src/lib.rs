@@ -17,6 +17,7 @@
 
 mod clock;
 mod date_filter;
+mod date_names;
 mod disambig;
 mod disambig_filter;
 mod find_suggestions;

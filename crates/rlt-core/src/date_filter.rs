@@ -1,24 +1,23 @@
-//! LanguageTool's rule filters: the German and English date filters (`FutureDateFilter`,
-//! `DateCheckFilter`, `NewYearDateFilter`) and the English suggestion filters
-//! (see [`crate::suggestion_filter`]).
+//! LanguageTool's rule filters: which `<filter>` classes run and what each does with a match. The
+//! date filters are here; the suggestion and spelling filters are in [`crate::suggestion_filter`],
+//! [`crate::spelling_filters`], [`crate::find_suggestions`] and [`crate::insert_comma`].
 //!
 //! A rule's `<filter class="…" args="…"/>` runs after its pattern matched and may reject the match
-//! or rewrite it. The date filters are ported from LT v6.8
-//! (`languagetool-core/.../rules/AbstractFutureDateFilter.java`, `AbstractNewYearDateFilter.java`,
-//! `AbstractDateCheckWithSuggestionsFilter.java`, and
-//! `languagetool-language-modules/{de,en}/.../rules/{de,en}/{FutureDateFilter,NewYearDateFilter,DateCheckFilter,DateFilterHelper}.java`).
-//! The two languages differ only in their month and weekday tables, one message and how a day of
-//! the month is written back ([`Lang`]).
+//! or rewrite it. The date filters are ported from LT v6.8 (`languagetool-core/.../rules/`:
+//! `AbstractFutureDateFilter`, `AbstractNewYearDateFilter`, `AbstractDateCheckFilter`,
+//! `AbstractDateCheckWithSuggestionsFilter`, `YMDDateHelper`, `DateRangeChecker`) with the classes
+//! of each language that extend them. The languages differ in their month and weekday names
+//! ([`crate::date_names`]), one message and how a day of the month is written back ([`Lang`]).
 //!
 //! The date they compare with comes from a [`Clock`](crate::Clock); see [`crate::clock`]. LT's
 //! test-only shortcut (`TestHackHelper.isJUnitTest`, a fixed 2014 date) is not reproduced.
 //!
-//! The date filters of the other languages (French, Spanish, Russian, Italian, Arabic have their
-//! own month and weekday tables) are not ported: a rule with such a filter is skipped.
+//! A rule whose filter is not listed in `CompiledFilter::compile` is skipped.
 
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::clock::{Date, Weekday};
+use crate::date_names::Lang;
 use std::sync::Arc;
 
 use crate::find_suggestions::{FindSuggestionsArgs, Found};
@@ -30,8 +29,14 @@ use crate::{Lexicon, Span, Token};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     FutureDate,
+    /// `AbstractDateCheckWithSuggestionsFilter`.
     DateCheck,
+    /// `AbstractDateCheckFilter`, which only fills in the message.
+    WeekdayCheck,
     NewYear,
+    /// `YMDNewYearDateFilter`: the date is one `yyyy-mm-dd` argument.
+    NewYearYmd,
+    DateRange,
     OrdinalSuffix,
     Adverb,
     UnderlineSpaces,
@@ -40,14 +45,10 @@ enum Kind {
     MultitokenSpeller,
     RemoveUnknownCompounds,
     PotentialCompound,
+    CompoundCheck,
+    ValidWord,
+    NumberInWord,
     SuppressMisspelled,
-}
-
-/// The language a date filter reads its month and weekday names in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lang {
-    De,
-    En,
 }
 
 /// A rule's filter: its class and its `args`, as written.
@@ -158,12 +159,24 @@ impl CompiledFilter {
             "org.languagetool.rules.en.FutureDateFilter" => (Kind::FutureDate, Lang::En),
             "org.languagetool.rules.en.DateCheckFilter" => (Kind::DateCheck, Lang::En),
             "org.languagetool.rules.en.NewYearDateFilter" => (Kind::NewYear, Lang::En),
+            "org.languagetool.rules.de.YMDNewYearDateFilter" => (Kind::NewYearYmd, Lang::De),
+            "org.languagetool.rules.en.YMDNewYearDateFilter" => (Kind::NewYearYmd, Lang::En),
+            "org.languagetool.rules.fr.DateCheckFilter" => (Kind::DateCheck, Lang::Fr),
+            "org.languagetool.rules.fr.NewYearDateFilter" => (Kind::NewYear, Lang::Fr),
+            "org.languagetool.rules.es.DateCheckFilter" => (Kind::DateCheck, Lang::Es),
+            "org.languagetool.rules.es.NewYearDateFilter" => (Kind::NewYear, Lang::Es),
+            "org.languagetool.rules.ru.DateCheckFilter" => (Kind::WeekdayCheck, Lang::Ru),
+            "org.languagetool.rules.it.DateCheckFilter" => (Kind::WeekdayCheck, Lang::It),
+            "org.languagetool.rules.ar.filters.ArabicDateCheckFilter" => {
+                (Kind::WeekdayCheck, Lang::Ar)
+            }
+            "org.languagetool.rules.DateRangeChecker" => (Kind::DateRange, Lang::En),
             "org.languagetool.rules.en.OrdinalSuffixFilter" => (Kind::OrdinalSuffix, Lang::En),
             "org.languagetool.rules.en.AdverbFilter" => (Kind::Adverb, Lang::En),
             "org.languagetool.rules.UnderlineSpacesFilter" => (Kind::UnderlineSpaces, Lang::En),
             "org.languagetool.rules.en.FindSuggestionsFilter" => (Kind::FindSuggestions, Lang::En),
             "org.languagetool.rules.de.InsertCommaFilter" => (Kind::InsertComma, Lang::De),
-            // Shared by en and de; no date tables are read, so the language does not matter.
+            // Shared by the languages; no date tables are read, so the language does not matter.
             "org.languagetool.rules.spelling.multitoken.MultitokenSpellerFilter" => {
                 (Kind::MultitokenSpeller, Lang::En)
             }
@@ -173,6 +186,10 @@ impl CompiledFilter {
             "org.languagetool.rules.de.PotentialCompoundFilter" => {
                 (Kind::PotentialCompound, Lang::De)
             }
+            "org.languagetool.rules.de.CompoundCheckFilter" => (Kind::CompoundCheck, Lang::De),
+            "org.languagetool.rules.de.ValidWordFilter" => (Kind::ValidWord, Lang::De),
+            "org.languagetool.rules.de.GermanNumberInWordFilter" => (Kind::NumberInWord, Lang::De),
+            "org.languagetool.rules.en.EnglishNumberInWordFilter" => (Kind::NumberInWord, Lang::En),
             "org.languagetool.rules.en.EnglishSuppressMisspelledSuggestionsFilter" => {
                 (Kind::SuppressMisspelled, Lang::En)
             }
@@ -211,6 +228,7 @@ impl CompiledFilter {
                 | Kind::FindSuggestions
                 | Kind::MultitokenSpeller
                 | Kind::PotentialCompound
+                | Kind::NumberInWord
         )
     }
 
@@ -219,7 +237,10 @@ impl CompiledFilter {
         let result = match self.kind {
             Kind::FutureDate => self.future_date(m),
             Kind::NewYear => self.new_year(m),
+            Kind::NewYearYmd => self.new_year_ymd(m),
             Kind::DateCheck => self.date_check(m),
+            Kind::WeekdayCheck => self.weekday_check(m),
+            Kind::DateRange => self.date_range(m),
             Kind::OrdinalSuffix => Some(Verdict::Rewrite(Rewrite::OrdinalSuffix)),
             Kind::Adverb => self.adverb(m),
             Kind::UnderlineSpaces => self.underline_spaces(),
@@ -228,6 +249,9 @@ impl CompiledFilter {
             Kind::MultitokenSpeller => multitoken_speller(m),
             Kind::RemoveUnknownCompounds => self.remove_unknown_compounds(m),
             Kind::PotentialCompound => self.potential_compound(m),
+            Kind::CompoundCheck => self.compound_check(m),
+            Kind::ValidWord => self.valid_word(m),
+            Kind::NumberInWord => self.number_in_word(m),
             Kind::SuppressMisspelled => m.lexicon.map(|l| {
                 Verdict::Rewrite(Rewrite::SuppressMisspelled(SuppressMisspelled::new(
                     Arc::clone(l),
@@ -258,7 +282,7 @@ impl CompiledFilter {
 
     /// The date `year`, `month` and `day` arguments name: `None` if one is missing or unreadable.
     /// `NewYearDateFilter` drops soft hyphens from the day and month first, the others do not.
-    fn date(&self, m: &Matched<'_>, soft_hyphens: bool) -> Option<(i32, u8, u8)> {
+    fn date(&self, m: &Matched<'_>, soft_hyphens: bool) -> Option<Date> {
         let text = |key| {
             let value = self.resolved(key, m)?;
             Some(if soft_hyphens {
@@ -268,13 +292,15 @@ impl CompiledFilter {
             })
         };
         let year = text("year")?.parse().ok()?;
-        let month = month_number(self.lang, &text("month")?)?;
-        let day = u8::try_from(day_number(&text("day")?)?).ok()?;
-        Some((year, month, day))
+        self.date_in(year, &text("month")?, &text("day")?)
     }
 
-    /// `AdverbFilter.acceptRuleMatch`: the suggestion is `adjective noun` for the adverb in the
-    /// `adverb` argument and the word in `noun`.
+    /// The date with the month and day as written, or `None` if there is no such day.
+    fn date_in(&self, year: i32, month: &str, day: &str) -> Option<Date> {
+        let day = u8::try_from(day_number(day)?).ok()?;
+        Date::new(year, month_number(self.lang, month)?, day)
+    }
+
     /// `FindSuggestionsFilter`: the speller's words for the token `wordFrom` names (see
     /// [`crate::find_suggestions`]). Rejected without a lexicon, as the rule cannot run then.
     fn find_suggestions(&self, m: &Matched<'_>) -> Option<Verdict> {
@@ -291,10 +317,32 @@ impl CompiledFilter {
             &self.resolved("part1", m)?,
             &self.resolved("part2", m)?,
         )?;
-        Some(if keep {
-            Verdict::Keep(Vec::new())
-        } else {
+        Some(keep_if(keep))
+    }
+
+    /// `CompoundCheckFilter`: keep two words LT lists as the parts of a compound.
+    fn compound_check(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let (first, last) = (self.resolved("part1", m)?, self.resolved("part2", m)?);
+        Some(keep_if(m.lexicon?.is_listed_compound(&first, &last)?))
+    }
+
+    /// `ValidWordFilter`: see [`spelling_filters::joins_to_no_word`].
+    fn valid_word(&self, m: &Matched<'_>) -> Option<Verdict> {
+        Some(keep_if(spelling_filters::joins_to_no_word(
+            m.lexicon?.as_ref(),
+            &self.resolved("word1", m)?,
+            &self.resolved("word2", m)?,
+        )?))
+    }
+
+    /// `AbstractNumberInWordFilter`: see [`spelling_filters::number_in_word`].
+    fn number_in_word(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let word = self.resolved("word", m)?;
+        let suggestions = spelling_filters::number_in_word(m.lexicon?.as_ref(), &word)?;
+        Some(if suggestions.is_empty() {
             Verdict::Reject
+        } else {
+            Verdict::Rewrite(Rewrite::Suggestions(suggestions))
         })
     }
 
@@ -308,6 +356,8 @@ impl CompiledFilter {
         Some(Verdict::Rewrite(Rewrite::Suggestions(suggestions)))
     }
 
+    /// `AdverbFilter.acceptRuleMatch`: the suggestion is `adjective noun` for the adverb in the
+    /// `adverb` argument and the word in `noun`.
     fn adverb(&self, m: &Matched<'_>) -> Option<Verdict> {
         let adverb = self.resolved("adverb", m)?;
         let noun = self.resolved("noun", m)?;
@@ -330,32 +380,69 @@ impl CompiledFilter {
 
     /// `AbstractFutureDateFilter.acceptRuleMatch`: keep a match whose date lies after today.
     fn future_date(&self, m: &Matched<'_>) -> Option<Verdict> {
-        let (year, month, day) = self.date(m, false)?;
-        let date = Date::new(year, month, day)?;
+        let date = self.date(m, false)?;
         // LT compares midnight of that date with the current instant, so today itself is not ahead.
-        Some(if date > m.today? {
-            Verdict::Keep(Vec::new())
-        } else {
-            Verdict::Reject
-        })
+        Some(keep_if(date > m.today?))
     }
 
     /// `AbstractNewYearDateFilter.acceptRuleMatch`: in January, a date of last year that is not in
     /// December is probably meant for this year.
     fn new_year(&self, m: &Matched<'_>) -> Option<Verdict> {
-        let (year, month, day) = self.date(m, true)?;
-        Date::new(year, month, day)?;
-        let today = m.today?;
-        Some(
-            if today.month == 1 && month != 12 && year + 1 == today.year {
-                Verdict::Keep(vec![
-                    ("{year}", year.to_string()),
-                    ("{realYear}", today.year.to_string()),
-                ])
-            } else {
-                Verdict::Reject
-            },
-        )
+        last_year(self.date(m, true)?, m.today?)
+    }
+
+    /// `YMDNewYearDateFilter.acceptRuleMatch`: the same for a `yyyy-mm-dd` date, whose correction
+    /// (`YMDDateHelper.correctDate`) keeps the month and day as written.
+    fn new_year_ymd(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let text = self.resolved("date", m)?;
+        let (year, month, day) = split_ymd(&text)?;
+        let date = self.date_in(year.parse().ok()?, month, day)?;
+        let mut verdict = last_year(date, m.today?)?;
+        if let Verdict::Keep(subst) = &mut verdict {
+            subst.push(("{realDate}", format!("{}-{month}-{day}", date.year + 1)));
+        }
+        Some(verdict)
+    }
+
+    /// `DateRangeChecker.acceptRuleMatch`: keep a range whose start `x` is not before its end `y`.
+    fn date_range(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let number = |key| self.resolved(key, m)?.parse::<i32>().ok();
+        Some(keep_if(number("x")? >= number("y")?))
+    }
+
+    /// `AbstractDateCheckFilter.acceptRuleMatch`: a weekday that does not belong to the date next to
+    /// it; the message names the right one. Without a `year` argument it is this year's date.
+    fn weekday_check(&self, m: &Matched<'_>) -> Option<Verdict> {
+        let claimed = self
+            .lang
+            .weekday(&self.resolved("weekDay", m)?.replace('\u{AD}', ""))?;
+        let this_year = m.today?.year;
+        let year = match self.raw("year") {
+            Some(_) => self.resolved("year", m)?.parse().ok()?,
+            None => this_year,
+        };
+        let date = self.date_in(year, &self.resolved("month", m)?, &self.resolved("day", m)?)?;
+        let real = date.weekday()?;
+        Some(if real == claimed {
+            Verdict::Reject
+        } else {
+            Verdict::Keep(self.weekday_message(real, claimed, this_year))
+        })
+    }
+
+    /// The placeholders of a weekday check's message: the date's weekday, the one written, and the
+    /// current year.
+    fn weekday_message(
+        &self,
+        real: Weekday,
+        claimed: Weekday,
+        this_year: i32,
+    ) -> Vec<(&'static str, String)> {
+        vec![
+            ("{realDay}", self.lang.weekday_name(real).to_owned()),
+            ("{day}", self.lang.weekday_name(claimed).to_owned()),
+            ("{currentYear}", this_year.to_string()),
+        ]
     }
 
     /// The token a pattern-element argument (`weekDay:1`) points at: `Some(None)` where the argument
@@ -431,7 +518,7 @@ impl CompiledFilter {
             };
             return Some(Verdict::Replace(Replacement {
                 span: token_span(m, at, at),
-                message: Some(self.lang.wrong_year_message(this_year)),
+                message: Some(self.lang.wrong_year_message(this_year)?),
                 subst: Vec::new(),
                 suggestions: vec![suggestion],
             }));
@@ -473,11 +560,7 @@ impl CompiledFilter {
         Some(Verdict::Replace(Replacement {
             span: token_span(m, start, end),
             message: None,
-            subst: vec![
-                ("{realDay}", self.lang.weekday_name(real).to_owned()),
-                ("{day}", self.lang.weekday_name(claimed).to_owned()),
-                ("{currentYear}", this_year.to_string()),
-            ],
+            subst: self.weekday_message(real, claimed, this_year),
             suggestions,
         }))
     }
@@ -495,6 +578,40 @@ struct Operands {
     year_text: Option<String>,
     /// The date is one `yyyy-mm-dd` token.
     full_date: bool,
+}
+
+/// Keep the match as it is, or drop it.
+fn keep_if(keep: bool) -> Verdict {
+    if keep {
+        Verdict::Keep(Vec::new())
+    } else {
+        Verdict::Reject
+    }
+}
+
+/// `AbstractNewYearDateFilter`'s test: in January, a date of last year that is not in December.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the filters' common result type, so callers can return it directly"
+)]
+fn last_year(date: Date, today: Date) -> Option<Verdict> {
+    Some(
+        if today.month == 1 && date.month != 12 && date.year + 1 == today.year {
+            Verdict::Keep(vec![
+                ("{year}", date.year.to_string()),
+                ("{realYear}", today.year.to_string()),
+            ])
+        } else {
+            Verdict::Reject
+        },
+    )
+}
+
+/// `YMDDateHelper.parseDate`: the three parts of `yyyy-mm-dd`.
+fn split_ymd(text: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = text.split('-');
+    let ymd = (parts.next()?, parts.next()?, parts.next()?);
+    parts.next().is_none().then_some(ymd)
 }
 
 /// The text range of tokens `from..=to`.
@@ -549,7 +666,7 @@ fn month_number(lang: Lang, text: &str) -> Option<u8> {
 
 /// `StringTools.trimSpecialCharacters`: drop everything but letters, digits, punctuation and
 /// spaces (soft hyphens and other format characters).
-fn trim_special(text: &str) -> String {
+pub(crate) fn trim_special(text: &str) -> String {
     text.chars()
         .filter(|c| {
             c.is_whitespace()
@@ -560,140 +677,22 @@ fn trim_special(text: &str) -> String {
         .collect()
 }
 
-/// The first of `table`'s prefixes that `text` starts with (LT's `if (day.startsWith(..)) return ..`
-/// chains: the order of the table is the order of the checks).
-fn by_prefix<T: Copy>(text: &str, table: &[(&str, T)]) -> Option<T> {
-    table
-        .iter()
-        .find(|(prefix, _)| text.starts_with(prefix))
-        .map(|(_, v)| *v)
-}
-
 impl Lang {
-    /// `DateFilterHelper.getDayOfWeek(String)`: the weekday a name or abbreviation starts with.
-    fn weekday(self, text: &str) -> Option<Weekday> {
-        let day = trim_special(text).to_lowercase();
-        match self {
-            // de `DateFilterHelper`: `sonnabend` is checked before `so`.
-            Self::De => by_prefix(
-                &day,
-                &[
-                    ("sonnabend", Weekday::Saturday),
-                    ("so", Weekday::Sunday),
-                    ("mo", Weekday::Monday),
-                    ("di", Weekday::Tuesday),
-                    ("mi", Weekday::Wednesday),
-                    ("do", Weekday::Thursday),
-                    ("fr", Weekday::Friday),
-                    ("sa", Weekday::Saturday),
-                ],
-            ),
-            // en `DateFilterHelper`, lines 38-44.
-            Self::En => by_prefix(
-                &day,
-                &[
-                    ("su", Weekday::Sunday),
-                    ("mo", Weekday::Monday),
-                    ("tu", Weekday::Tuesday),
-                    ("we", Weekday::Wednesday),
-                    ("th", Weekday::Thursday),
-                    ("fr", Weekday::Friday),
-                    ("sa", Weekday::Saturday),
-                ],
-            ),
-        }
-    }
-
-    /// `DateFilterHelper.getMonth`: the month a name or abbreviation starts with.
-    fn month(self, mon: &str) -> Option<u8> {
-        let mon = mon.to_lowercase();
-        match self {
-            Self::De => by_prefix(
-                &mon,
-                &[
-                    ("jän", 1),
-                    ("jan", 1),
-                    ("feb", 2),
-                    ("mär", 3),
-                    ("apr", 4),
-                    ("mai", 5),
-                    ("jun", 6),
-                    ("jul", 7),
-                    ("aug", 8),
-                    ("sep", 9),
-                    ("okt", 10),
-                    ("nov", 11),
-                    ("dez", 12),
-                ],
-            ),
-            // en `DateFilterHelper`, lines 55-66.
-            Self::En => by_prefix(
-                &mon,
-                &[
-                    ("jan", 1),
-                    ("feb", 2),
-                    ("mar", 3),
-                    ("apr", 4),
-                    ("may", 5),
-                    ("jun", 6),
-                    ("jul", 7),
-                    ("aug", 8),
-                    ("sep", 9),
-                    ("oct", 10),
-                    ("nov", 11),
-                    ("dec", 12),
-                ],
-            ),
-        }
-    }
-
-    /// The long weekday name (`Calendar.getDisplayName(DAY_OF_WEEK, LONG, Locale.GERMAN | UK)`).
-    fn weekday_name(self, day: Weekday) -> &'static str {
-        match (self, day) {
-            (Self::De, Weekday::Sunday) => "Sonntag",
-            (Self::De, Weekday::Monday) => "Montag",
-            (Self::De, Weekday::Tuesday) => "Dienstag",
-            (Self::De, Weekday::Wednesday) => "Mittwoch",
-            (Self::De, Weekday::Thursday) => "Donnerstag",
-            (Self::De, Weekday::Friday) => "Freitag",
-            (Self::De, Weekday::Saturday) => "Samstag",
-            (Self::En, Weekday::Sunday) => "Sunday",
-            (Self::En, Weekday::Monday) => "Monday",
-            (Self::En, Weekday::Tuesday) => "Tuesday",
-            (Self::En, Weekday::Wednesday) => "Wednesday",
-            (Self::En, Weekday::Thursday) => "Thursday",
-            (Self::En, Weekday::Friday) => "Friday",
-            (Self::En, Weekday::Saturday) => "Saturday",
-        }
-    }
-
-    /// `getErrorMessageWrongYear()` with `{currentYear}` filled in.
-    fn wrong_year_message(self, year: i32) -> String {
-        match self {
-            Self::De => {
-                format!("Dieses Datum stimmt nicht mit dem Tag überein. Meinten Sie \"{year}\"?")
-            }
-            // en `DateCheckFilter.java:42`.
-            Self::En => format!("This date is wrong. Did you mean \"{year}\"?"),
-        }
-    }
-
-    /// `getDayStrLikeOriginal(day, original)`: German writes the number as it is; English adds
-    /// the ordinal suffix unless `original` is numeric (en `DateCheckFilter.java:63-80`).
+    /// `getDayStrLikeOriginal(day, original)`: the number as it is, but English adds the ordinal
+    /// suffix unless `original` is numeric (en `DateCheckFilter.java:63-80`).
     fn day_like_original(self, day: i64, original: &str) -> String {
         match self {
-            Self::De => day.to_string(),
-            Self::En if is_numeric(original) => day.to_string(),
-            Self::En => format!("{day}{}", ordinal_suffix(day)),
+            Self::En if !is_numeric(original) => format!("{day}{}", ordinal_suffix(day)),
+            _ => day.to_string(),
         }
     }
 
-    /// `adjustSuggestion`: the German "So." versus "Sonntag" take different commas; English
-    /// leaves the suggestion as it is.
+    /// `adjustSuggestion`: German "So." and "Sonntag" take different commas; the other languages
+    /// leave the suggestion as it is.
     fn adjust_suggestion(self, sugg: String) -> String {
         match self {
             Self::De => adjust_german_suggestion(&sugg),
-            Self::En => sugg,
+            _ => sugg,
         }
     }
 }
@@ -757,8 +756,6 @@ fn adjust_german_suggestion(sugg: &str) -> String {
     sugg.to_owned()
 }
 
-/// `InsertCommaFilter`: what the filter reads about the match, kept for after rendering (see
-/// [`crate::insert_comma`]). Rejected without a lexicon, as the rule cannot run then.
 /// `MultitokenSpellerFilter`: see [`spelling_filters::multitoken`]. LT's `patternTokenPos` is the
 /// match's first token, counted from its sentence's start token.
 fn multitoken_speller(m: &Matched<'_>) -> Option<Verdict> {
@@ -777,6 +774,8 @@ fn multitoken_speller(m: &Matched<'_>) -> Option<Verdict> {
     })
 }
 
+/// `InsertCommaFilter`: what the filter reads about the match, kept for after rendering (see
+/// [`crate::insert_comma`]). Rejected without a lexicon, as the rule cannot run then.
 fn insert_comma(m: &Matched<'_>) -> Option<Verdict> {
     let lexicon = Arc::clone(m.lexicon?);
     let start = m.range.start;

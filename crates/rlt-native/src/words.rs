@@ -243,6 +243,10 @@ impl Lexicon for NativeLexicon {
         Some(pieces.iter().any(|p| spelling.is_misspelled(p)))
     }
 
+    fn is_listed_compound(&self, first: &str, last: &str) -> Option<bool> {
+        self.spelling.as_ref()?.is_listed_compound(first, last)
+    }
+
     fn multitoken_suggestions(&self, text: &str, accepted: bool) -> Option<Vec<String>> {
         Some(
             self.spelling

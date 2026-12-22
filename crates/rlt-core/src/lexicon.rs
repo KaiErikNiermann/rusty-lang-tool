@@ -40,6 +40,15 @@ pub trait Lexicon: Send + Sync {
         None
     }
 
+    /// Whether LT's list of compounds written apart by mistake (German `addedCompound.txt`) has
+    /// `first` and `last` as the two parts of one, in any case (LT `CompoundCheckFilter`).
+    ///
+    /// `None` if this lexicon has no such list.
+    fn is_listed_compound(&self, first: &str, last: &str) -> Option<bool> {
+        let _ = (first, last);
+        None
+    }
+
     /// The language's multi-word speller's suggestions for `text` (LT
     /// `language.getMultitokenSpeller().getSuggestions(text, accepted)`), where `accepted` says the
     /// spelling rule accepts every token of `text`.

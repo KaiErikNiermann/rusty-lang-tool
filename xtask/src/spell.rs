@@ -15,6 +15,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use rlt_core::Synthesizer as _;
 
+const ROOT: &str = "org/languagetool/";
 const RESOURCE: &str = "org/languagetool/resource/";
 
 /// The jar entries of the runtime's LanguageTool jars, by entry path.
@@ -63,9 +64,14 @@ impl JarIndex {
         Ok(Self { entries })
     }
 
-    /// The bytes of the resource at `path` (under `org/languagetool/resource/`).
+    /// The bytes of the resource at `path` (see `rlt_spell::ResourceFile::path`).
     fn read(&self, path: &str) -> Result<Vec<u8>> {
-        let member = format!("{RESOURCE}{path}");
+        let base = if path.starts_with(rlt_spell::RULES_PREFIX) {
+            ROOT
+        } else {
+            RESOURCE
+        };
+        let member = format!("{base}{path}");
         let jar = self
             .entries
             .get(&member)

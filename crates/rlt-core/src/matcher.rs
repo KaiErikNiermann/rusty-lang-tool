@@ -5004,6 +5004,133 @@ mod tests {
 
     const EN: &str = "org.languagetool.rules.en";
 
+    /// The suggestions a one-token `yyyy-mm-dd` rule gives for `text` on 15 January 2014.
+    fn ymd_new_year(text: &str) -> Vec<String> {
+        let rule = filtered(
+            "YMDNewYearDateFilter",
+            r"date:\1",
+            vec![re_token(r"\d\d\d\d-\d\d-\d\d")],
+            "Meinten Sie {realDate}?",
+            vec![SugPart::Text("{realDate}".to_owned())],
+        );
+        IrMatcher::new(&[rule])
+            .with_clock(on(2014, 1, 15))
+            .grammar_diagnostics(text, &pieces(text, &[text]))
+            .into_iter()
+            .flat_map(|d| d.suggestions.into_iter().map(|s| s.replacement))
+            .collect()
+    }
+
+    #[test]
+    fn ymd_new_year_filter_moves_last_year_s_date_to_this_year() {
+        // The examples of de DATUM_NEUES_JAHR[5].
+        assert_eq!(ymd_new_year("2013-09-28"), ["2014-09-28"]);
+        for other in ["2014-09-28", "2017-09-28", "2011-09-28"] {
+            assert_eq!(ymd_new_year(other), [] as [&str; 0], "{other}");
+        }
+        // December is not a slip in January; the day must exist.
+        assert_eq!(ymd_new_year("2013-12-28"), [] as [&str; 0]);
+        assert_eq!(ymd_new_year("2013-02-30"), [] as [&str; 0]);
+    }
+
+    /// A rule with LT's filter `class` (its name under `org.languagetool.rules`) that suggests "x",
+    /// for the filters whose rules in LT only have a message.
+    fn message_rule(class: &str, args: &str, pattern: Vec<Construct>, message: &str) -> Rule {
+        let mut rule = filtered(
+            "",
+            args,
+            pattern,
+            message,
+            vec![SugPart::Text("x".to_owned())],
+        );
+        for c in &mut rule.pattern {
+            if let Construct::Opaque { class: name, .. } = c {
+                *name = format!("org.languagetool.rules.{class}");
+            }
+        }
+        rule
+    }
+
+    #[test]
+    fn date_range_checker_keeps_ranges_that_do_not_go_forward() {
+        let rule = message_rule(
+            "DateRangeChecker",
+            r"x:\1 y:\3",
+            vec![re_token(r"\d+"), lit("bis"), re_token(r"\d+")],
+            "m",
+        );
+        let matcher = IrMatcher::new(&[rule]);
+        for (text, hits) in [("12 bis 11", 1), ("12 bis 12", 1), ("2 bis 11", 0)] {
+            assert_eq!(weekday_hits(&matcher, text).len(), hits, "{text}");
+        }
+    }
+
+    #[test]
+    fn weekday_check_names_the_right_day_in_the_message() {
+        // it DATE_WEEKDAY[1] and [2]: 7 October 2014 was a Tuesday.
+        let pattern = || {
+            vec![
+                re_token(r"\p{L}+"),
+                re_token(r"\d\d?"),
+                re_token(r"\p{L}+"),
+                re_token(r"\d\d\d\d"),
+            ]
+        };
+        let with_year = message_rule(
+            "it.DateCheckFilter",
+            r"year:\4 month:\3 day:\2 weekDay:\1",
+            pattern(),
+            "Questa data non è un {day} ma un {realDay}.",
+        );
+        let matcher = IrMatcher::new(&[with_year]).with_clock(on(2026, 1, 1));
+        let found = weekday_hits(&matcher, "Lunedì 7 ottobre 2014");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].message,
+            "Questa data non è un lunedì ma un martedì."
+        );
+        assert_eq!(weekday_hits(&matcher, "Martedì 7 ottobre 2014"), []);
+        assert_eq!(weekday_hits(&matcher, "Lunedì 32 ottobre 2014"), []);
+
+        let mut no_year = pattern();
+        no_year.pop();
+        let this_year = message_rule(
+            "it.DateCheckFilter",
+            r"month:\3 day:\2 weekDay:\1",
+            no_year,
+            "{currentYear}: {realDay}",
+        );
+        let matcher = IrMatcher::new(&[this_year]).with_clock(on(2014, 1, 1));
+        let found = weekday_hits(&matcher, "Lunedì 7 ottobre");
+        assert_eq!(found[0].message, "2014: martedì");
+    }
+
+    #[test]
+    fn spanish_date_check_suggests_the_weekday_or_the_day() {
+        // The first example of es ES_DATE_WEEKDAY[1], with its suggestions in LT's order.
+        let rule = message_rule(
+            "es.DateCheckFilter",
+            "year:7 month:5 day:3 weekDay:1",
+            vec![
+                re_token("Lunes|Martes"),
+                lit(","),
+                re_token(r"\d\d?"),
+                lit("de"),
+                lit("octubre"),
+                lit("de"),
+                re_token(r"\d\d\d\d"),
+            ],
+            "Esta fecha no es un {day} sino un {realDay}.",
+        );
+        let matcher = IrMatcher::new(&[rule]).with_clock(on(2014, 1, 1));
+        let found = weekday_hits(&matcher, "Lunes, 7 de octubre de 2014");
+        assert_eq!(texts(&found), ["Martes, 7", "Lunes, 6"]);
+        assert_eq!(
+            found[0].message,
+            "Esta fecha no es un lunes sino un martes."
+        );
+    }
+
     fn en_weekday_rule() -> Rule {
         // `EN_DATE_WEEKDAY`, first rule (LT v6.8 `en/grammar.xml`): "Monday, 7 October 2014".
         filtered_in(

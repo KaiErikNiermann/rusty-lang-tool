@@ -18,6 +18,7 @@
 //! - Where Java would throw (`computeSuggestions` on a phrase that normalises to nothing), the port
 //!   returns no suggestions.
 
+mod added_compound;
 mod artifact;
 mod english;
 mod fsa;
@@ -27,8 +28,11 @@ mod java;
 mod lines;
 mod multitoken;
 
-pub use artifact::{ResourceFile, SPELL_FORMAT_VERSION, SpellData, VerbForms, to_bytes};
+pub use artifact::{
+    RULES_PREFIX, ResourceFile, SPELL_FORMAT_VERSION, SpellData, VerbForms, to_bytes,
+};
 
+use added_compound::AddedCompounds;
 use english::English;
 use german::German;
 use multitoken::{Flavour, MultitokenSpeller};
@@ -58,7 +62,7 @@ pub enum SpellError {
     Dictionary(String),
 }
 
-/// The resource paths (under `org/languagetool/resource/`) a language's artifact must hold, or
+/// The resource paths (as [`ResourceFile::path`]) a language's artifact must hold, or
 /// `None` if the language has no port.
 #[must_use]
 pub fn resource_paths(lang: &str) -> Option<Vec<&'static str>> {
@@ -72,11 +76,16 @@ pub fn resource_paths(lang: &str) -> Option<Vec<&'static str>> {
             Flavour::English,
         ),
         "de" => (
-            [german::AFF, german::DIC, german::IGNORE]
-                .into_iter()
-                .chain(german::SPELLING)
-                .chain(german::PROHIBIT)
-                .collect(),
+            [
+                german::AFF,
+                german::DIC,
+                german::IGNORE,
+                added_compound::FILE,
+            ]
+            .into_iter()
+            .chain(german::SPELLING)
+            .chain(german::PROHIBIT)
+            .collect(),
             Flavour::German,
         ),
         _ => return None,
@@ -115,6 +124,8 @@ pub struct LtSpelling {
     lang: String,
     checker: Checker,
     multitoken: MultitokenSpeller,
+    /// German only.
+    added_compounds: Option<AddedCompounds>,
 }
 
 impl std::fmt::Debug for LtSpelling {
@@ -168,10 +179,15 @@ impl LtSpelling {
             .map(|p| file(p))
             .collect::<Result<Vec<_>, _>>()?;
         let multitoken = MultitokenSpeller::new(flavour, &contents);
+        let added_compounds = match checker {
+            Checker::English(_) => None,
+            Checker::German(_) => Some(AddedCompounds::new(&file(added_compound::FILE)?)?),
+        };
         Ok(Self {
             lang: data.lang.clone(),
             checker,
             multitoken,
+            added_compounds,
         })
     }
 
@@ -189,6 +205,13 @@ impl LtSpelling {
             Checker::English(e) => e.is_misspelled(word),
             Checker::German(g) => g.is_misspelled(word),
         }
+    }
+
+    /// Whether `CompoundCheckFilter` finds `first` and `last` in its list of compounds, or `None`
+    /// for a language without one.
+    #[must_use]
+    pub fn is_listed_compound(&self, first: &str, last: &str) -> Option<bool> {
+        Some(self.added_compounds.as_ref()?.contains(first, last))
     }
 
     /// `MultitokenSpeller.getSuggestions(original, accepted_by_speller)`: suggestions for a phrase,
