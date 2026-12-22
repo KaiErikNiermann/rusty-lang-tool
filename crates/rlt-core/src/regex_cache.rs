@@ -81,7 +81,7 @@ pub(crate) fn compile(src: &str) -> Option<Arc<Regex>> {
 /// The look-around engine's regex for `src`, shared with earlier calls inside [`scoped`].
 pub(crate) fn compile_backtracking(src: &str) -> Option<Arc<fancy_regex::Regex>> {
     let build = || {
-        fancy_regex::RegexBuilder::new(src)
+        fancy_regex::RegexBuilder::new(&crate::java_regex::for_backtracking(src))
             .backtrack_limit(crate::lookaround::BACKTRACK_LIMIT)
             .build()
             .ok()

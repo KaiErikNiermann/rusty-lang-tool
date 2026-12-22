@@ -60,17 +60,20 @@ impl Segmenter {
         };
         for rule in document.rules_for(&format!("{lang}_two"))? {
             let after = (!rule.after.is_empty())
-                .then(|| compile(&format!("^(?:{})", java(&rule.after))))
+                .then(|| compile(&format!("^(?:{})", java_regex::translate(&rule.after))))
                 .transpose()?;
             if rule.breaks {
                 out.breaks.push(Break {
-                    before: compile(&java(&rule.before))?,
+                    before: compile(&java_regex::translate(&rule.before))?,
                     after,
                     exceptions: out.exceptions.len(),
                 });
             } else {
                 let before = (!rule.before.is_empty()).then(|| {
-                    FancyRegex::new(&format!("(?<={})", look_arounds(&java(&rule.before))))
+                    FancyRegex::new(&format!(
+                        "(?<={})",
+                        java_regex::for_backtracking(&java_regex::translate(&rule.before))
+                    ))
                 });
                 let before = before
                     .transpose()
@@ -268,7 +271,7 @@ impl Document {
     fn rules_for(&self, code: &str) -> Result<Vec<&Rule>, NativeError> {
         let mut out = Vec::new();
         for (pattern, name) in &self.maps {
-            if compile(&format!("^(?:{})$", java(pattern)))?.is_match(code) {
+            if compile(&format!("^(?:{})$", java_regex::translate(pattern)))?.is_match(code) {
                 let set = self.sets.iter().find(|(n, _)| n == name);
                 out.extend(set.into_iter().flat_map(|(_, rules)| rules));
                 if !self.cascade {
@@ -290,17 +293,6 @@ fn attribute(element: &BytesStart<'_>, key: &str) -> Result<Option<String>, Nati
         }
     }
     Ok(None)
-}
-
-/// A Java pattern in `regex`'s syntax, with Java's character classes.
-fn java(pattern: &str) -> String {
-    java_regex::java_classes(&java_regex::translate(pattern)).into_owned()
-}
-
-/// `pattern` for `fancy-regex`, which has no ASCII mode for a part of a pattern.
-fn look_arounds(pattern: &str) -> String {
-    let boundary = "(?:(?<=[0-9A-Za-z_])(?![0-9A-Za-z_])|(?<![0-9A-Za-z_])(?=[0-9A-Za-z_]))";
-    pattern.replace(java_regex::ASCII_BOUNDARY, boundary)
 }
 
 fn compile(pattern: &str) -> Result<Regex, NativeError> {

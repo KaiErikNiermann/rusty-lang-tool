@@ -9,7 +9,9 @@
 //!   meaning without an error.
 //! - `\uXXXX` is a UTF-16 code unit in Java, so supplementary characters are written as surrogate
 //!   pairs (`\ud83c\udc00`); `regex` takes code points and rejects surrogates.
-//!
+//! - `\s`, `\d`, `\w` and their opposites are sets of ASCII characters in Java 21, and `\b` is a
+//!   boundary of ASCII words, unless the pattern starts with `(?U)`. In `regex` all of them are
+//!   Unicode's, so `\s` would match a no-break space.
 //! - `(?)` is an empty flag group in Java and an error in `regex`; it is dropped.
 //!
 //! Look-around has no equivalent here and is left as it is (the regex then fails to compile).
@@ -17,9 +19,17 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-/// `src` with the Java-only escapes above rewritten; unchanged when it has no backslash.
+/// `src` rewritten as above; unchanged when it has nothing to rewrite.
 #[must_use]
 pub fn translate(src: &str) -> Cow<'_, str> {
+    if let Some(src) = without_unicode_flag(src) {
+        return Cow::Owned(rewrite(&src, true).into_owned());
+    }
+    rewrite(src, false)
+}
+
+/// [`translate`] for a pattern whose classes are Unicode's (`unicode`) or Java's default.
+fn rewrite(src: &str, unicode: bool) -> Cow<'_, str> {
     if !src.contains('\\') && !src.contains("(?)") {
         return Cow::Borrowed(src);
     }
@@ -45,7 +55,9 @@ pub fn translate(src: &str) -> Cow<'_, str> {
                 continue;
             }
         }
-        if next.is_ascii_alphanumeric() || next == '\\' {
+        if let Some(class) = ascii_class(next).filter(|_| !unicode) {
+            out.push_str(class);
+        } else if next.is_ascii_alphanumeric() || next == '\\' {
             out.push(c);
             out.push(next); // a class, an assertion, or another escape `regex` reads like Java
         } else if is_meta(next) && next != '<' && next != '>' {
@@ -60,42 +72,37 @@ pub fn translate(src: &str) -> Cow<'_, str> {
 }
 
 /// A boundary of ASCII words, in `regex`'s syntax.
-pub const ASCII_BOUNDARY: &str = r"(?-u:\b)";
+const ASCII_BOUNDARY: &str = r"(?-u:\b)";
 
-/// `translated` (see [`translate`]) with the character classes Java 21 has by default: `\s`, `\d`,
-/// `\w` and their opposites are sets of ASCII characters, and `\b` is a boundary of ASCII words. In
-/// `regex` all of them are Unicode's, so `\s` would match a no-break space. `(?U)`
-/// (`UNICODE_CHARACTER_CLASS`) asks Java for Unicode's; it is understood among the flags a pattern
-/// starts with, and taken out, since in `regex` it would swap greediness.
+/// `translated` for `fancy-regex`, which has no ASCII mode for a part of a pattern: the boundaries
+/// [`translate`] wrote become look-arounds.
 #[must_use]
-pub fn java_classes(translated: &str) -> Cow<'_, str> {
-    if let Some((flags, rest)) = translated.split_once("(?U)") {
-        if flags.is_empty() || flags.starts_with("(?") && flags.find(')') == Some(flags.len() - 1) {
-            return Cow::Owned(format!("{flags}{rest}"));
-        }
-    }
-    let mut out = String::with_capacity(translated.len());
-    let mut chars = translated.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('s') => out.push_str(r"[\t-\r ]"),
-            Some('S') => out.push_str(r"[^\t-\r ]"),
-            Some('d') => out.push_str("[0-9]"),
-            Some('D') => out.push_str("[^0-9]"),
-            Some('w') => out.push_str("[0-9A-Za-z_]"),
-            Some('W') => out.push_str("[^0-9A-Za-z_]"),
-            Some('b') => out.push_str(ASCII_BOUNDARY),
-            other => {
-                out.push('\\');
-                out.extend(other);
-            }
-        }
-    }
-    Cow::Owned(out)
+pub fn for_backtracking(translated: &str) -> String {
+    let boundary = "(?:(?<=[0-9A-Za-z_])(?![0-9A-Za-z_])|(?<![0-9A-Za-z_])(?=[0-9A-Za-z_]))";
+    translated.replace(ASCII_BOUNDARY, boundary)
+}
+
+/// `src` without `(?U)` (`UNICODE_CHARACTER_CLASS`), when that is among the flags it starts with. It
+/// asks Java for Unicode's classes; `regex` would read it as swapped greediness.
+fn without_unicode_flag(src: &str) -> Option<String> {
+    let (flags, rest) = src.split_once("(?U)")?;
+    let leading =
+        flags.is_empty() || (flags.starts_with("(?") && flags.find(')') == Some(flags.len() - 1));
+    leading.then(|| format!("{flags}{rest}"))
+}
+
+/// Java 21's default meaning of the class or boundary `\c`, in `regex`'s syntax.
+fn ascii_class(c: char) -> Option<&'static str> {
+    Some(match c {
+        's' => r"[\t-\r ]",
+        'S' => r"[^\t-\r ]",
+        'd' => "[0-9]",
+        'D' => "[^0-9]",
+        'w' => "[0-9A-Za-z_]",
+        'W' => "[^0-9A-Za-z_]",
+        'b' => ASCII_BOUNDARY,
+        _ => return None,
+    })
 }
 
 /// `rep`, a Java `Matcher.replaceAll` replacement for a pattern with `groups` capture groups, in the
@@ -162,7 +169,7 @@ fn utf16_escape(s: &[char]) -> Option<(u32, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{java_classes, translate};
+    use super::{for_backtracking, translate};
 
     #[test]
     fn escaped_literals_lose_their_backslash() {
@@ -172,15 +179,15 @@ mod tests {
     }
 
     #[test]
-    fn classes_and_assertions_are_kept() {
-        assert_eq!(translate(r"\p{Lu}\d+\b\.\\"), r"\p{Lu}\d+\b\.\\");
+    fn other_classes_and_escapes_are_kept() {
+        assert_eq!(translate(r"\p{Lu}\n+\.\\"), r"\p{Lu}\n+\.\\");
         assert_eq!(translate("plain"), "plain");
     }
 
     #[test]
     fn classes_are_ascii_unless_the_pattern_asks_for_unicode() {
         let matches = |p: &str, text: &str| {
-            let re = regex::Regex::new(&java_classes(&translate(p))).expect("compiles");
+            let re = regex::Regex::new(&translate(p)).expect("compiles");
             re.is_match(text)
         };
         for p in [r"\s", r"[a\s]", r"\bж", r"\w"] {
@@ -193,6 +200,20 @@ mod tests {
             "an escaped backslash is not a class"
         );
         assert!(matches(r"\bco\.[\d\S]", "é co.4"));
+    }
+
+    #[test]
+    fn the_backtracking_engine_reads_the_same_boundary() {
+        let src = translate(r"\bko(?!mma)");
+        let re = fancy_regex::Regex::new(&for_backtracking(&src)).expect("compiles");
+        for (text, want) in [
+            ("so ko", true),
+            ("üko", true),
+            ("oko", false),
+            ("komma", false),
+        ] {
+            assert_eq!(re.is_match(text).ok(), Some(want), "{text}");
+        }
     }
 
     #[test]
