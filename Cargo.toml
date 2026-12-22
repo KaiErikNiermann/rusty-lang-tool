@@ -29,7 +29,6 @@ authors = ["Kai Niermann <kai.niermann@googlemail.com>"]
 [workspace.dependencies]
 # IR / zero-copy artifact
 rkyv = "0.8"
-zerocopy = "0.8"
 # XML + schema codegen (converter)
 quick-xml = "0.42"
 xsd-parser = "1.6"
@@ -41,9 +40,7 @@ serde = { version = "1", features = ["derive"] }
 # pure-Rust so it compiles to wasm32 (the onig default pulls in a C lib that does not).
 nlprule = { version = "0.6.4", default-features = false, features = ["regex-fancy"] }
 # Pattern matching (engine)
-regex-automata = "0.4"
 fancy-regex = "0.22"
-aho-corasick = "1.1"
 # Dictionaries / FSA
 fst = "0.4"
 # CLI
@@ -58,9 +55,6 @@ thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-# Test oracle
-datatest-stable = "0.3"
-insta = "1"
 # Benchmarking (rlt-native: NativeEngine vs nlprule).
 criterion = "0.8"
 # Data parallelism (xtask web-manifest: brotli/gzip every artifact concurrently).
