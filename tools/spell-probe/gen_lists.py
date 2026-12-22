@@ -112,9 +112,9 @@ if LANG == "en":
 else:
     lists.append((own, f"{RESOURCE}de/multitoken-suggest.txt"))
 for jar, entry in lists:
-    lines = [l.rstrip("\n") for l in jar_text(jar, entry) if l.strip()]
-    for l in rng.sample(lines, min(1500, len(lines))):
-        base = l.split("#")[0].strip()
+    lines = [line.rstrip("\n") for line in jar_text(jar, entry) if line.strip()]
+    for line in rng.sample(lines, min(1500, len(lines))):
+        base = line.split("#")[0].strip()
         add(base)
         form = re.split(r"[/\t]", base)[0].strip()
         add(form)
@@ -161,10 +161,10 @@ for _ in range(400):
     i = rng.randrange(len(s) - n + 1)
     addp(" ".join(s[i : i + n]))
 multi = [
-    re.split(r"[/\t]", l.split("#")[0].strip())[0].strip()
+    re.split(r"[/\t]", line.split("#")[0].strip())[0].strip()
     for jar, entry in lists
-    for l in jar_text(jar, entry)
-    if " " in l.split("#")[0].strip() and not l.startswith("#")
+    for line in jar_text(jar, entry)
+    if " " in line.split("#")[0].strip() and not line.startswith("#")
 ]
 for form in rng.sample(multi, min(600, len(multi))):
     words = form.split(" ")

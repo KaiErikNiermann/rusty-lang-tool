@@ -2805,8 +2805,19 @@ fn manual_triples(path: &str) -> Result<Vec<(String, String, String)>> {
 /// Download `url` to `dest`. `--fail` makes an HTTP error an error: without it curl saves the
 /// server's error page as the file and exits 0.
 fn download(dest: &str, url: &str) -> Result<()> {
-    let args = ["--fail", "--retry", "5", "--retry-connrefused", "-sSL"];
-    run("curl", &[&args[..], &["-o", dest, url]].concat())
+    run(
+        "curl",
+        &[
+            "--fail",
+            "--retry",
+            "5",
+            "--retry-connrefused",
+            "-sSL",
+            "-o",
+            dest,
+            url,
+        ],
+    )
 }
 
 /// Run an external command, inheriting stdio, failing loudly on non-zero exit.
