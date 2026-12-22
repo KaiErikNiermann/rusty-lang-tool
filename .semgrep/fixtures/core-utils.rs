@@ -51,6 +51,21 @@ fn load_default() -> Vec<u8> {
     std::fs::read("resources/de/tagger.rkyv").unwrap_or_default()
 }
 
+fn fetch(dest: &str, url: &str) -> Result<()> {
+    // ruleid: use-xtask-download
+    run("curl", &["--fail", "-sSL", "-o", dest, url])
+}
+
+fn probe(url: &str) -> Command {
+    // ruleid: use-xtask-download
+    Command::new("curl").arg(url)
+}
+
+fn download(dest: &str, url: &str) -> Result<()> {
+    // ok: use-xtask-download
+    run("curl", &["--fail", "-o", dest, url])
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

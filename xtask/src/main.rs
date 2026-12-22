@@ -1020,19 +1020,7 @@ fn fetch_engine() -> Result<()> {
             "https://github.com/bminixhofer/nlprule/releases/download/{NLPRULE_VERSION}/{name}.gz"
         );
         let gz = format!("{dest}.gz");
-        run(
-            "curl",
-            &[
-                "--fail",
-                "--retry",
-                "5",
-                "--retry-connrefused",
-                "-sSL",
-                "-o",
-                &gz,
-                &url,
-            ],
-        )?;
+        download(&gz, &url)?;
         run("gunzip", &["-f", &gz])?;
         println!("fetched {dest}");
     }
@@ -1081,19 +1069,7 @@ fn fetch_ngrams() -> Result<()> {
 fn fetch_ngram_file(dest: &str, url: &str) -> Result<()> {
     const ATTEMPTS: u32 = 3;
     for attempt in 1..=ATTEMPTS {
-        run(
-            "curl",
-            &[
-                "--fail",
-                "--retry",
-                "5",
-                "--retry-connrefused",
-                "-sSL",
-                "-o",
-                dest,
-                url,
-            ],
-        )?;
+        download(dest, url)?;
         match validate_ngram_file(dest) {
             Ok(()) => return Ok(()),
             Err(e) if attempt < ATTEMPTS => {
@@ -2792,19 +2768,7 @@ fn fetch_if_absent(dest: &str, url: &str) -> Result<()> {
     if Path::new(dest).exists() && std::fs::metadata(dest)?.len() > 0 {
         println!("{dest} exists — skipping download (resume)");
     } else {
-        run(
-            "curl",
-            &[
-                "--fail",
-                "--retry",
-                "5",
-                "--retry-connrefused",
-                "-sSL",
-                "-o",
-                dest,
-                url,
-            ],
-        )?;
+        download(dest, url)?;
         println!("fetched {dest}");
     }
     Ok(())
@@ -2836,6 +2800,13 @@ fn manual_entries(path: &str) -> Result<Vec<rlt_native::ManualEntry>> {
 fn manual_triples(path: &str) -> Result<Vec<(String, String, String)>> {
     let entries = manual_entries(path)?.into_iter();
     Ok(entries.map(|e| (e.form, e.lemma, e.tag)).collect())
+}
+
+/// Download `url` to `dest`. `--fail` makes an HTTP error an error: without it curl saves the
+/// server's error page as the file and exits 0.
+fn download(dest: &str, url: &str) -> Result<()> {
+    let args = ["--fail", "--retry", "5", "--retry-connrefused", "-sSL"];
+    run("curl", &[&args[..], &["-o", dest, url]].concat())
 }
 
 /// Run an external command, inheriting stdio, failing loudly on non-zero exit.

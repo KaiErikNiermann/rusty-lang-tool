@@ -276,3 +276,18 @@ rules:
       - metavariable-regex:
           metavariable: $NAME
           regex: .*(triple|entr|manual|added|removed).*
+
+  - id: use-xtask-download
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      curl run by hand. `xtask`'s `download(dest, url)` passes `--fail` (without it curl saves the
+      server's error page as the file and exits 0) and retries.
+      FOUND 3 copies of the same argument list, all in `xtask/src/main.rs`, now merged.
+    patterns:
+      - pattern-either:
+          - pattern: run("curl", ...)
+          - pattern: Command::new("curl")
+          - pattern: std::process::Command::new("curl")
+      - pattern-not-inside: |
+          fn download(...) -> $R { ... }
