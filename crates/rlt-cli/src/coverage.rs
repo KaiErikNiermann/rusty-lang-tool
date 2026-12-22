@@ -790,6 +790,7 @@ mod tests {
             message: String::new(),
             suggestions: vec![Suggestion {
                 parts: vec![SugPart::Text(fix.to_owned())],
+                suppress_misspelled: false,
             }],
             priority: 0,
         }
@@ -911,7 +912,6 @@ mod tests {
             postag_regexp: true,
             postag_replace: Some("ADJ:PRD:GRU".to_owned()),
             lemma: None,
-            suppress_misspelled: false,
         }];
         assert_eq!(
             RuleStatus::of(&needs_forms, None),

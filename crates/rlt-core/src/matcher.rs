@@ -367,7 +367,10 @@ impl IrMatcher {
                         start,
                         end,
                         &scratch.captures,
-                        self.synthesizer.as_deref(),
+                        Vocabulary {
+                            synthesizer: self.synthesizer.as_deref(),
+                            lexicon: self.lexicon.as_deref(),
+                        },
                         verdict,
                     ) {
                         out.push((rule.order, d));
@@ -491,6 +494,8 @@ fn first_test_key(ir: &Rule, rule: &CompiledRule) -> Option<String> {
 /// A correction template with any `regexp_replace` transforms pre-compiled.
 struct CompiledSuggestion {
     parts: Vec<CompiledPart>,
+    /// Drop it if a part renders a word the tagger does not know (`suppress_misspelled`).
+    known_words_only: bool,
 }
 
 impl CompiledSuggestion {
@@ -693,7 +698,7 @@ impl CompiledBackRef {
         let forms: Vec<String> = match (&self.synth, ctx.synth) {
             (Some(_), None) => vec![apply_case(surface, self.case, surface)],
             (Some(synth), Some(sy)) => synth
-                .forms(sy, token)
+                .forms(sy, token, false)
                 .unwrap_or_default()
                 .iter()
                 .map(|f| apply_case(f, self.case, surface))
@@ -843,7 +848,6 @@ fn compile_suggestion(s: &IrSuggestion, synthesis: bool) -> Option<CompiledSugge
                 postag_regexp,
                 postag_replace,
                 lemma,
-                suppress_misspelled,
             } => {
                 if synthesis {
                     parts.push(CompiledPart::Synth {
@@ -854,7 +858,6 @@ fn compile_suggestion(s: &IrSuggestion, synthesis: bool) -> Option<CompiledSugge
                             *postag_regexp,
                             postag_replace.as_deref(),
                             lemma.as_deref(),
-                            *suppress_misspelled,
                         )?,
                     });
                 } else if postag_replace.is_some() {
@@ -872,7 +875,10 @@ fn compile_suggestion(s: &IrSuggestion, synthesis: bool) -> Option<CompiledSugge
             _ => return None,
         }
     }
-    Some(CompiledSuggestion { parts })
+    Some(CompiledSuggestion {
+        parts,
+        known_words_only: s.suppress_misspelled,
+    })
 }
 
 /// A copy of the Nth matched token's surface, with its `regexp_replace` compiled.
@@ -1259,7 +1265,6 @@ fn compile_back_ref(t: &TokenPat, b: &BackRef) -> Option<CompiledBackRef> {
             s.postag_regexp,
             s.postag_replace.as_deref(),
             None,
-            false,
         )?),
         None => None,
     };
@@ -1852,7 +1857,7 @@ fn render(
     start: usize,
     end: usize,
     captures: &[Option<(usize, usize)>],
-    synthesizer: Option<&dyn Synthesizer>,
+    vocab: Vocabulary<'_>,
     verdict: Verdict,
 ) -> Option<Diagnostic> {
     let (mtok_start, mtok_end) = marker_token_range(rule.marker, captures, start, end)?;
@@ -1879,7 +1884,7 @@ fn render(
         .iter()
         .map(|s| {
             s.as_ref().map_or_else(Vec::new, |s| {
-                render_suggestion(s, text, tokens, captures, synthesizer)
+                render_suggestion(s, text, tokens, captures, vocab)
                     .into_iter()
                     .map(|r| case.apply(substitute(&r, subst)))
                     .collect()
@@ -2087,6 +2092,21 @@ fn marker_token_range(
     (hi > lo).then_some((lo, hi))
 }
 
+/// What rendering a suggestion looks words up in.
+#[derive(Clone, Copy)]
+struct Vocabulary<'a> {
+    synthesizer: Option<&'a dyn Synthesizer>,
+    lexicon: Option<&'a dyn Lexicon>,
+}
+
+impl Vocabulary<'_> {
+    /// Whether the language's tagger has a reading for `form` (LT `MatchState.java:306-317`: a
+    /// form it cannot tag is a mistake). Without a lexicon every form counts as known.
+    fn knows(self, form: &str) -> bool {
+        self.lexicon.is_none_or(|l| !l.word_tags(form).is_empty())
+    }
+}
+
 /// Render one suggestion template against the captured tokens: one string per combination of the
 /// forms its [`CompiledPart::Synth`] parts produce (the first such part varies slowest, as in LT's
 /// `PatternRuleMatcher.formatMultipleSynthesis`), or none if a token reference is missing.
@@ -2098,7 +2118,7 @@ fn render_suggestion(
     text: &str,
     tokens: &[Token],
     captures: &[Option<(usize, usize)>],
-    synthesizer: Option<&dyn Synthesizer>,
+    vocab: Vocabulary<'_>,
 ) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut skip_leading_space = false;
@@ -2132,22 +2152,26 @@ fn render_suggestion(
                     None => surface.clone(),
                 };
                 let copy = apply_case(&transformed, *case, &surface);
+                if sug.known_words_only && !vocab.knows(&copy) {
+                    return Vec::new();
+                }
                 for o in &mut out {
                     o.push_str(&copy);
                 }
             }
             CompiledPart::Synth { no, case, synth } => {
                 let (Some(synthesizer), Some(token)) =
-                    (synthesizer, captured_token(*no, tokens, captures))
+                    (vocab.synthesizer, captured_token(*no, tokens, captures))
                 else {
                     return Vec::new();
                 };
-                let Some(forms) = synth.forms(synthesizer, token) else {
+                let Some(forms) = synth.forms(synthesizer, token, sug.known_words_only) else {
                     return Vec::new();
                 };
                 let forms: Vec<String> = forms
                     .iter()
                     .map(|f| apply_case(f, *case, &token.text))
+                    .filter(|f| !sug.known_words_only || vocab.knows(f))
                     .collect();
                 out = out
                     .iter()
@@ -2604,6 +2628,13 @@ mod tests {
     use super::*;
     use crate::clock::{Date, FixedClock};
 
+    fn suggest(parts: Vec<SugPart>) -> IrSuggestion {
+        IrSuggestion {
+            parts,
+            suppress_misspelled: false,
+        }
+    }
+
     /// Build an analysis by splitting on spaces, with given per-token (tags, lemmas).
     fn analyze(text: &str, tagged: &[(&str, &[&str], &[&str])]) -> Analysis {
         let mut tokens = Vec::new();
@@ -2973,9 +3004,7 @@ mod tests {
             ],
             antipatterns: vec![],
             message: "Did you mean “should have”?".to_owned(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("should have".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("should have".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -3019,13 +3048,11 @@ mod tests {
             ],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Token {
-                    no: 1,
-                    case: Case::StartUpper,
-                    transform: None,
-                }],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Token {
+                no: 1,
+                case: Case::StartUpper,
+                transform: None,
+            }])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -3069,7 +3096,7 @@ mod tests {
         }
     }
 
-    fn synth_part(no: usize, postag: &str, replace: Option<&str>, suppress: bool) -> SugPart {
+    fn synth_part(no: usize, postag: &str, replace: Option<&str>) -> SugPart {
         SugPart::Synth {
             no,
             case: Case::Keep,
@@ -3078,7 +3105,6 @@ mod tests {
             postag_regexp: true,
             postag_replace: replace.map(str::to_owned),
             lemma: None,
-            suppress_misspelled: suppress,
         }
     }
 
@@ -3094,7 +3120,7 @@ mod tests {
             ],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion { parts }],
+            suggestions: vec![suggest(parts)],
             priority: 0,
         }
     }
@@ -3135,7 +3161,7 @@ mod tests {
     fn a_synth_part_renders_every_form_as_its_own_suggestion() {
         let (text, analysis) = synth_analysis();
         let rule = synth_rule(vec![
-            synth_part(1, "ADJ:NOM:(.*):GRU:DEF", Some("ADJ:NOM:$1:GRU:SOL"), false),
+            synth_part(1, "ADJ:NOM:(.*):GRU:DEF", Some("ADJ:NOM:$1:GRU:SOL")),
             SugPart::Text(" Autos".to_owned()),
         ]);
         let matcher = IrMatcher::with_synthesizer(&[rule], Some(german_forms()));
@@ -3149,9 +3175,9 @@ mod tests {
     fn two_synth_parts_give_the_product_with_the_first_varying_slowest() {
         let (text, analysis) = synth_analysis();
         let rule = synth_rule(vec![
-            synth_part(1, "ADJ:NOM:(.*):GRU:DEF", Some("ADJ:NOM:$1:GRU:SOL"), false),
+            synth_part(1, "ADJ:NOM:(.*):GRU:DEF", Some("ADJ:NOM:$1:GRU:SOL")),
             SugPart::Text("+".to_owned()),
-            synth_part(2, "SUB:NOM:PLU:NEU", Some("SUB:NOM:SIN:NEU"), false),
+            synth_part(2, "SUB:NOM:PLU:NEU", Some("SUB:NOM:SIN:NEU")),
         ]);
         let matcher = IrMatcher::with_synthesizer(&[rule], Some(german_forms()));
         assert_eq!(
@@ -3168,7 +3194,7 @@ mod tests {
     #[test]
     fn synthesized_forms_follow_the_requested_case_of_the_matched_surface() {
         let (text, analysis) = synth_analysis();
-        let mut part = synth_part(1, "ADJ:NOM:(.*):GRU:DEF", Some("ADJ:PRD:GRU"), false);
+        let mut part = synth_part(1, "ADJ:NOM:(.*):GRU:DEF", Some("ADJ:PRD:GRU"));
         if let SugPart::Synth { case, .. } = &mut part {
             *case = Case::StartUpper;
         }
@@ -3176,29 +3202,80 @@ mod tests {
         assert_eq!(replacements(&matcher, text, &analysis), ["Schnell"]);
     }
 
+    /// [`synth_rule`] with `suppress_misspelled="yes"` on its suggestion.
+    fn suppressing_rule(parts: Vec<SugPart>) -> Rule {
+        let mut rule = synth_rule(parts);
+        rule.suggestions[0].suppress_misspelled = true;
+        rule
+    }
+
     #[test]
     fn suppress_misspelled_drops_a_suggestion_nothing_was_synthesized_for() {
         let (text, analysis) = synth_analysis();
-        let parts = |suppress| {
+        let parts = || {
             vec![
-                synth_part(2, "ADJ:.*", None, suppress),
+                synth_part(2, "ADJ:.*", None),
                 SugPart::Text(" x".to_owned()),
             ]
         };
-        let shown = IrMatcher::with_synthesizer(&[synth_rule(parts(false))], Some(german_forms()));
+        let shown = IrMatcher::with_synthesizer(&[synth_rule(parts())], Some(german_forms()));
         assert_eq!(replacements(&shown, text, &analysis), ["(Autos) x"]);
-        let dropped = IrMatcher::with_synthesizer(&[synth_rule(parts(true))], Some(german_forms()));
+        let dropped =
+            IrMatcher::with_synthesizer(&[suppressing_rule(parts())], Some(german_forms()));
         assert_eq!(replacements(&dropped, text, &analysis), [] as [String; 0]);
+    }
+
+    /// A lexicon whose tagger knows only these words.
+    struct Tagged(&'static [&'static str]);
+
+    impl Lexicon for Tagged {
+        fn word_tags(&self, word: &str) -> Vec<String> {
+            let tag = self.0.contains(&word).then(|| "X".to_owned());
+            tag.into_iter().collect()
+        }
+
+        fn similar_words(&self, _word: &str) -> Option<Vec<String>> {
+            None
+        }
+    }
+
+    #[test]
+    fn suppress_misspelled_drops_forms_the_tagger_does_not_know() {
+        let (text, analysis) = synth_analysis();
+        let forms = || {
+            vec![synth_part(
+                1,
+                "ADJ:NOM:(.*):GRU:DEF",
+                Some("ADJ:NOM:$1:GRU:SOL"),
+            )]
+        };
+        // A plain `<match>` with `regexp_replace` is checked the same way.
+        let replaced = || {
+            vec![SugPart::Token {
+                no: 1,
+                case: Case::Keep,
+                transform: Some(("lle$".to_owned(), "l".to_owned())),
+            }]
+        };
+        let run = |rule: Rule| {
+            let matcher = IrMatcher::with_synthesizer(&[rule], Some(german_forms()))
+                .with_lexicon(Arc::new(Tagged(&["schnelle"])));
+            replacements(&matcher, text, &analysis)
+        };
+        assert_eq!(run(suppressing_rule(forms())), ["schnelle"]);
+        assert_eq!(run(synth_rule(forms())), ["schnelle", "schnelle2"]);
+        assert_eq!(run(suppressing_rule(replaced())), [] as [String; 0]);
+        assert_eq!(run(synth_rule(replaced())), ["schnel"]);
     }
 
     #[test]
     fn without_a_synthesizer_the_matcher_behaves_as_before() {
         let (text, analysis) = synth_analysis();
         // `postag_replace` needs forms: the suggestion (and so this rule) was never rendered.
-        let replaced = synth_rule(vec![synth_part(1, "ADJ:(.*)", Some("ADJ:PRD:GRU"), false)]);
+        let replaced = synth_rule(vec![synth_part(1, "ADJ:(.*)", Some("ADJ:PRD:GRU"))]);
         assert_eq!(IrMatcher::new(&[replaced]).rule_count(), 0);
         // A plain `postag` copied the matched surface, with its `regexp_replace`.
-        let mut copy = synth_part(1, "ADJ:.*", None, false);
+        let mut copy = synth_part(1, "ADJ:.*", None);
         if let SugPart::Synth { transform, .. } = &mut copy {
             *transform = Some(("e$".to_owned(), "em".to_owned()));
         }
@@ -3218,7 +3295,7 @@ mod tests {
             pattern: vec![lit("a"), optional, lit("c")],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion { parts }],
+            suggestions: vec![suggest(parts)],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -3247,16 +3324,14 @@ mod tests {
         // APOSTROPHE_IN_DATES[1]: LT's English tokenizer turns `’s` into `'s`, and `<match no="2"
         // regexp_match="'" regexp_replace=""/>` works on that text (MatchState.java:116-117 at v6.8).
         let matcher = IrMatcher::new(&[rlt_ir::Rule {
-            suggestions: vec![IrSuggestion {
-                parts: vec![
-                    copy(1),
-                    SugPart::Token {
-                        no: 2,
-                        case: Case::Keep,
-                        transform: Some(("'".to_owned(), String::new())),
-                    },
-                ],
-            }],
+            suggestions: vec![suggest(vec![
+                copy(1),
+                SugPart::Token {
+                    no: 2,
+                    case: Case::Keep,
+                    transform: Some(("'".to_owned(), String::new())),
+                },
+            ])],
             ..rule_of("DATES", vec![lit("1990"), lit("'s")])
         }]);
         let text = "1990 ’s";
@@ -3311,9 +3386,7 @@ mod tests {
             ],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("x".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -3356,9 +3429,7 @@ mod tests {
             pattern,
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("x".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
         }
     }
@@ -3588,7 +3659,7 @@ mod tests {
 
     #[test]
     fn suggestion_case_follows_the_marked_text() {
-        let fix = |parts: Vec<SugPart>| IrSuggestion { parts };
+        let fix = suggest;
         let rule = |id: &str, sug: IrSuggestion| Rule {
             id: id.to_owned(),
             pattern: vec![lit("viele"), lit("erfolg")],
@@ -3674,9 +3745,7 @@ mod tests {
             ],
             antipatterns: vec![],
             message: "Did you mean \"have\"?".to_owned(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("should have".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("should have".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -3769,9 +3838,7 @@ mod tests {
             })],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("x".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -3806,9 +3873,7 @@ mod tests {
                 pattern: vec![pattern],
                 antipatterns: vec![],
                 message: String::new(),
-                suggestions: vec![IrSuggestion {
-                    parts: vec![SugPart::Text("x".to_owned())],
-                }],
+                suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
                 priority: 0,
             };
             let mut a = analyze("its", &[("its", &["PRP$"], &["its"])]);
@@ -3878,9 +3943,7 @@ mod tests {
             })],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("x".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -3908,9 +3971,7 @@ mod tests {
             pattern: vec![lit("lead")],
             antipatterns: vec![vec![lit("the"), lit("lead")]],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("led".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("led".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -3950,9 +4011,7 @@ mod tests {
             ],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("done, please".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("done, please".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -4008,9 +4067,7 @@ mod tests {
             pattern: vec![lit("lead")],
             antipatterns: vec![vec![lit("lead"), lit("singer")]],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("led".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("led".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -4059,9 +4116,7 @@ mod tests {
             ],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("pet".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("pet".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -4097,13 +4152,11 @@ mod tests {
             ],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Token {
-                    no: 1,
-                    case: Case::Keep,
-                    transform: Some(("s$".to_owned(), String::new())),
-                }],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Token {
+                no: 1,
+                case: Case::Keep,
+                transform: Some(("s$".to_owned(), String::new())),
+            }])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -4138,13 +4191,11 @@ mod tests {
                 ],
                 antipatterns: vec![],
                 message: String::new(),
-                suggestions: vec![IrSuggestion {
-                    parts: vec![SugPart::Token {
-                        no: 1,
-                        case: Case::Keep,
-                        transform: Some((pattern.to_owned(), replacement.to_owned())),
-                    }],
-                }],
+                suggestions: vec![suggest(vec![SugPart::Token {
+                    no: 1,
+                    case: Case::Keep,
+                    transform: Some((pattern.to_owned(), replacement.to_owned())),
+                }])],
                 priority: 0,
             };
             let matcher = IrMatcher::new(&[rule]);
@@ -4167,16 +4218,14 @@ mod tests {
             }],
             antipatterns: vec![],
             message: "Use the $ sign.".to_owned(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![
-                    SugPart::Text("$".to_owned()),
-                    SugPart::Token {
-                        no: 1,
-                        case: Case::Keep,
-                        transform: None,
-                    },
-                ],
-            }],
+            suggestions: vec![suggest(vec![
+                SugPart::Text("$".to_owned()),
+                SugPart::Token {
+                    no: 1,
+                    case: Case::Keep,
+                    transform: None,
+                },
+            ])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -4202,16 +4251,14 @@ mod tests {
             }],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![
-                    SugPart::Text("genannt".to_owned()),
-                    SugPart::Token {
-                        no,
-                        case: Case::Keep,
-                        transform: None,
-                    },
-                ],
-            }],
+            suggestions: vec![suggest(vec![
+                SugPart::Text("genannt".to_owned()),
+                SugPart::Token {
+                    no,
+                    case: Case::Keep,
+                    transform: None,
+                },
+            ])],
             priority: 0,
         };
         let none = Analysis { tokens: vec![] };
@@ -4240,13 +4287,11 @@ mod tests {
             pattern: vec![lit("dutch")],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Token {
-                    no: 2,
-                    case: Case::StartUpper,
-                    transform: None,
-                }],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Token {
+                no: 2,
+                case: Case::StartUpper,
+                transform: None,
+            }])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -4271,9 +4316,7 @@ mod tests {
             ])],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("x".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -4315,9 +4358,7 @@ mod tests {
             pattern,
             antipatterns,
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("x".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
         }
     }
@@ -4349,12 +4390,8 @@ mod tests {
         let space = || SugPart::Text(" ".to_owned());
         let mut rule = ref_rule(vec![skipping, lit("geht")], vec![]);
         rule.suggestions = vec![
-            IrSuggestion {
-                parts: vec![token(1), skipped(false), space(), token(2)],
-            },
-            IrSuggestion {
-                parts: vec![skipped(true), space(), token(2)],
-            },
+            suggest(vec![token(1), skipped(false), space(), token(2)]),
+            suggest(vec![skipped(true), space(), token(2)]),
         ];
         let matcher = IrMatcher::new(&[rule]);
         let render = |words: &str| -> Vec<String> {
@@ -4402,25 +4439,23 @@ mod tests {
             ],
             vec![],
         );
-        rule.suggestions = vec![IrSuggestion {
-            parts: vec![
-                token(1),
-                text(" for "),
-                token(3),
-                SugPart::Skipped {
-                    no: 3,
-                    following: false,
-                },
-                text(" "),
-                token(4),
-                SugPart::Skipped {
-                    no: 4,
-                    following: false,
-                },
-                text(" "),
-                token(5),
-            ],
-        }];
+        rule.suggestions = vec![suggest(vec![
+            token(1),
+            text(" for "),
+            token(3),
+            SugPart::Skipped {
+                no: 3,
+                following: false,
+            },
+            text(" "),
+            token(4),
+            SugPart::Skipped {
+                no: 4,
+                following: false,
+            },
+            text(" "),
+            token(5),
+        ])];
         let matcher = IrMatcher::new(&[rule]);
         let render = |words: &str| -> Vec<String> {
             let tagged: Vec<(&str, &[&str], &[&str])> =
@@ -4559,7 +4594,7 @@ mod tests {
             pattern: vec![Construct::MarkerStart, lit("dog"), Construct::MarkerEnd],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion { parts: vec![] }],
+            suggestions: vec![suggest(vec![])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[delete]);
@@ -4578,13 +4613,11 @@ mod tests {
             ],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Token {
-                    no: 1,
-                    case: Case::Keep,
-                    transform: None,
-                }],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Token {
+                no: 1,
+                case: Case::Keep,
+                transform: None,
+            }])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[optional]);
@@ -4710,21 +4743,19 @@ mod tests {
             }],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![
-                    SugPart::Token {
-                        no: 1,
-                        case: Case::Keep,
-                        transform: None,
-                    },
-                    SugPart::Text(" ".to_owned()),
-                    SugPart::Token {
-                        no: 2,
-                        case: Case::Keep,
-                        transform: None,
-                    },
-                ],
-            }],
+            suggestions: vec![suggest(vec![
+                SugPart::Token {
+                    no: 1,
+                    case: Case::Keep,
+                    transform: None,
+                },
+                SugPart::Text(" ".to_owned()),
+                SugPart::Token {
+                    no: 2,
+                    case: Case::Keep,
+                    transform: None,
+                },
+            ])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);
@@ -4803,7 +4834,7 @@ mod tests {
             suggestions: if parts.is_empty() {
                 vec![]
             } else {
-                vec![IrSuggestion { parts }]
+                vec![suggest(parts)]
             },
             priority: 0,
         }
@@ -5290,9 +5321,7 @@ mod tests {
             ],
             antipatterns: vec![],
             message: String::new(),
-            suggestions: vec![IrSuggestion {
-                parts: vec![SugPart::Text("x".to_owned())],
-            }],
+            suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
         };
         let matcher = IrMatcher::new(&[rule]);

@@ -61,6 +61,10 @@ pub const MESSAGE_SUGGESTION_END: char = '\u{E002}';
 pub struct Suggestion {
     /// The parts concatenated (after rendering token references) to form the replacement.
     pub parts: Vec<SugPart>,
+    /// `suppress_misspelled="yes"` on the `<suggestion>` or its `<message>`: the suggestion is
+    /// dropped if synthesis finds nothing for one of its matches, or if a form one of them renders
+    /// is a word the language's tagger does not know.
+    pub suppress_misspelled: bool,
 }
 
 /// One piece of a [`Suggestion`].
@@ -105,9 +109,6 @@ pub enum SugPart {
         /// A fixed lemma from the element's text (`<match …>verfügen</match>`) to inflect instead of
         /// the matched token's own lemmas; `no` then only supplies the tags to match.
         lemma: Option<String>,
-        /// The enclosing `<message>` or `<suggestion>` sets `suppress_misspelled`: a suggestion in
-        /// which synthesis finds nothing is dropped rather than shown as `(word)`.
-        suppress_misspelled: bool,
     },
     /// The tokens the Nth pattern element skipped past (`skip`) before the next element matched,
     /// each after a space where it has whitespace before it: what `include_skipped` on a
@@ -978,6 +979,7 @@ mod tests {
             message: "Use the American spelling.".to_owned(),
             suggestions: vec![Suggestion {
                 parts: vec![SugPart::Text("color".to_owned())],
+                suppress_misspelled: false,
             }],
             priority: 0,
         }];

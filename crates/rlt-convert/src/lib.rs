@@ -794,7 +794,6 @@ fn inline_suggestion(s: &rules::SuggestionElementType) -> String {
 /// (v6.8) sets it at `<message>` (line 374) and hands `<match>` elements in a suggestion the OR of it
 /// and the suggestion's own attribute (lines 381 and 445).
 fn lower_suggestion(s: &rules::SuggestionElementType, rule_suppress: bool) -> Suggestion {
-    let suppress = rule_suppress || s.suppress_misspelled.as_ref().is_some_and(is_yes);
     let mut parts = Vec::new();
     if let Some(t) = &s.text_before {
         push_text(&mut parts, &t.0);
@@ -826,7 +825,6 @@ fn lower_suggestion(s: &rules::SuggestionElementType, rule_suppress: bool) -> Su
                         .as_ref()
                         .map(|t| t.0.trim().to_owned())
                         .filter(|l| !l.is_empty()),
-                    suppress_misspelled: suppress,
                 },
                 None => SugPart::Token {
                     no: m.no,
@@ -845,7 +843,10 @@ fn lower_suggestion(s: &rules::SuggestionElementType, rule_suppress: bool) -> Su
             push_text(&mut parts, &after.0);
         }
     }
-    Suggestion { parts }
+    Suggestion {
+        parts,
+        suppress_misspelled: rule_suppress || s.suppress_misspelled.as_ref().is_some_and(is_yes),
+    }
 }
 
 /// Append suggestion text, splitting LT's `\N` backreference shorthand (e.g. `\2`, equivalent to
@@ -1688,7 +1689,6 @@ mod tests {
                     postag_regexp: true,
                     postag_replace: Some(replace),
                     lemma: None,
-                    suppress_misspelled: false,
                     ..
                 }] if postag == "ADJ:(.*)" && replace == "ADJ:PRD:GRU"
             ),
@@ -1703,7 +1703,6 @@ mod tests {
                         no: 2,
                         postag_replace: None,
                         lemma: Some(lemma),
-                        suppress_misspelled: true,
                         ..
                     },
                     SugPart::Text(x)
@@ -1724,28 +1723,28 @@ mod tests {
             "{:?}",
             r1.suggestions[2].parts
         );
-        // `<message suppress_misspelled>` reaches the suggestions inside it.
+        // On the `<suggestion>` itself, on the `<message>` around it, or on a `<message>` before it.
+        let suppressed = |r: &super::Rule| -> Vec<bool> {
+            r.suggestions
+                .iter()
+                .map(|s| s.suppress_misspelled)
+                .collect()
+        };
+        assert_eq!(suppressed(r1), [false, true, false]);
+        assert_eq!(suppressed(r2), [true, true]);
         assert!(
             matches!(
                 r2.suggestions[0].parts.as_slice(),
                 [SugPart::Synth {
                     postag_regexp: false,
-                    suppress_misspelled: true,
                     ..
                 }]
             ),
             "{:?}",
             r2.suggestions[0].parts
         );
-        // ... and the ones after it in the rule.
         assert!(
-            matches!(
-                r2.suggestions[1].parts.as_slice(),
-                [SugPart::Synth {
-                    suppress_misspelled: true,
-                    ..
-                }]
-            ),
+            matches!(r2.suggestions[1].parts.as_slice(), [SugPart::Synth { .. }]),
             "{:?}",
             r2.suggestions[1].parts
         );
