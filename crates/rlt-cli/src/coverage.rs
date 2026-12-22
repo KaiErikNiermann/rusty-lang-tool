@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use rlt_convert::Example;
 use rlt_core::{
     Analysis, Checker, Composite, CompoundRule, Diagnostic, Engine, GrammarChecker, IrMatcher,
@@ -18,6 +19,8 @@ use rlt_core::{
 use rlt_ir::{Construct, Rule};
 use rlt_lang::TagSet;
 use serde::{Deserialize, Serialize};
+
+use crate::oracle_score::EXAMPLES_CLOCK;
 
 /// One sentence as LanguageTool analysed and checked it (a line of the probe's output).
 #[derive(Debug, Clone, Deserialize)]
@@ -609,7 +612,7 @@ pub struct MatcherParts<'a> {
 /// # Panics
 /// Panics if `lt` is not aligned with `examples`.
 #[must_use]
-pub fn compare<E: Engine>(
+pub fn compare<E: Engine + Sync>(
     engine: &E,
     rules: &[Rule],
     examples: &[Example],
@@ -625,18 +628,23 @@ pub fn compare<E: Engine>(
     assert_eq!(examples.len(), lt.len(), "one LT row per example");
     // Analyse each sentence once per side; both checkers then read the stored analyses, which is
     // what `Checker::check` would compute (it calls `Engine::analyze` on the text).
-    let mut ours_by_text = HashMap::new();
-    let mut lt_by_text = HashMap::new();
-    for (ex, l) in examples.iter().zip(lt) {
-        ours_by_text
-            .entry(ex.text.clone())
-            .or_insert_with(|| engine.analyze(&ex.text));
-        lt_by_text
-            .entry(ex.text.clone())
-            .or_insert_with(|| lt_analysis(&ex.text, l, tagset.oov_tag));
-    }
+    let by_text: HashMap<&str, &LtSentence> = examples
+        .iter()
+        .zip(lt)
+        .rev() // of several rows for one text, keep the first
+        .map(|(ex, l)| (ex.text.as_str(), l))
+        .collect();
+    let ours_by_text: HashMap<String, _> = by_text
+        .par_iter()
+        .map(|(&text, _)| (text.to_owned(), engine.analyze(text)))
+        .collect();
+    let lt_by_text: HashMap<String, _> = by_text
+        .par_iter()
+        .map(|(&text, l)| (text.to_owned(), lt_analysis(text, l, tagset.oov_tag)))
+        .collect();
     let matcher = || {
-        let mut m = IrMatcher::with_synthesizer(rules, synthesizer.cloned());
+        let mut m = IrMatcher::with_synthesizer(rules, synthesizer.cloned())
+            .with_clock(Arc::new(EXAMPLES_CLOCK));
         if let Some(l) = lexicon {
             m = m.with_lexicon(Arc::clone(l));
         }
@@ -658,7 +666,7 @@ pub fn compare<E: Engine>(
         boundary: [tagset.sent_start, tagset.sent_end, "PARA_END"],
     };
     let outcomes: Vec<Outcome> = examples
-        .iter()
+        .par_iter()
         .zip(lt)
         .enumerate()
         .map(|(idx, (ex, l))| {

@@ -15,6 +15,16 @@ use rlt_core::{
 use rlt_engine::VendoredEngine;
 use serde::Serialize;
 
+/// The day every score over LT's `<example>`s runs on: 1 January 2014.
+///
+/// LT's own tests fix the date to it (`TestHackHelper`), because the examples were written for that
+/// year; with the system clock the date rules' scores would drift from day to day.
+pub const EXAMPLES_CLOCK: FixedClock = FixedClock(Date {
+    year: 2014,
+    month: 1,
+    day: 1,
+});
+
 /// IR-matcher oracle numbers for one grammar/blob pairing. No asserts — works on any LT version.
 #[derive(Debug, Clone, Serialize)]
 pub struct ScoreReport {
@@ -243,13 +253,9 @@ pub fn score_ir_with_engine<E: Engine>(
     synthesizer: Option<Arc<dyn Synthesizer>>,
 ) -> Result<ScoreReport> {
     let bytes = std::fs::read(blob).with_context(|| format!("reading {}", blob.display()))?;
-    // LT's own tests run with the date fixed to 1 January 2014 (`TestHackHelper`), because its
-    // examples were written for that year; the score uses it too so it does not drift with the day
-    // it is run on.
-    let examples_date = Date::new(2014, 1, 1).context("the examples' date")?;
     let ir = IrMatcher::from_rkyv_bytes_with(&bytes, synthesizer)
         .map_err(|e| anyhow!("compiling IR rules from {}: {e}", blob.display()))?
-        .with_clock(Arc::new(FixedClock(examples_date)));
+        .with_clock(Arc::new(EXAMPLES_CLOCK));
     let checker = Checker::new(Composite::new(engine, ir));
 
     let positives = positive_examples(grammar)?;

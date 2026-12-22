@@ -12,9 +12,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rlt_cli::oracle_score::{
-    count_false_positives, count_reproduced, negative_examples, positive_examples,
+    EXAMPLES_CLOCK, count_false_positives, count_reproduced, negative_examples, positive_examples,
 };
 use rlt_core::{Checker, Composite, ConfusionChecker, Engine, GrammarChecker, IrMatcher, Source};
 use rlt_engine::VendoredEngine;
@@ -393,7 +394,9 @@ fn ir_matcher_reproduces_examples() {
 
     let engine = VendoredEngine::from_path(&tokenizer).expect("load tokenizer");
     let bytes = std::fs::read(&blob).expect("read en.rkyv");
-    let matcher = IrMatcher::from_rkyv_bytes(&bytes).expect("compile IR rules");
+    let matcher = IrMatcher::from_rkyv_bytes(&bytes)
+        .expect("compile IR rules")
+        .with_clock(Arc::new(EXAMPLES_CLOCK));
     eprintln!(
         "IR matcher compiled {} matchable rules",
         matcher.rule_count()

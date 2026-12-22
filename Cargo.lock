@@ -1996,6 +1996,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
+ "rayon",
  "regex",
  "rlt-convert",
  "rlt-core",
