@@ -1,0 +1,167 @@
+Eucharistic	Eucharistic	+DT	0	a eucharistic	the eucharistic
+EUKARYOTE	EUKARYOTE	+DT	0	a EUKARYOTE	the EUKARYOTE
+EUKARYOTE	EUKARYOTE	NN|NN:.*\+INDT	1	(EUKARYOTE)
+"euphemism"	"euphemism"	+DT	0	a "euphemism"	the "euphemism"
+"euphemism"	"euphemism"	+INDT	0	a "euphemism"
+'euphemistically	'euphemistically	+DT	0	'euphemistically	the 'euphemistically
+eucalyptus	eucalyptus	+DT	0	a eucalyptus	the eucalyptus
+eucalyptus	eucalyptus	NNS?\+INDT	1	a eucalypti	a eucalyptus	a eucalyptuses
+eucalyptus	eucalyptus	+INDT	0	a eucalyptus
+historic	historic	+DT	0	a historic	the historic
+historic	historic	NNS?\+INDT	1	(historic)
+historic	historic	+INDT	0	a historic
+historical	historical	+DT	0	a historical	the historical
+historical	historical	+INDT	0	a historical
+historical	historical	NN|NN:.*\+INDT	1	(historical)
+u	u	+DT	0	an u	the u
+u	u	NNS?\+INDT	1	(u)
+u	u	+INDT	0	an u
+university	university	+DT	0	a university	the university
+11	11	+DT	0	an 11	the 11
+11	11	NN|NN:.*\+INDT	1	(11)
+11	11	+INDT	0	an 11
+18	18	+DT	0	an 18	the 18
+18	18	NN|NN:.*\+INDT	1	(18)
+18	18	+INDT	0	an 18
+8	8	+DT	0	an 8	the 8
+8	8	NNS?\+INDT	1	(8)
+8	8	+INDT	0	an 8
+8th	8th	+DT	0	an 8th	the 8th
+8th	8th	NNS?\+INDT	1	(8th)
+8th	8th	+INDT	0	an 8th
+FBI	FBI	+DT	0	an FBI	the FBI
+FBI	FBI	NNS?\+INDT	1	(FBI)
+FBI	fbi	+DT	0	an FBI	the FBI
+FBI	fbi	+INDT	0	an FBI
+FBI	fbi	NN|NN:.*\+INDT	1	(FBI)
+FBI	fbi	NN\+DT	1	(FBI)
+FBI	fbi	NNS?\+INDT	1	(FBI)
+honest	honest	+DT	0	an honest	the honest
+honest	honest	+INDT	0	an honest
+honest	honest	NN|NN:.*\+INDT	1	(honest)
+hour	hour	+DT	0	an hour	the hour
+hour	hour	NN|NN:.*\+INDT	1	an hour
+hour	hour	+INDT	0	an hour
+hour	hour	NN\+DT	1	the hour
+hour	hour	NNS?\+INDT	1	an hour	an hours
+MRI	MRI	+DT	0	an MRI	the MRI
+MRI	MRI	NNS?\+INDT	1	an MRIs
+MRI	mri	+DT	0	an MRI	the MRI
+MRI	mri	+INDT	0	an MRI
+MRI	mri	NN|NN:.*\+INDT	1	(MRI)
+MRI	mri	NN\+DT	1	(MRI)
+MRI	mri	NNS?\+INDT	1	(MRI)
+A	A	+DT	0	A	the a
+A	A	NN\+DT	1	(A)
+A	a	+DT	0	A	the a
+A	a	+INDT	0	A
+A	a	NN|NN:.*\+INDT	1	(A)
+A	a	NN\+DT	1	(A)
+A	a	NNS?\+INDT	1	(A)
+a	a	+DT	0	an a	the a
+a	a	NNS?\+INDT	1	(a)
+a	a	+INDT	0	an a
+an	an	+DT	0	an an	the an
+an	an	NN\+DT	1	(an)
+an	an	+INDT	0	an an
+i	i	+DT	0	an i	the i
+i	i	+INDT	0	an i
+i	i	NN|NN:.*\+INDT	1	(i)
+e	e	+DT	0	an e	the e
+e	e	NNS?\+INDT	1	(e)
+e	e	+INDT	0	an e
+h	h	+DT	0	a h	the h
+h	h	NNS?\+INDT	1	(h)
+h	h	+INDT	0	a h
+s	s	+DT	0	an s	the s
+s	s	NN\+DT	1	(s)
+s	s	+INDT	0	an s
+1984	1984	+DT	0	1984	the 1984
+1984	1984	NN\+DT	1	(1984)
+1984	1984	+INDT	0	1984
+A-levels	A-levels	+DT	0	an a-levels	the a-levels
+A-levels	A-levels	+INDT	0	an a-levels
+A-levels	a-levels	+DT	0	an a-levels	the a-levels
+A-levels	a-levels	+INDT	0	an a-levels
+A-levels	a-levels	NN|NN:.*\+INDT	1	(A-levels)
+A-levels	a-levels	NN\+DT	1	(A-levels)
+A-levels	a-levels	NNS?\+INDT	1	(A-levels)
+a-	a-	+DT	0	an a-	the a-
+a-	a-	+INDT	0	an a-
+a-	a-	NN|NN:.*\+INDT	1	(a-)
+-	-	+DT	0	-	the -
+-	-	NNS?\+INDT	1	(-)
+-	-	+INDT	0	-
+--	--	+DT	0	--	the --
+--	--	+INDT	0	--
+--	--	NN|NN:.*\+INDT	1	(--)
+'tis	'tis	+DT	0	'tis	the 'tis
+'tis	'tis	+INDT	0	'tis
+'tis	'tis	NN|NN:.*\+INDT	1	('tis)
+informations	informations	+DT	0	an informations	the informations
+informations	informations	+INDT	0	an informations
+informations	informations	NN|NN:.*\+INDT	1	(informations)
+one-way	one-way	+DT	0	a one-way	the one-way
+one-way	one-way	NN|NN:.*\+INDT	1	(one-way)
+one-way	one-way	+INDT	0	a one-way
+unimportant	unimportant	+DT	0	an unimportant	the unimportant
+unimportant	unimportant	+INDT	0	an unimportant
+unimportant	unimportant	NN|NN:.*\+INDT	1	(unimportant)
+NASA	NASA	+DT	0	NASA	the NASA
+NASA	NASA	NN\+DT	1	(NASA)
+NASA	nasa	+DT	0	NASA	the NASA
+NASA	nasa	+INDT	0	NASA
+NASA	nasa	NN|NN:.*\+INDT	1	(NASA)
+NASA	nasa	NN\+DT	1	(NASA)
+NASA	nasa	NNS?\+INDT	1	(NASA)
+iPad	iPad	+DT	0	iPad	the iPad
+iPad	iPad	+INDT	0	iPad
+iPad	ipad	+DT	0	iPad	the iPad
+iPad	ipad	+INDT	0	iPad
+iPad	ipad	NN|NN:.*\+INDT	1	(iPad)
+iPad	ipad	NN\+DT	1	(iPad)
+iPad	ipad	NNS?\+INDT	1	(iPad)
+McDonald	McDonald	+DT	0	McDonald	the McDonald
+McDonald	mcdonald	+DT	0	McDonald	the McDonald
+McDonald	mcdonald	+INDT	0	McDonald
+McDonald	mcdonald	NN|NN:.*\+INDT	1	(McDonald)
+McDonald	mcdonald	NN\+DT	1	(McDonald)
+McDonald	mcdonald	NNS?\+INDT	1	(McDonald)
+αβ	αβ	+DT	0	an αβ	the αβ
+αβ	αβ	+INDT	0	an αβ
+αβ	αβ	NN|NN:.*\+INDT	1	(αβ)
+über	über	+DT	0	a über	the über
+über	über	NNS?\+INDT	1	(über)
+über	über	+INDT	0	a über
+İstanbul	İstanbul	+DT	0	a istanbul	the istanbul
+İstanbul	İstanbul	NN\+DT	1	(İstanbul)
+İstanbul	i̇stanbul	+DT	0	a istanbul	the istanbul
+İstanbul	i̇stanbul	+INDT	0	a istanbul
+İstanbul	i̇stanbul	NN|NN:.*\+INDT	1	(İstanbul)
+İstanbul	i̇stanbul	NN\+DT	1	(İstanbul)
+İstanbul	i̇stanbul	NNS?\+INDT	1	(İstanbul)
+x-ray	x-ray	+DT	0	an x-ray	the x-ray
+x-ray	x-ray	NN|NN:.*\+INDT	1	an x-ray
+x-ray	x-ray	+INDT	0	an x-ray
+e.g.	e.g.	+DT	0	an e.g.	the e.g.
+e.g.	e.g.	NNS?\+INDT	1	(e.g.)
+e.g.	e.g.	+INDT	0	an e.g.
+$100	$100	+DT	0	$100	the $100
+$100	$100	NNS?\+INDT	1	($100)
+$100	$100	+INDT	0	$100
+(hour)	(hour)	+DT	0	an (hour)	the (hour)
+(hour)	(hour)	NNS?\+INDT	1	((hour))
+(hour)	(hour)	+INDT	0	an (hour)
+“apple”	“apple”	+DT	0	an “apple”	the “apple”
+“apple”	“apple”	NN\+DT	1	(“apple”)
+“apple”	“apple”	+INDT	0	an “apple”
+‘hour’	‘hour’	+DT	0	an ‘hour’	the ‘hour’
+‘hour’	‘hour’	+INDT	0	an ‘hour’
+‘hour’	‘hour’	NN|NN:.*\+INDT	1	(‘hour’)
+_egg	_egg	+DT	0	an _egg	the _egg
+_egg	_egg	NNS?\+INDT	1	(_egg)
+_egg	_egg	+INDT	0	an _egg
+be	be	VBZ\+INDT	1	a 's	a is
+have	have	VBZ\+DT	1	the has
+will	will	VB.*\+INDT	1	a will	a willed	a willing	a wills
+will	will	MD\+INDT	1	a 'd	a 'll	a will	a would	a wouldst
