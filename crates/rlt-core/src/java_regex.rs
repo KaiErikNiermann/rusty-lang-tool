@@ -59,6 +59,45 @@ pub fn translate(src: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// A boundary of ASCII words, in `regex`'s syntax.
+pub const ASCII_BOUNDARY: &str = r"(?-u:\b)";
+
+/// `translated` (see [`translate`]) with the character classes Java 21 has by default: `\s`, `\d`,
+/// `\w` and their opposites are sets of ASCII characters, and `\b` is a boundary of ASCII words. In
+/// `regex` all of them are Unicode's, so `\s` would match a no-break space. `(?U)`
+/// (`UNICODE_CHARACTER_CLASS`) asks Java for Unicode's; it is understood among the flags a pattern
+/// starts with, and taken out, since in `regex` it would swap greediness.
+#[must_use]
+pub fn java_classes(translated: &str) -> Cow<'_, str> {
+    if let Some((flags, rest)) = translated.split_once("(?U)") {
+        if flags.is_empty() || flags.starts_with("(?") && flags.find(')') == Some(flags.len() - 1) {
+            return Cow::Owned(format!("{flags}{rest}"));
+        }
+    }
+    let mut out = String::with_capacity(translated.len());
+    let mut chars = translated.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('s') => out.push_str(r"[\t-\r ]"),
+            Some('S') => out.push_str(r"[^\t-\r ]"),
+            Some('d') => out.push_str("[0-9]"),
+            Some('D') => out.push_str("[^0-9]"),
+            Some('w') => out.push_str("[0-9A-Za-z_]"),
+            Some('W') => out.push_str("[^0-9A-Za-z_]"),
+            Some('b') => out.push_str(ASCII_BOUNDARY),
+            other => {
+                out.push('\\');
+                out.extend(other);
+            }
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// `rep`, a Java `Matcher.replaceAll` replacement for a pattern with `groups` capture groups, in the
 /// `regex` crate's replacement syntax.
 ///
@@ -123,7 +162,7 @@ fn utf16_escape(s: &[char]) -> Option<(u32, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::translate;
+    use super::{java_classes, translate};
 
     #[test]
     fn escaped_literals_lose_their_backslash() {
@@ -136,6 +175,24 @@ mod tests {
     fn classes_and_assertions_are_kept() {
         assert_eq!(translate(r"\p{Lu}\d+\b\.\\"), r"\p{Lu}\d+\b\.\\");
         assert_eq!(translate("plain"), "plain");
+    }
+
+    #[test]
+    fn classes_are_ascii_unless_the_pattern_asks_for_unicode() {
+        let matches = |p: &str, text: &str| {
+            let re = regex::Regex::new(&java_classes(&translate(p))).expect("compiles");
+            re.is_match(text)
+        };
+        for p in [r"\s", r"[a\s]", r"\bж", r"\w"] {
+            assert!(!matches(p, "\u{a0}ж"), "{p}");
+            assert!(matches(&format!("(?U){p}"), "\u{a0}ж"), "{p}");
+            assert!(matches(&format!("(?iu)(?U){p}"), "\u{a0}Ж"), "{p}");
+        }
+        assert!(
+            matches(r"\\s", r"\s"),
+            "an escaped backslash is not a class"
+        );
+        assert!(matches(r"\bco\.[\d\S]", "é co.4"));
     }
 
     #[test]

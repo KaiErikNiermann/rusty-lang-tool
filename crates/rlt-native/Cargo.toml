@@ -1,6 +1,6 @@
 [package]
 name = "rlt-native"
-description = "Native analysis engine: LanguageTool sentence segmentation (srx) + word tokenization + FST POS tagging + disambiguation, behind rlt_core::Engine. Replaces the vendored nlprule."
+description = "Native analysis engine: LanguageTool sentence segmentation + word tokenization + FST POS tagging + disambiguation, behind rlt_core::Engine. Replaces the vendored nlprule."
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -22,10 +22,7 @@ rlt-chunk.workspace = true
 rlt-spell.workspace = true
 # `Regex` is part of the `rlt_core::Synthesizer` interface.
 regex.workspace = true
-regex-syntax.workspace = true
-# LanguageTool sentence segmentation from segment.srx (pure Rust, wasm-ok).
-srx.workspace = true
-# Cuts segment.srx to one language's rule sets before `srx` compiles them (see srx_subset.rs).
+# Reads segment.srx, LanguageTool's sentence segmentation rules (see srx.rs).
 quick-xml.workspace = true
 # The POS tagger FSA (inflected -> lemma+tags); also backs is_known.
 fst.workspace = true

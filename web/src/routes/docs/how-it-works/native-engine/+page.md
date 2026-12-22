@@ -14,7 +14,7 @@ All in <Src path="crates/rlt-native/src/lib.rs" item="NativeEngine::analyze" />,
 <Steps label="How the engine analyses a sentence">
 <Step title="Split into sentences" tag="segment.srx">
 
-LanguageTool's SRX rules decide where sentences end, as its <LtSrc path="languagetool-core/src/main/java/org/languagetool/tokenizers/SRXSentenceTokenizer.java" tag="v6.8">SRXSentenceTokenizer</LtSrc> does. Only the language's own rule sets are kept in memory. <Src path="crates/rlt-native/src/lib.rs" item="Segmenter" />
+LanguageTool's SRX rules decide where sentences end, as its <LtSrc path="languagetool-core/src/main/java/org/languagetool/tokenizers/SRXSentenceTokenizer.java" tag="v6.8">SRXSentenceTokenizer</LtSrc> does: a position where a break rule matches ends a sentence unless a no-break rule listed before it matches there too. Only the language's own rule sets are kept in memory. <Src path="crates/rlt-native/src/srx.rs" item="Segmenter" />
 
 </Step>
 <Step title="Open the sentence" tag="SENT_START">

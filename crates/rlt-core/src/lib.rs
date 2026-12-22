@@ -22,7 +22,7 @@ mod disambig;
 mod disambig_filter;
 mod find_suggestions;
 mod insert_comma;
-mod java_regex;
+pub mod java_regex;
 mod lexicon;
 mod lookaround;
 mod matcher;

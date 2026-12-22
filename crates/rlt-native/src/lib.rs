@@ -11,11 +11,13 @@ mod article;
 mod en_tokenize;
 mod german;
 mod lt_tokenize;
-mod srx_subset;
+mod srx;
 mod synth;
 mod tagger;
 mod words;
+
 pub use german::CompoundSplitter;
+pub use srx::Segmenter;
 pub use words::NativeLexicon;
 
 pub use synth::{
@@ -342,36 +344,6 @@ pub fn pos_dictionary(
 ) -> Result<rlt_morfologik::Dictionary, NativeError> {
     let meta = rlt_morfologik::parse_info(info).map_err(|e| NativeError::PosDict(e.to_string()))?;
     rlt_morfologik::Dictionary::new(dict, meta).map_err(|e| NativeError::PosDict(e.to_string()))
-}
-
-/// Sentence segmenter driven by LanguageTool's `segment.srx` (via the `srx` crate), specialized to
-/// one language's rules.
-pub struct Segmenter {
-    rules: srx::Rules,
-}
-
-impl Segmenter {
-    /// Build from the contents of `segment.srx`, selecting the rules for `lang` (e.g. `"en"`).
-    ///
-    /// Only the rule sets `lang` selects are compiled (see `srx_subset`).
-    ///
-    /// # Errors
-    /// Returns [`NativeError::Srx`] if the SRX XML does not parse.
-    pub fn from_srx(srx_xml: &str, lang: &str) -> Result<Self, NativeError> {
-        let srx: srx::SRX =
-            srx_subset::non_capturing_beforebreaks(&srx_subset::subset(srx_xml, lang)?)
-                .parse()
-                .map_err(|e| NativeError::Srx(format!("{e:?}")))?;
-        Ok(Self {
-            rules: srx.language_rules(lang),
-        })
-    }
-
-    /// Byte ranges of the sentences in `text`.
-    #[must_use]
-    pub fn sentence_ranges(&self, text: &str) -> Vec<Range<usize>> {
-        self.rules.split_ranges(text)
-    }
 }
 
 /// The language's rule for compounds written apart (LT's `DE_COMPOUNDS`, `EN_COMPOUNDS`) over its
