@@ -759,4 +759,48 @@ mod tests {
         assert_eq!(run(Some(&["I-NP-singular"])), "JJ");
         assert_eq!(run(Some(&["B-VP"])), "VBG");
     }
+
+    /// A region whose last element is left out does not end, so the next one starts on its values:
+    /// a feature only the second has counts as having none, and nothing goes past their end.
+    #[test]
+    fn a_region_left_open_meets_one_with_more_features() {
+        let feature = |tag: &str| UnifyFeature {
+            name: tag.to_owned(),
+            values: vec![(
+                tag.to_owned(),
+                TokenPat {
+                    postag: Some(tag.to_owned()),
+                    ..TokenPat::default()
+                },
+            )],
+        };
+        let start = |features| Construct::UnifyStart {
+            features,
+            negate: false,
+        };
+        let optional = Construct::Token(TokenPat {
+            min: Some(0),
+            ..match lit("absent") {
+                Construct::Token(t) => t,
+                _ => unreachable!("a literal is a token"),
+            }
+        });
+        let pattern = vec![
+            start(vec![feature("A")]),
+            lit("a"),
+            optional,
+            Construct::UnifyEnd,
+            start(vec![feature("A"), feature("B")]),
+            lit("b"),
+            lit("c"),
+            Construct::UnifyEnd,
+        ];
+        let words = || {
+            ["a", "b", "c"]
+                .map(|w| token(w, &["A", "B"], &[w]))
+                .to_vec()
+        };
+        let out = apply(&[rule(pattern, TagAction::Unify)], words());
+        assert_eq!(out, sentence(words()));
+    }
 }

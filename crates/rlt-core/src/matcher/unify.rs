@@ -248,7 +248,8 @@ impl<'t> Unifier<'t> {
         for &first in &self.first_values {
             let mut all = true;
             for (f, own) in own.iter().enumerate() {
-                let shared = self.values[first].of[f].unwrap_or(0) & own;
+                let value = self.values[first].of.get(f).copied().flatten();
+                let shared = value.unwrap_or(0) & own;
                 if shared == 0 {
                     all = false;
                 } else {
