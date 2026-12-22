@@ -90,3 +90,5 @@ All in <Src path="crates/rlt-ir/src/lib.rs" />.
 ## Disambiguation rules
 
 `disambiguation.xml` goes the same way into `disambig.rkyv`, through a hand-written reader since the file has no schema (<Src path="crates/rlt-convert/src/disambig.rs" item="lower_disambiguation" />). Languages for which LanguageTool also runs `disambiguation-global.xml` get its rules after their own. A rule it cannot express is kept but marked unsupported, and the engine skips it; as of LanguageTool 6.8 none of the seven languages has one (<Src path="crates/rlt-convert/src/disambig.rs" item="lower_action" />).
+
+The artifact also holds the phrase lists LanguageTool marks before these rules run (`multiwords.txt`, `spelling_global.txt` and, for German, two lists of names), each as an automaton from phrase to tag (<Src path="crates/rlt-convert/src/multiword.rs" item="multiword_list" />). A listed phrase found in a sentence gives its words the phrase's tag, exempts them from the spelling check, or both (<Src path="crates/rlt-core/src/matcher/multiword.rs" item="Multiwords" />). Which lists a language has, and what each does, is in its `LangConfig`.

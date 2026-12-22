@@ -26,6 +26,12 @@
       "feeds": "grammar.rkyv",
       "optional": false
     },
+    "multiwords.txt": {
+      "sha256": "b802c6c9cb5a251348f0b392e4167c5e12543a44b04f3ce616e4253bc8af4e06",
+      "bytes": 5289,
+      "feeds": "disambig.rkyv",
+      "optional": false
+    },
     "pos.dict": {
       "sha256": "387f9fcf652a574c9d361397c30aa87ef6f7397a76d3d51cd04c94e8dcbc4015",
       "bytes": 2322253,

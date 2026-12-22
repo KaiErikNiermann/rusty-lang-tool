@@ -9,6 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+# The index of LT's phrase lists.
+fst.workspace = true
 rlt-ir.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -17,6 +17,9 @@ name = "rlt-convert"
 path = "src/main.rs"
 
 [dependencies]
+# LT's `StringTools`, for the case variants of its phrase lists.
+rlt-core.workspace = true
+fst.workspace = true
 rlt-ir.workspace = true
 # For the LT-checkout / artifact path macros backing the `DEFAULT_*` consts below.
 rlt-lang.workspace = true

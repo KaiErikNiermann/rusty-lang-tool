@@ -127,7 +127,7 @@ fn disambig_seeds(
         return Ok(());
     };
     // Stale artifacts from an older format are skipped rather than failing the whole run.
-    let Ok(rules) = rlt_ir::deserialize_disambig(&bytes) else {
+    let Ok(rlt_ir::Disambiguation { rules, .. }) = rlt_ir::deserialize_disambig(&bytes) else {
         eprintln!(
             "{}: disambig.rkyv does not deserialize, skipped (rebuild it)",
             cfg.code
@@ -135,8 +135,13 @@ fn disambig_seeds(
         return Ok(());
     };
     let sentences: Vec<&String> = examples.values().flatten().collect();
+    // The real lists are megabytes; one of a few words of the sentences reaches the same code.
+    let phrases = seed_phrases(&sentences)?;
     for (n, at) in starts(rules.len(), RULES_PER_SEED, SEEDS).enumerate() {
-        let slice = rules[at..at + RULES_PER_SEED.min(rules.len())].to_vec();
+        let slice = rlt_ir::Disambiguation {
+            multiwords: vec![phrases.clone()],
+            rules: rules[at..at + RULES_PER_SEED.min(rules.len())].to_vec(),
+        };
         let text = sentences
             .iter()
             .skip(n * 7 % sentences.len().max(1))
@@ -152,6 +157,25 @@ fn disambig_seeds(
         )?;
     }
     Ok(())
+}
+
+/// A phrase list with the first two words of some sentences.
+fn seed_phrases(sentences: &[&String]) -> Result<rlt_ir::MultiwordList> {
+    let file = rlt_lang::MultiwordFile {
+        name: "seed",
+        shared: false,
+        first_uppercase: true,
+        all_uppercase: true,
+        tag: rlt_lang::MultiwordTag::Every("NN"),
+    };
+    let starts = sentences.iter().take(20).filter_map(|s| {
+        let mut words = s.split_whitespace();
+        Some(format!("{} {}", words.next()?, words.next()?))
+    });
+    let text = starts
+        .filter(|s| !s.contains(['#', '\t']))
+        .collect::<Vec<_>>();
+    rlt_convert::multiword_list(&[(&file, text.join("\n"))], true, true)
 }
 
 /// Confusion models cut down to a few pairs and the counts that mention their words, with example

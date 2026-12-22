@@ -940,7 +940,11 @@ fn fetch_lt(version: &str) -> Result<()> {
 
     // Files of `languagetool-core`'s *resource* dir every language shares, which the sparse checkout
     // (rules only) excludes, so they are extracted straight from git.
-    for name in ["segment.srx", "disambiguation-global.xml"] {
+    for name in [
+        "segment.srx",
+        "disambiguation-global.xml",
+        "spelling_global.txt",
+    ] {
         let dest = format!("resources/{name}");
         if Path::new(&dest).exists() {
             continue;
@@ -1440,7 +1444,15 @@ fn build_disambig(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
         );
     }
     let out = cfg.disambig_path();
-    let report = rlt_convert::convert_disambiguation(Path::new(&src), global, Path::new(&out))?;
+    let list = |m: &rlt_lang::Multiwords| {
+        let files = m.files.iter();
+        let texts = files.map(|f| Ok((f, read_text(&cfg.multiword_path(f))?)));
+        let texts = texts.collect::<Result<Vec<_>>>()?;
+        rlt_convert::multiword_list(&texts, m.ignore_spelling, m.replace_tags)
+    };
+    let multiwords = cfg.multiwords.iter().map(list).collect::<Result<_>>()?;
+    let (src, out_path) = (Path::new(&src), Path::new(&out));
+    let report = rlt_convert::convert_disambiguation(src, global, multiwords, out_path)?;
     println!(
         "wrote {out}: {} rules ({} applicable, {} unsupported)",
         report.rules.len(),
@@ -1696,6 +1708,14 @@ fn manifest_inputs(
     if cfg.word_tagger == rlt_lang::WordTagger::German {
         let lists = german_word_lists(cfg);
         inputs.extend(lists.map(|(name, path)| (name, path, "tagger.rkyv", false)));
+    }
+    if let Some(global) = cfg.global_disambiguation_xml_path() {
+        let name = "disambiguation-global.xml";
+        inputs.push((name, global.to_owned(), "disambig.rkyv", false));
+    }
+    for file in cfg.multiwords.iter().flat_map(|m| m.files) {
+        let path = cfg.multiword_path(file);
+        inputs.push((file.name, path, "disambig.rkyv", false));
     }
     // The compound rule's lists, where the language has the rule ported.
     if let Some(rule) = &cfg.compound_rule {

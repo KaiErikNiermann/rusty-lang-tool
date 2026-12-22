@@ -35,6 +35,16 @@ pub fn is_mixed_case(s: &str) -> bool {
     !is_all_uppercase(s) && !is_capitalized_word(s) && is_not_all_lowercase(s)
 }
 
+/// `isCamelCase` (lines 735-737), of ASCII words: `iPad`, not `IPad` or `iP`.
+#[must_use]
+pub fn is_camel_case(s: &str) -> bool {
+    let rest = s.trim_start_matches(|c: char| c.is_ascii_lowercase());
+    rest.len() < s.len()
+        && rest.len() > 1
+        && rest.starts_with(|c: char| c.is_ascii_uppercase())
+        && rest.chars().all(|c| c.is_ascii_alphabetic())
+}
+
 /// `lowercaseFirstCharIfCapitalized` (lines 367-372): a capitalised word ([`is_capitalized_word`])
 /// starts in lower case; anything else stays.
 #[must_use]
@@ -169,6 +179,20 @@ mod tests {
         assert_eq!(uppercase_first_char("--"), "--");
         assert_eq!(uppercase_first_char(""), "");
     }
+    #[test]
+    fn camel_case_is_a_lower_case_start_with_a_capital_after_it() {
+        for (s, is) in [
+            ("iPad", true),
+            ("eBay", true),
+            ("iP", false),
+            ("IPad", false),
+            ("ipad", false),
+            ("iPad 2", false),
+        ] {
+            assert_eq!(is_camel_case(s), is, "{s}");
+        }
+    }
+
     #[test]
     fn lowercase_first_char_is_its_counterpart() {
         for (s, lower) in [

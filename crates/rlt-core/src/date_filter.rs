@@ -759,6 +759,10 @@ fn adjust_german_suggestion(sugg: &str) -> String {
 /// `MultitokenSpellerFilter`: see [`spelling_filters::multitoken`]. LT's `patternTokenPos` is the
 /// match's first token, counted from its sentence's start token.
 fn multitoken_speller(m: &Matched<'_>) -> Option<Verdict> {
+    // Lines 38-40.
+    if m.tokens[m.range.clone()].iter().all(|t| t.ignore_spelling) {
+        return Some(Verdict::Reject);
+    }
     let start = m.range.start;
     let sentence = (0..=start).rev().find(|&i| m.is_sentence_start(i))?;
     let texts: Vec<&str> = m.tokens[sentence..=start]
@@ -794,4 +798,35 @@ fn insert_comma(m: &Matched<'_>) -> Option<Verdict> {
         has(m.tokens.get(start), "VER:"),
         second,
     ))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Span;
+
+    #[test]
+    fn a_phrase_the_speller_ignores_is_no_multitoken_error() {
+        let verdict = |ignored: [bool; 2]| {
+            let mut tokens = vec![
+                Token::new("New", Span { start: 0, end: 3 }),
+                Token::new("Yorck", Span { start: 4, end: 9 }),
+            ];
+            for (token, ignored) in tokens.iter_mut().zip(ignored) {
+                token.ignore_spelling = ignored;
+            }
+            multitoken_speller(&Matched {
+                tokens: &tokens,
+                lasts: vec![Some(0), Some(1)],
+                today: None,
+                lexicon: None,
+                range: 0..2,
+                marker_start: 0,
+                underlined: "New Yorck",
+            })
+        };
+        assert!(matches!(verdict([true, true]), Some(Verdict::Reject)));
+        // One word is not enough; then the filter asks the speller, which is missing here.
+        assert!(verdict([true, false]).is_none());
+    }
 }

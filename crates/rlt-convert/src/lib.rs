@@ -16,6 +16,8 @@
 #![forbid(unsafe_code)]
 
 mod disambig;
+mod multiword;
+pub use multiword::multiword_list;
 mod lt_schema;
 
 pub use disambig::{

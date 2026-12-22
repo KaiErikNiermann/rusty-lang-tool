@@ -8,7 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (Some(path), Some(id)) = (args.next(), args.next()) else {
         return Err("usage: dump_disambig_rule ARTIFACT RULE_ID".into());
     };
-    let rules = rlt_ir::deserialize_disambig(&std::fs::read(path)?)?;
+    let rules = rlt_ir::deserialize_disambig(&std::fs::read(path)?)?.rules;
     for rule in rules.iter().filter(|r| r.id == id) {
         println!("{rule:#?}");
     }

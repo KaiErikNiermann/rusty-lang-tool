@@ -27,6 +27,7 @@ If the new language needs none of these, it is pure data. If it needs a NEW one,
 3. **Author the `LangConfig`.** Add a `static XX` const + a `config()` arm in `crates/rlt-lang/src/lib.rs`. Fields from inspect:
    - `pos_dict`: `PosDict::Repo { dict_file, info_file }` if the dict ships in the repo (ru/ar), else `PosDict::Maven {…}` (en/de — verify the artifact/version).
    - `global_disambiguation`: whether LT's disambiguator for the language is built with `useGlobalDisambiguation` (the `XmlRuleDisambiguator` constructor call in its Java class). `lt_chunker`: whether its `Language` class creates a chunker.
+   - `multiwords`: the `MultiWordChunker.getInstance(file, allowFirstCapitalized, allowAllUppercase, allowTitlecase[, defaultTag])` calls of that disambiguator class, in the order they run, with `setIgnoreSpelling` and `setRemovePreviousTags`. `allowTitlecase` is not supported: no list of the current languages sets it.
    - `sources`: usually all false (`confusion:true` only if inspect shows ≥1 confusion pair).
    - `spell.alphabet`: the inspect-derived base letters (no combining marks).
    - `normalization`: `StripCombiningMarks` iff inspect reports an unvocalized dict for a mark-using script, else `None`.

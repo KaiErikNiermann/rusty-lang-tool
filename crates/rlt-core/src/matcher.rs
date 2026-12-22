@@ -36,6 +36,7 @@ use crate::{
 
 pub mod compound_rule;
 mod disambiguator;
+mod multiword;
 mod scan;
 mod unify;
 

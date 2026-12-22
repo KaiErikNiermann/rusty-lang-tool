@@ -95,11 +95,9 @@ pub(crate) fn number_in_word(lexicon: &dyn Lexicon, word: &str) -> Option<Vec<St
     Some(suggestions)
 }
 
-/// `MultitokenSpellerFilter.acceptRuleMatch` (lines 36-96): the multi-word speller's suggestions
+/// `MultitokenSpellerFilter.acceptRuleMatch` (lines 41-96): the multi-word speller's suggestions
 /// for the underlined text, upper-cased when it is, or capitalised when the match starts the
 /// sentence's words; empty when the match should be dropped.
-///
-/// `isIgnoredBySpeller` (line 38) is not modelled: no token here is ignored by the speller.
 pub(crate) fn multitoken(
     lexicon: &dyn Lexicon,
     underlined: &str,

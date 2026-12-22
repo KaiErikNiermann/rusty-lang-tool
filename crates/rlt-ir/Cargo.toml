@@ -9,6 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+# Loading the fst indexes some artifacts hold (`verified_fst`).
+fst.workspace = true
 rkyv.workspace = true
 serde.workspace = true
 thiserror.workspace = true

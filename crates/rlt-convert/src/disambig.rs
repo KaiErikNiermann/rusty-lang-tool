@@ -78,25 +78,32 @@ fn lower_xml(xml: &str) -> Result<Vec<DisambigRule>, quick_xml::DeError> {
                     .extend(values);
             }
             XItem::Rulegroup(group) => {
-                for rule in &group.rule {
-                    let shared = &group.antipattern;
-                    rules.push(lower_rule(rule, group.id.as_deref(), shared, &unification));
+                let shared = &group.antipattern;
+                for (i, rule) in group.rule.iter().enumerate() {
+                    let id = group.id.as_deref();
+                    // The group's antipatterns come before its first rule.
+                    let before = rule.antipattern.last().or(shared.last().filter(|_| i == 0));
+                    rules.push(lower_rule(rule, id, shared, before, &unification));
                 }
             }
-            XItem::Rule(rule) => rules.push(lower_rule(rule, None, &[], &unification)),
+            XItem::Rule(rule) => {
+                let before = rule.antipattern.last();
+                rules.push(lower_rule(rule, None, &[], before, &unification));
+            }
         }
     }
     Ok(rules)
 }
 
 /// Lower `disambiguation.xml`, then `global` (`disambiguation-global.xml`) if given, and serialize
-/// the rules to an rkyv artifact at `out`.
+/// the rules with the phrase lists `multiwords` to an rkyv artifact at `out`.
 ///
 /// # Errors
 /// Returns an error if the XML can't be parsed or the artifact can't be written.
 pub fn convert_disambiguation(
     disambig_path: &std::path::Path,
     global: Option<&std::path::Path>,
+    multiwords: Vec<rlt_ir::MultiwordList>,
     out: &std::path::Path,
 ) -> Result<DisambigReport> {
     let mut rules = lower_disambiguation(disambig_path)?.rules;
@@ -104,7 +111,11 @@ pub fn convert_disambiguation(
         rules.extend(lower_disambiguation(global)?.rules);
     }
     let report = DisambigReport::new(rules);
-    let bytes = rlt_ir::serialize_disambig(&report.rules)
+    let disambiguation = rlt_ir::Disambiguation {
+        multiwords,
+        rules: report.rules.clone(),
+    };
+    let bytes = rlt_ir::serialize_disambig(&disambiguation)
         .map_err(|e| anyhow!("serializing disambiguation rules: {e}"))?;
     std::fs::write(out, &bytes).with_context(|| format!("writing {}", out.display()))?;
     Ok(report)

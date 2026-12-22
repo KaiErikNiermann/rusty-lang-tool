@@ -70,18 +70,9 @@ pub struct Tagger {
     pub(crate) german: Option<German>,
 }
 
-/// `bytes` as an fst that can be searched without panicking.
-///
-/// `Fst::new` checks only the header and footer; fst decodes nodes on lookup and panics on a
-/// malformed one (an integer underflow in `Node::new` found by the `tagger_load` fuzz target). Its
-/// CRC32 rejects any corrupted fst; about 0.1 ms on the 1 MB English fst (2026-11-23). A crafted fst
-/// with a matching checksum can still panic fst on lookup: the manifest's SHA-256 of every artifact
-/// is what keeps those out.
+/// [`rlt_ir::verified_fst`] with this module's error.
 pub(crate) fn verified(bytes: Vec<u8>) -> Result<Fst<Vec<u8>>, TaggerError> {
-    let fst = Fst::new(bytes).map_err(|e| TaggerError::Fst(e.to_string()))?;
-    fst.verify()
-        .map_err(|e| TaggerError::Fst(format!("checksum: {e}")))?;
-    Ok(fst)
+    rlt_ir::verified_fst(bytes).map_err(|e| TaggerError::Fst(e.to_string()))
 }
 
 impl Tagger {

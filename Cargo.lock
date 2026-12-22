@@ -2017,9 +2017,11 @@ name = "rlt-convert"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "fst",
  "quick-xml",
  "regex",
  "rkyv",
+ "rlt-core",
  "rlt-ir",
  "rlt-lang",
  "rlt-morfologik",
@@ -2035,6 +2037,7 @@ version = "0.0.0"
 dependencies = [
  "arbitrary",
  "fancy-regex 0.21.0",
+ "fst",
  "regex",
  "rkyv",
  "rlt-ir",
@@ -2059,6 +2062,7 @@ name = "rlt-ir"
 version = "0.0.0"
 dependencies = [
  "arbitrary",
+ "fst",
  "rkyv",
  "serde",
  "thiserror 2.0.21",

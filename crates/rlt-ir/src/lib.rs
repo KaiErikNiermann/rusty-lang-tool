@@ -183,6 +183,7 @@ struct GrammarArtifact {
 struct DisambigArtifact {
     rules: Vec<DisambigRule>,
     chunks: ChunkTable,
+    multiwords: Vec<MultiwordList>,
 }
 
 /// The chunk constraints of an artifact's tokens.
@@ -988,29 +989,100 @@ impl TagAction {
     }
 }
 
-/// Serialize disambiguation rules as the artifact [`deserialize_disambig`] reads, with their tokens'
+/// What the disambiguation artifact holds: the phrase lists LT marks first, and its rules.
+#[derive(Debug, Clone, Default)]
+pub struct Disambiguation {
+    /// The lists, in the order LT runs them.
+    pub multiwords: Vec<MultiwordList>,
+    /// The rules, in the order LT runs them.
+    pub rules: Vec<DisambigRule>,
+}
+
+/// The phrases of LT's `MultiWordChunker`, with what it does to them.
+#[derive(Debug, Clone, Default, Archive, Serialize, Deserialize)]
+pub struct MultiwordList {
+    /// An `fst::Map` from each phrase to its [`pack`](Self::pack)ed lemma and tag.
+    pub index: Vec<u8>,
+    /// The distinct tags.
+    pub tags: Vec<String>,
+    /// The lemmas of phrases that are a variant of a listed one ("AS SOON AS").
+    pub lemmas: Vec<String>,
+    /// The spelling check passes over the phrases.
+    pub ignore_spelling: bool,
+    /// The tag replaces the readings of the phrase's tokens; otherwise the first and the last get one
+    /// more, `<TAG>` and `</TAG>`.
+    pub replace_tags: bool,
+}
+
+impl MultiwordList {
+    /// The index's value for a phrase: the places of its lemma, if it is not the phrase itself, and
+    /// of its tag, if it has one. `None` if a place is too large.
+    #[must_use]
+    pub fn pack(lemma: Option<usize>, tag: Option<usize>) -> Option<u64> {
+        let number = |place: Option<usize>| match place {
+            Some(place) => u32::try_from(place).ok()?.checked_add(1),
+            None => Some(0),
+        };
+        Some(u64::from(number(lemma)?) << 32 | u64::from(number(tag)?))
+    }
+
+    /// The places [`pack`](Self::pack) was given.
+    #[must_use]
+    pub fn unpack(value: u64) -> (Option<usize>, Option<usize>) {
+        let place = |number: u64| usize::try_from(number).ok()?.checked_sub(1);
+        (place(value >> 32), place(value & u64::from(u32::MAX)))
+    }
+}
+
+/// `bytes` as an fst that can be searched without panicking.
+///
+/// `Fst::new` checks only the header and footer; fst decodes nodes on lookup and panics on a
+/// malformed one (an integer underflow in `Node::new` found by the `tagger_load` fuzz target). Its
+/// CRC32 rejects any corrupted fst; about 0.1 ms on the 1 MB English fst (2026-11-23). A crafted fst
+/// with a matching checksum can still panic fst on lookup: the manifest's SHA-256 of every artifact
+/// is what keeps those out.
+///
+/// # Errors
+/// Returns fst's error if the bytes are malformed or fail the checksum.
+pub fn verified_fst(bytes: Vec<u8>) -> Result<fst::raw::Fst<Vec<u8>>, fst::Error> {
+    let fst = fst::raw::Fst::new(bytes)?;
+    fst.verify()?;
+    Ok(fst)
+}
+
+/// Serialize a disambiguation as the artifact [`deserialize_disambig`] reads, with their tokens'
 /// chunk constraints in a side table (see [`TokenPat::chunk`]).
 ///
 /// # Errors
 /// Returns an error if rkyv fails, or there are more than `u32::MAX` rules or tokens in a rule.
 pub fn serialize_disambig(
-    rules: &[DisambigRule],
+    disambiguation: &Disambiguation,
 ) -> Result<rkyv::util::AlignedVec, rkyv::rancor::Error> {
-    let mut rules = rules.to_vec();
+    let Disambiguation {
+        multiwords,
+        mut rules,
+    } = disambiguation.clone();
     let chunks = take_chunks(&mut rules)?;
-    rkyv::to_bytes::<rkyv::rancor::Error>(&DisambigArtifact { rules, chunks })
+    rkyv::to_bytes::<rkyv::rancor::Error>(&DisambigArtifact {
+        rules,
+        chunks,
+        multiwords,
+    })
 }
 
-/// Deserialize the rules of a disambiguation artifact [`serialize_disambig`] wrote.
+/// Deserialize a disambiguation artifact [`serialize_disambig`] wrote.
 ///
 /// # Errors
 /// Returns an error if `bytes` is not a valid disambiguation artifact, or a chunk constraint names a
 /// rule or token that does not exist.
-pub fn deserialize_disambig(bytes: &[u8]) -> Result<Vec<DisambigRule>, rkyv::rancor::Error> {
-    let DisambigArtifact { mut rules, chunks } =
-        rkyv::from_bytes::<DisambigArtifact, rkyv::rancor::Error>(&align_bytes(bytes))?;
+pub fn deserialize_disambig(bytes: &[u8]) -> Result<Disambiguation, rkyv::rancor::Error> {
+    let DisambigArtifact {
+        mut rules,
+        chunks,
+        multiwords,
+    } = rkyv::from_bytes::<DisambigArtifact, rkyv::rancor::Error>(&align_bytes(bytes))?;
     restore_chunks(&mut rules, chunks)?;
-    Ok(rules)
+    Ok(Disambiguation { multiwords, rules })
 }
 
 #[cfg(test)]
@@ -1113,6 +1185,19 @@ mod tests {
     }
 
     #[test]
+    fn phrase_values_hold_both_places() {
+        for (lemma, tag) in [
+            (None, None),
+            (None, Some(0)),
+            (Some(0), Some(7)),
+            (Some(90_000), Some(65_536)),
+        ] {
+            let value = MultiwordList::pack(lemma, tag).expect("fits");
+            assert_eq!(MultiwordList::unpack(value), (lemma, tag));
+        }
+    }
+
+    #[test]
     fn disambiguation_chunk_constraints_round_trip_through_the_side_table() {
         let tok = |tag: Option<&str>| TokenPat {
             chunk: tag.map(|tag| {
@@ -1132,9 +1217,14 @@ mod tests {
             antipatterns: vec![vec![Construct::Token(tok(Some("B-VP")))]],
             action: TagAction::Unsupported,
         }];
-        let mut back =
-            deserialize_disambig(&serialize_disambig(&rules).expect("serialize")).expect("load");
-        let tags: Vec<Option<String>> = back[0]
+        let disambiguation = Disambiguation {
+            multiwords: vec![MultiwordList::default()],
+            rules,
+        };
+        let bytes = serialize_disambig(&disambiguation).expect("serialize");
+        let mut back = deserialize_disambig(&bytes).expect("load");
+        assert_eq!(back.multiwords.len(), 1);
+        let tags: Vec<Option<String>> = back.rules[0]
             .tokens_mut()
             .map(|t| t.chunk.as_ref().map(|c| c.tag.clone()))
             .collect();

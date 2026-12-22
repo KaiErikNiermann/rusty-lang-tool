@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use rlt_ir::{Construct, DisambigRule, NewReading, TagAction};
 
+use super::multiword::Multiwords;
 use super::scan::{Memo, Pattern, Scratch, Sentence, Target};
 use super::{TextWords, compile_pattern, last_tokens, marker_token_range, uses_chunks};
 use crate::disambig_filter::{DisambigFilter, FilterLexicons};
@@ -18,6 +19,8 @@ use crate::{Lexicon, PARA_END, Reading, SENT_END, Token};
 /// Runs LanguageTool's `disambiguation.xml` rules over a tagged token sequence, narrowing or fixing
 /// the readings the tagger gave before the L2 grammar matcher keys on them.
 pub struct Disambiguator {
+    /// The phrase lists marked before the rules run.
+    multiwords: Vec<Multiwords>,
     rules: Vec<CompiledDisambig>,
     /// The taggers the rules' filters tag single words with.
     lexicons: FilterLexicons,
@@ -163,6 +166,7 @@ impl Disambiguator {
     #[must_use]
     pub fn new(rules: &[DisambigRule]) -> Self {
         Self {
+            multiwords: Vec::new(),
             rules: crate::regex_cache::scoped(|| rules.iter().filter_map(compile).collect()),
             lexicons: FilterLexicons::default(),
         }
@@ -191,9 +195,16 @@ impl Disambiguator {
     /// Compile from the rkyv artifact produced by the converter.
     ///
     /// # Errors
-    /// Returns an error if `bytes` is not a valid archived `Vec<DisambigRule>`.
+    /// Returns an error if `bytes` is not a valid disambiguation artifact.
     pub fn from_rkyv_bytes(bytes: &[u8]) -> Result<Self, rkyv::rancor::Error> {
-        Ok(Self::new(&rlt_ir::deserialize_disambig(bytes)?))
+        use rkyv::rancor::{Error, Source};
+        let rlt_ir::Disambiguation { multiwords, rules } = rlt_ir::deserialize_disambig(bytes)?;
+        let lists = multiwords.into_iter().map(Multiwords::new);
+        let multiwords = lists.collect::<Result<_, _>>().map_err(Error::new)?;
+        Ok(Self {
+            multiwords,
+            ..Self::new(&rules)
+        })
     }
 
     /// Number of compiled (applicable) rules.
@@ -202,9 +213,12 @@ impl Disambiguator {
         self.rules.len()
     }
 
-    /// Apply every rule in order to one sentence. Rules run one after another, so a later rule sees
-    /// earlier rules' edits, as in LT.
+    /// Mark the phrases of the lists, then apply every rule in order to one sentence. Rules run one
+    /// after another, so a later rule sees earlier rules' edits, as in LT.
     pub fn disambiguate(&self, tokens: &mut [Token]) {
+        for list in &self.multiwords {
+            list.apply(tokens);
+        }
         let words = TextWords::new(tokens);
         let chunked = tokens.first().is_some_and(|t| t.chunks.is_some());
         let mut scratch = Scratch::default();

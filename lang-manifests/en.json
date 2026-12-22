@@ -32,6 +32,12 @@
       "feeds": "synth.rkyv",
       "optional": false
     },
+    "disambiguation-global.xml": {
+      "sha256": "95be46356c392de7bcefcf87cc169e331507d2895a080ee009ea6388988cda03",
+      "bytes": 45073,
+      "feeds": "disambig.rkyv",
+      "optional": false
+    },
     "disambiguation.xml": {
       "sha256": "79dc93188b002f0d017ba5831758b290f7925b618b58ece37371b3892ee81f61",
       "bytes": 839764,
@@ -42,6 +48,12 @@
       "sha256": "25706320a5e186582ef62d53e6676f023602d71a14d38e73ed7632a8ccdf4d78",
       "bytes": 8265780,
       "feeds": "grammar.rkyv",
+      "optional": false
+    },
+    "multiwords.txt": {
+      "sha256": "969a01138b389c71500606bed85f2330426a4bb8ae30c31215afc124bce6bd17",
+      "bytes": 154039,
+      "feeds": "disambig.rkyv",
       "optional": false
     },
     "pos.dict": {
@@ -61,6 +73,12 @@
       "bytes": 903,
       "feeds": "tagger.rkyv",
       "optional": true
+    },
+    "spelling_global.txt": {
+      "sha256": "5d60620185f07c751eff8dfcee31ebc7071fbb945fdb0d4502594de21ca4a4df",
+      "bytes": 454892,
+      "feeds": "disambig.rkyv",
+      "optional": false
     }
   }
 }

@@ -33,6 +33,8 @@ pub struct LangConfig {
     /// Whether LT gives this language's sentences the rules of its `disambiguation-global.xml` as well
     /// (`new XmlRuleDisambiguator(lang, true)`, v6.8).
     pub global_disambiguation: bool,
+    /// The phrase lists LT marks before those rules (its `MultiWordChunker`s), in order.
+    pub multiwords: &'static [Multiwords],
     /// Whether LT adds chunk tags outside the disambiguation rules (a chunker, or French's
     /// tokenizer). Without one a token has no chunk tags but those the rules add, so tests for others
     /// fail; with one we do not have, they are not made.
@@ -79,6 +81,62 @@ pub enum WordTokenizer {
         extra: &'static str,
     },
 }
+
+/// One `MultiWordChunker` of a language's LT disambiguator, or several that give no tags (v6.8,
+/// `EnglishHybridDisambiguator.java`, `GermanRuleDisambiguator.java` and so on).
+#[derive(Debug, Clone, Copy)]
+pub struct Multiwords {
+    /// The files of its phrases.
+    pub files: &'static [MultiwordFile],
+    /// `setIgnoreSpelling`: the spelling check passes over the phrases.
+    pub ignore_spelling: bool,
+    /// `setRemovePreviousTags`: the phrase's tag replaces its words' readings.
+    pub replace_tags: bool,
+}
+
+/// A file of phrases, one per line.
+#[derive(Debug, Clone, Copy)]
+pub struct MultiwordFile {
+    /// Its name in the language's resource directory.
+    pub name: &'static str,
+    /// It is in LT's core instead, for every language.
+    pub shared: bool,
+    /// `allowFirstCapitalized`: a phrase may start in upper case.
+    pub first_uppercase: bool,
+    /// `allowAllUppercase`: a phrase may be all upper case.
+    pub all_uppercase: bool,
+    /// Where a phrase's tag comes from.
+    pub tag: MultiwordTag,
+}
+
+/// The tag of a file's phrases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiwordTag {
+    /// Each line has one after its phrase.
+    Listed,
+    /// They all have this one.
+    Every(&'static str),
+    /// They have none (`tagForNotAddingTags`).
+    None,
+}
+
+/// `multiwords.txt`, whose phrases have tags.
+const TAGGED_PHRASES: MultiwordFile = MultiwordFile {
+    name: "multiwords.txt",
+    shared: false,
+    first_uppercase: true,
+    all_uppercase: true,
+    tag: MultiwordTag::Listed,
+};
+
+/// `spelling_global.txt`: names every language's spelling check accepts.
+const GLOBAL_NAMES: MultiwordFile = MultiwordFile {
+    name: "spelling_global.txt",
+    shared: true,
+    first_uppercase: false,
+    all_uppercase: true,
+    tag: MultiwordTag::None,
+};
 
 /// How a word's surface form is looked up in the POS dictionary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -569,6 +627,15 @@ impl LangConfig {
         self.global_disambiguation
             .then_some("resources/disambiguation-global.xml")
     }
+    /// Local path of a phrase file.
+    #[must_use]
+    pub fn multiword_path(&self, file: &MultiwordFile) -> String {
+        if file.shared {
+            format!("resources/{}", file.name)
+        } else {
+            format!("{}/{}", self.lt_resource_dir(), file.name)
+        }
+    }
     /// The `languagetool-language-modules/<lt_module>/…/org/languagetool` sparse-checkout path.
     #[must_use]
     pub fn lt_sparse_path(&self) -> String {
@@ -615,6 +682,21 @@ pub static EN: LangConfig = LangConfig {
         jar_info_path: "org/languagetool/resource/en/english.info",
     },
     global_disambiguation: true,
+    multiwords: &[
+        Multiwords {
+            files: &[MultiwordFile {
+                first_uppercase: true,
+                ..GLOBAL_NAMES
+            }],
+            ignore_spelling: true,
+            replace_tags: false,
+        },
+        Multiwords {
+            files: &[TAGGED_PHRASES],
+            ignore_spelling: true,
+            replace_tags: true,
+        },
+    ],
     lt_chunker: true,
     sources: Sources {
         uses_agid: true,
@@ -672,6 +754,23 @@ pub static DE: LangConfig = LangConfig {
         jar_info_path: "org/languagetool/resource/de/german.info",
     },
     global_disambiguation: true,
+    multiwords: &[Multiwords {
+        files: &[
+            MultiwordFile {
+                name: "multitoken-ignore.txt",
+                tag: MultiwordTag::None,
+                ..TAGGED_PHRASES
+            },
+            GLOBAL_NAMES,
+            MultiwordFile {
+                name: "multitoken-suggest.txt",
+                tag: MultiwordTag::None,
+                ..TAGGED_PHRASES
+            },
+        ],
+        ignore_spelling: true,
+        replace_tags: false,
+    }],
     lt_chunker: true,
     sources: Sources {
         uses_agid: false,
@@ -749,6 +848,15 @@ pub static RU: LangConfig = LangConfig {
         info_file: "russian.info",
     },
     global_disambiguation: false,
+    multiwords: &[Multiwords {
+        files: &[MultiwordFile {
+            first_uppercase: false,
+            all_uppercase: false,
+            ..TAGGED_PHRASES
+        }],
+        ignore_spelling: false,
+        replace_tags: false,
+    }],
     lt_chunker: true,
     sources: Sources {
         uses_agid: false,
@@ -781,6 +889,15 @@ pub static AR: LangConfig = LangConfig {
         info_file: "arabic.info",
     },
     global_disambiguation: false,
+    multiwords: &[Multiwords {
+        files: &[MultiwordFile {
+            first_uppercase: false,
+            all_uppercase: false,
+            ..TAGGED_PHRASES
+        }],
+        ignore_spelling: false,
+        replace_tags: false,
+    }],
     lt_chunker: false,
     sources: Sources {
         uses_agid: false,
@@ -817,6 +934,18 @@ pub static FR: LangConfig = LangConfig {
         jar_info_path: "org/languagetool/resource/fr/french.info",
     },
     global_disambiguation: true,
+    multiwords: &[
+        Multiwords {
+            files: &[GLOBAL_NAMES],
+            ignore_spelling: true,
+            replace_tags: false,
+        },
+        Multiwords {
+            files: &[TAGGED_PHRASES],
+            ignore_spelling: false,
+            replace_tags: true,
+        },
+    ],
     lt_chunker: true,
     sources: Sources {
         uses_agid: false,
@@ -856,6 +985,21 @@ pub static ES: LangConfig = LangConfig {
         jar_info_path: "org/languagetool/resource/es/es-ES.info",
     },
     global_disambiguation: true,
+    multiwords: &[
+        Multiwords {
+            files: &[MultiwordFile {
+                tag: MultiwordTag::Every("NPCN000"),
+                ..GLOBAL_NAMES
+            }],
+            ignore_spelling: false,
+            replace_tags: false,
+        },
+        Multiwords {
+            files: &[TAGGED_PHRASES],
+            ignore_spelling: false,
+            replace_tags: true,
+        },
+    ],
     lt_chunker: false,
     sources: Sources {
         uses_agid: false,
@@ -889,6 +1033,7 @@ pub static IT: LangConfig = LangConfig {
         info_file: "italian.info",
     },
     global_disambiguation: false,
+    multiwords: &[],
     lt_chunker: false,
     sources: Sources {
         uses_agid: false,
