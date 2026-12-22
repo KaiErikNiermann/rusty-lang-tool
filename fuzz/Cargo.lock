@@ -763,7 +763,6 @@ dependencies = [
  "rkyv",
  "rlt-ir",
  "serde",
- "thiserror",
  "time",
  "tracing",
  "unicode-properties",
