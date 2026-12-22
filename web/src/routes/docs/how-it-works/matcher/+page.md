@@ -30,7 +30,7 @@ Each sentence starts with the zero-width `SENT_START` token the engine adds, and
 </Step>
 <Step title="Skip rules that cannot match">
 
-A rule whose required words are not all in the sentence is not tried there, like LanguageTool's <LtSrc path="languagetool-core/src/main/java/org/languagetool/rules/patterns/PatternRule.java" tag="v6.8" lines="213-220">canBeIgnoredFor</LtSrc>. A rule with a word at a fixed place is tried only where that word stands. <Src path="crates/rlt-core/src/matcher/../matcher.rs" item="TextWords" />
+A rule whose required words are not all in the sentence is not tried there, like LanguageTool's <LtSrc path="languagetool-core/src/main/java/org/languagetool/rules/patterns/PatternRule.java" tag="v6.8" lines="213-220">canBeIgnoredFor</LtSrc>. A rule with a word at a fixed place is tried only where that word stands. <Src path="crates/rlt-core/src/matcher.rs" item="TextWords" />
 
 </Step>
 <Step title="Match at each position">
