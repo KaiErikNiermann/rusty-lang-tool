@@ -256,7 +256,7 @@ enum Task {
         #[arg(long, default_value = "fuzz/corpus")]
         out: std::path::PathBuf,
     },
-    /// Read-only: dump everything needed to author a `LangConfig` + structural tagset for a language
+    /// Read-only: dump everything needed to author a `LangConfig` for a language
     /// from the fetched LT checkout (FSA version, .info, dict tag stats, vocalized verdict, candidate
     /// tags, confusion-pair count). Works before the language has a config — pass `--code`/`--lt-module`.
     LangInspect {
@@ -938,26 +938,28 @@ fn fetch_lt(version: &str) -> Result<()> {
     run("git", &sparse)?;
     run("git", &["-C", repo, "checkout", version])?;
 
-    // Provision the shared multilingual segmenter. `segment.srx` lives in `languagetool-core`'s
-    // *resource* dir, which the sparse checkout (rules-only) excludes — so extract the blob straight
-    // from git into resources/segment.srx. (Previously this had to be copied by hand on a fresh clone.)
-    let srx_dest = "resources/segment.srx";
-    if !Path::new(srx_dest).exists() {
+    // Files of `languagetool-core`'s *resource* dir every language shares, which the sparse checkout
+    // (rules only) excludes, so they are extracted straight from git.
+    for name in ["segment.srx", "disambiguation-global.xml"] {
+        let dest = format!("resources/{name}");
+        if Path::new(&dest).exists() {
+            continue;
+        }
         let blob = format!(
-            "{version}:languagetool-core/src/main/resources/org/languagetool/resource/segment.srx"
+            "{version}:languagetool-core/src/main/resources/org/languagetool/resource/{name}"
         );
         let out = Command::new("git")
             .args(["-C", repo, "show", &blob])
             .output()
-            .context("extracting segment.srx from the LT checkout")?;
+            .with_context(|| format!("extracting {name} from the LT checkout"))?;
         if !out.status.success() {
             bail!(
                 "git show {blob} failed: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
         }
-        std::fs::write(srx_dest, &out.stdout).with_context(|| format!("writing {srx_dest}"))?;
-        println!("provisioned {srx_dest} ({} bytes)", out.stdout.len());
+        std::fs::write(&dest, &out.stdout).with_context(|| format!("writing {dest}"))?;
+        println!("provisioned {dest} ({} bytes)", out.stdout.len());
     }
 
     println!("fetched LT {version} resources into {}", repo_dir.display());
@@ -1392,8 +1394,15 @@ fn build_disambig(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     if !Path::new(&src).exists() {
         bail!("missing {src} — run `cargo xtask fetch-lt` first");
     }
+    let global = cfg.global_disambiguation_xml_path().map(Path::new);
+    if let Some(global) = global.filter(|g| !g.exists()) {
+        bail!(
+            "missing {} — run `cargo xtask fetch-lt` first",
+            global.display()
+        );
+    }
     let out = cfg.disambig_path();
-    let report = rlt_convert::convert_disambiguation(Path::new(&src), Path::new(&out))?;
+    let report = rlt_convert::convert_disambiguation(Path::new(&src), global, Path::new(&out))?;
     println!(
         "wrote {out}: {} rules ({} applicable, {} unsupported)",
         report.rules.len(),
@@ -1409,11 +1418,11 @@ fn lang_cfg(code: &str) -> Result<&'static rlt_lang::LangConfig> {
         .ok_or_else(|| anyhow::anyhow!("unknown language {code:?} (known: {})", rlt_lang::known()))
 }
 
-/// Read-only accelerator: dump everything a human needs to author a `LangConfig` + derive the
-/// structural tagset for `code`, from the fetched LT checkout. Reuses the morfologik reader and the
+/// Read-only accelerator: dump everything a human needs to author a `LangConfig` for
+/// `code`, from the fetched LT checkout. Reuses the morfologik reader and the
 /// repo path layout; works before the language has a config (so it can guide that config). The grep
-/// of `grammar.xml`/`disambiguation.xml` surfaces the most-referenced postags so the author picks the
-/// `punctuation_tag`/`digit_tag` that match the most rules.
+/// of `grammar.xml`/`disambiguation.xml` surfaces the most-referenced postags, which
+/// shows the tags the rules rely on.
 #[allow(
     clippy::too_many_lines,
     reason = "a single linear diagnostic dump; splitting hurts readability"
@@ -1613,8 +1622,6 @@ struct LangManifest {
     code: String,
     lt_version: String,
     inputs: std::collections::BTreeMap<String, ManifestInput>,
-    /// The structural-tag strings chosen in the `LangConfig`, pinned for review.
-    tagset_values: std::collections::BTreeMap<String, String>,
 }
 
 /// The upstream inputs that feed a language's artifacts: `(key, path, feeds, optional)`. One place so
@@ -1706,19 +1713,10 @@ fn lang_manifest(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
             },
         );
     }
-    let tagset_values = [
-        ("digit_tag", cfg.tagset.digit_tag),
-        ("punctuation_tag", cfg.tagset.punctuation_tag),
-        ("oov_tag", cfg.tagset.oov_tag),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_owned(), v.to_owned()))
-    .collect();
     let manifest = LangManifest {
         code: cfg.code.to_owned(),
         lt_version: lt_version(),
         inputs,
-        tagset_values,
     };
     std::fs::create_dir_all("lang-manifests")?;
     let path = format!("lang-manifests/{}.json", cfg.code);

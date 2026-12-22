@@ -122,21 +122,20 @@ fn compare(reference: &Analysis, native: &Analysis, t: &mut Tally) {
             continue; // tokenization mismatch (contraction/hyphen/abbreviation split)
         };
         t.span_hits += 1;
-        if r.tags.iter().all(|tag| n.tags.contains(tag)) {
+        if r.tags().all(|tag| n.has_tag(tag)) {
             t.tag_hits += 1;
         }
         // The P1 invariant: nlprule's post-disambiguation tags are a *superset only by structural
         // tags*; every lexical (morphological) tag it assigns must be in the native raw lexicon set.
-        let lexical_missing: Vec<&String> = r
-            .tags
-            .iter()
-            .filter(|tag| !is_structural(tag) && !n.tags.contains(*tag))
+        let lexical_missing: Vec<&str> = r
+            .tags()
+            .filter(|tag| !is_structural(tag) && !n.has_tag(tag))
             .collect();
         if lexical_missing.is_empty() {
             t.lex_hits += 1;
         } else {
             for tag in lexical_missing {
-                *t.missing.entry(tag.clone()).or_default() += 1;
+                *t.missing.entry(tag.to_owned()).or_default() += 1;
             }
         }
     }

@@ -10,14 +10,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::parity;
 use rayon::prelude::*;
 use rlt_convert::Example;
 use rlt_core::{
     Analysis, Checker, Composite, CompoundRule, Diagnostic, Engine, GrammarChecker, IrMatcher,
-    Lexicon, Source, Span, Synthesizer, Token,
+    Lexicon, Reading, Source, Span, Synthesizer, Token,
 };
 use rlt_ir::{Construct, Rule};
-use rlt_lang::TagSet;
 use serde::{Deserialize, Serialize};
 
 use crate::oracle_score::EXAMPLES_CLOCK;
@@ -348,6 +348,11 @@ pub struct CoverageReport {
     pub false_positives: Vec<CauseCount<FalsePositiveCause>>,
     /// Per-example verdicts.
     pub outcomes: Vec<Outcome>,
+    /// How far the analyses agree, token by token.
+    pub analysis: parity::Totals,
+    /// The tokens of LT's that differ.
+    #[serde(skip)]
+    pub token_differences: Vec<parity::Difference>,
 }
 
 /// How many examples one cause accounts for, and the rules behind them.
@@ -378,28 +383,14 @@ impl Engine for FixedAnalyses<'_> {
 
 /// Rebuild LT's analysis of `text` as our [`Analysis`]: spans are found left to right in `text`
 /// (reading a straight apostrophe in LT's token text as a typographic one where the text has that,
-/// since LT's English tagger normalises it), missing lemmas and tags are dropped, a word with no tag
-/// at all gets `oov_tag` as our engine gives it (LT's `postag="UNKNOWN"` matches an untagged token),
-/// duplicate tags/lemmas are merged, and every token carries LT's chunk tags.
+/// since LT's English tagger normalises it), and every token carries LT's readings and chunk tags.
 #[must_use]
-pub fn lt_analysis(text: &str, lt: &LtSentence, oov_tag: &str) -> Analysis {
+pub fn lt_analysis(text: &str, lt: &LtSentence) -> Analysis {
     let mut pos = 0;
     let tokens = lt
         .tokens
         .iter()
         .map(|t| {
-            let (mut tags, mut lemmas) = (Vec::new(), Vec::new());
-            for (lemma, tag) in &t.readings {
-                if let Some(tag) = tag.as_ref().filter(|x| !tags.contains(*x)) {
-                    tags.push(tag.clone());
-                }
-                if let Some(lemma) = lemma.as_ref().filter(|x| !lemmas.contains(*x)) {
-                    lemmas.push(lemma.clone());
-                }
-            }
-            if tags.is_empty() && !t.text.is_empty() {
-                tags.push(oov_tag.to_owned());
-            }
             let found = (!t.text.is_empty())
                 .then(|| text.get(pos..))
                 .flatten()
@@ -413,12 +404,14 @@ pub fn lt_analysis(text: &str, lt: &LtSentence, oov_tag: &str) -> Analysis {
             let end = (start + len).min(text.len());
             pos = end;
             Token {
-                text: t.text.clone(),
-                span: Span { start, end },
-                tags,
-                lemmas,
+                analyses: t
+                    .readings
+                    .iter()
+                    .cloned()
+                    .map(|(lemma, tag)| Reading { lemma, tag })
+                    .collect(),
                 chunks: Some(t.chunks.clone()),
-                immunized: false,
+                ..Token::new(t.text.as_str(), Span { start, end })
             }
         })
         .collect();
@@ -466,17 +459,11 @@ fn surfaces(a: &Analysis) -> Vec<&str> {
 }
 
 /// Per non-empty token, its tag set without the sentence/paragraph boundary tags.
-fn tag_sets<'a>(a: &'a Analysis, boundary: &[&str]) -> Vec<HashSet<&'a str>> {
+fn tag_sets(a: &Analysis) -> Vec<HashSet<&str>> {
     a.tokens
         .iter()
         .filter(|t| !t.text.is_empty())
-        .map(|t| {
-            t.tags
-                .iter()
-                .map(String::as_str)
-                .filter(|t| !boundary.contains(t))
-                .collect()
-        })
+        .map(|t| t.tags().filter(|t| !parity::BOUNDARY.contains(t)).collect())
         .collect()
 }
 
@@ -485,7 +472,6 @@ struct Context<'a> {
     rules: &'a [Rule],
     statuses: Vec<RuleStatus>,
     grammar_full_ids: HashSet<String>,
-    boundary: [&'a str; 3],
 }
 
 /// What each pipeline produced for one example.
@@ -514,9 +500,7 @@ impl Context<'_> {
         if reproduces(&r.ours_on_lt, &r.ex.corrections) {
             return if surfaces(r.ours_analysis) != surfaces(r.lt_analysis) {
                 GapCause::Tokenization
-            } else if tag_sets(r.ours_analysis, &self.boundary)
-                != tag_sets(r.lt_analysis, &self.boundary)
-            {
+            } else if tag_sets(r.ours_analysis) != tag_sets(r.lt_analysis) {
                 GapCause::Tags
             } else {
                 GapCause::AnalysisOther
@@ -606,8 +590,7 @@ pub struct MatcherParts<'a> {
 
 /// Compare our pipeline (`engine` + `rules`) with LanguageTool on `examples`.
 ///
-/// `lt` must hold one row per example, in order (row `i` has id `i`). `tagset` gives the language's
-/// boundary tags, ignored when comparing tag sets, and the tag an untagged LT token gets.
+/// `lt` must hold one row per example, in order (row `i` has id `i`).
 ///
 /// # Panics
 /// Panics if `lt` is not aligned with `examples`.
@@ -617,7 +600,6 @@ pub fn compare<E: Engine + Sync>(
     rules: &[Rule],
     examples: &[Example],
     lt: &[LtSentence],
-    tagset: &TagSet,
     parts: MatcherParts<'_>,
 ) -> CoverageReport {
     let MatcherParts {
@@ -640,7 +622,7 @@ pub fn compare<E: Engine + Sync>(
         .collect();
     let lt_by_text: HashMap<String, _> = by_text
         .par_iter()
-        .map(|(&text, l)| (text.to_owned(), lt_analysis(text, l, tagset.oov_tag)))
+        .map(|(&text, l)| (text.to_owned(), lt_analysis(text, l)))
         .collect();
     let matcher = || {
         let mut m = IrMatcher::with_synthesizer(rules, synthesizer.cloned())
@@ -663,7 +645,6 @@ pub fn compare<E: Engine + Sync>(
             .map(|r| RuleStatus::of(r, synthesizer))
             .collect(),
         grammar_full_ids: examples.iter().map(|e| e.full_id.clone()).collect(),
-        boundary: [tagset.sent_start, tagset.sent_end, "PARA_END"],
     };
     let outcomes: Vec<Outcome> = examples
         .par_iter()
@@ -684,7 +665,17 @@ pub fn compare<E: Engine + Sync>(
             ctx.outcome(idx, &runs)
         })
         .collect();
-    summarize(rules, examples, outcomes)
+    let mut sorted: Vec<&&str> = by_text.keys().collect();
+    sorted.sort_unstable();
+    let pairs = sorted
+        .into_iter()
+        .map(|&text| (text, &ours_by_text[text], &lt_by_text[text]));
+    let (analysis, token_differences) = parity::compare(pairs);
+    CoverageReport {
+        analysis,
+        token_differences,
+        ..summarize(rules, examples, outcomes)
+    }
 }
 
 fn summarize(rules: &[Rule], examples: &[Example], outcomes: Vec<Outcome>) -> CoverageReport {
@@ -721,6 +712,8 @@ fn summarize(rules: &[Rule], examples: &[Example], outcomes: Vec<Outcome>) -> Co
         totals: t,
         gaps: ranked(gaps),
         false_positives: ranked(fps),
+        analysis: parity::Totals::default(),
+        token_differences: Vec::new(),
         outcomes,
     }
 }
@@ -759,14 +752,9 @@ mod tests {
                 match (start, c == ' ' || c == '-') {
                     (None, false) => start = Some(i),
                     (Some(s), true) => {
-                        tokens.push(Token {
-                            text: text[s..i].to_owned(),
-                            span: Span { start: s, end: i },
-                            tags: vec!["X".to_owned()],
-                            lemmas: vec![],
-                            chunks: None,
-                            immunized: false,
-                        });
+                        let mut token = Token::new(&text[s..i], Span { start: s, end: i });
+                        token.analyses = vec![Reading::tag_only("X")];
+                        tokens.push(token);
                         start = None;
                     }
                     _ => {}
@@ -828,7 +816,7 @@ mod tests {
     }
 
     #[test]
-    fn lt_analysis_finds_spans_and_drops_null() {
+    fn lt_analysis_finds_spans_and_keeps_the_readings() {
         let row = LtSentence {
             id: "0".to_owned(),
             matches: vec![],
@@ -853,22 +841,24 @@ mod tests {
                 },
             ],
         };
-        let a = lt_analysis("E-Mail  an", &row, "UNKNOWN");
+        let a = lt_analysis("E-Mail  an", &row);
         let spans: Vec<(usize, usize)> = a
             .tokens
             .iter()
             .map(|t| (t.span.start, t.span.end))
             .collect();
         assert_eq!(spans, [(0, 0), (0, 6), (8, 10)]);
-        assert_eq!(a.tokens[1].tags, ["SUB"]);
-        assert_eq!(a.tokens[1].lemmas, ["E-Mail"]);
-        assert_eq!(a.tokens[0].lemmas, [] as [String; 0]);
+        assert_eq!(a.tokens[0].analyses, [Reading::tag_only("SENT_START")]);
+        assert_eq!(
+            a.tokens[1].analyses,
+            [Reading::new("E-Mail", "SUB"), Reading::BLANK]
+        );
     }
 
-    /// A tag holding a slash stays whole, an untagged word gets the OOV tag, and a token LT
+    /// A tag holding a slash stays whole, an untagged word stays so, and a token LT
     /// normalised to a straight apostrophe is found where the text has a typographic one.
     #[test]
-    fn lt_analysis_keeps_slash_tags_tags_unknown_words_and_finds_normalised_apostrophes() {
+    fn lt_analysis_keeps_slash_tags_and_finds_normalised_apostrophes() {
         let tok = |text: &str, readings: &[(Option<&str>, Option<&str>)]| LtToken {
             text: text.to_owned(),
             readings: readings
@@ -888,10 +878,10 @@ mod tests {
             ],
         };
         let text = "diesen Planten’s x";
-        let a = lt_analysis(text, &row, "UNKNOWN");
-        assert_eq!(a.tokens[0].tags, ["PRO:DEM:AKK:SIN:MAS:B/S"]);
-        assert_eq!(a.tokens[0].lemmas, ["dies"]);
-        assert_eq!(a.tokens[1].tags, ["UNKNOWN"]);
+        let a = lt_analysis(text, &row);
+        let dies = Reading::new("dies", "PRO:DEM:AKK:SIN:MAS:B/S");
+        assert_eq!(a.tokens[0].analyses, [dies]);
+        assert!(!a.tokens[1].is_tagged());
         let spans: Vec<&str> = a
             .tokens
             .iter()
@@ -943,7 +933,6 @@ mod tests {
             &rules,
             &examples,
             &lt,
-            &rlt_lang::EN.tagset,
             MatcherParts::default(),
         );
         let gaps: Vec<_> = report.outcomes.iter().map(|o| o.gap.clone()).collect();

@@ -29,9 +29,9 @@ fn tokenizes_and_pos_tags() {
         .find(|t| t.text == "went")
         .expect("`went` token present");
     assert!(
-        went.tags.iter().any(|t| t == "VBD"),
+        went.has_tag("VBD"),
         "`went` should be tagged past-tense verb (VBD); got {:?}",
-        went.tags,
+        went.analyses,
     );
 
     let their = analysis
@@ -40,8 +40,8 @@ fn tokenizes_and_pos_tags() {
         .find(|t| t.text == "their")
         .expect("`their` token present");
     assert!(
-        their.tags.iter().any(|t| t == "PRP$"),
+        their.has_tag("PRP$"),
         "`their` should be tagged possessive pronoun (PRP$); got {:?}",
-        their.tags,
+        their.analyses,
     );
 }

@@ -30,8 +30,8 @@ use std::sync::Arc;
 
 use rlt_chunk::{EnglishChunker, LtToken};
 use rlt_core::string_tools as case;
-use rlt_core::{Analysis, Disambiguator, Engine, Span, Token, push_unique};
-use rlt_lang::{LangConfig, Normalization, TagSet, WordTagger, WordTokenizer};
+use rlt_core::{Analysis, Disambiguator, Engine, Reading, SENT_START, Span, Token, push_unique};
+use rlt_lang::{LangConfig, Normalization, WordTagger, WordTokenizer};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use words::WordAnalyzer;
 
@@ -71,8 +71,8 @@ pub struct NativeEngine {
     disambiguator: Option<Disambiguator>,
     /// LanguageTool's chunker (English), run after tagging and before disambiguation.
     chunker: Option<Arc<EnglishChunker>>,
-    /// The structural tagset this language's grammar anchors on (Penn vs STTS).
-    tagset: &'static TagSet,
+    /// Whether LT has a source of chunk tags for the language ([`LangConfig::lt_chunker`]).
+    lt_chunker: bool,
     /// Elision clitics that split off a leading apostrophe-word (French/Italian); empty otherwise.
     elision: &'static [&'static str],
     /// Add the lower-case form's analyses to the sentence-initial word (German).
@@ -81,9 +81,8 @@ pub struct NativeEngine {
 }
 
 impl NativeEngine {
-    /// Assemble from a loaded segmenter + tagger, using the English tagset (no disambiguation). Use
-    /// [`with_tagset`](Self::with_tagset) for another language and [`with_disambiguator`](Self::with_disambiguator)
-    /// to add disambiguation.
+    /// Assemble from a loaded segmenter + tagger, without disambiguation (see
+    /// [`with_disambiguator`](Self::with_disambiguator)).
     #[must_use]
     pub fn new(segmenter: Segmenter, tagger: Tagger) -> Self {
         Self {
@@ -96,18 +95,11 @@ impl NativeEngine {
             },
             disambiguator: None,
             chunker: None,
-            tagset: &rlt_lang::EN.tagset,
+            lt_chunker: true,
             elision: &[],
             sentence_start_lowercase: false,
             word_tokenizer: WordTokenizer::Generic,
         }
-    }
-
-    /// Use a specific language's structural tagset.
-    #[must_use]
-    pub fn with_tagset(mut self, tagset: &'static TagSet) -> Self {
-        self.tagset = tagset;
-        self
     }
 
     /// Attach a disambiguation pass (run after tagging, before the result is returned). Its rules'
@@ -203,7 +195,7 @@ impl NativeEngine {
     }
 
     /// Load from in-memory bytes — the wasm path. `segment_srx` is the SRX XML; `tagger` is the rkyv
-    /// tagger artifact; `cfg` selects the SRX language + the structural tagset. Disambiguation is
+    /// tagger artifact; `cfg` selects the SRX language and how words are split and looked up. Disambiguation is
     /// attached via [`with_disambiguator`](Self::with_disambiguator).
     ///
     /// # Errors
@@ -223,7 +215,7 @@ impl NativeEngine {
             },
             disambiguator: None,
             chunker: None,
-            tagset: &cfg.tagset,
+            lt_chunker: cfg.lt_chunker,
             elision: cfg.elision,
             sentence_start_lowercase: cfg.sentence_start_lowercase,
             word_tokenizer: cfg.word_tokenizer,
@@ -300,16 +292,10 @@ impl Engine for NativeEngine {
             // A zero-width SENT_START sentinel opens each sentence — LanguageTool authors its rules
             // (979 reference SENT_START) assuming this boundary token exists at position 0; without
             // it, every position-anchored pattern mis-aligns.
+            let start = range.start;
             let mut sentence = vec![Token {
-                text: String::new(),
-                span: Span {
-                    start: range.start,
-                    end: range.start,
-                },
-                tags: vec![self.tagset.sent_start.to_owned()],
-                lemmas: Vec::new(),
-                chunks: None,
-                immunized: false,
+                analyses: vec![Reading::tag_only(SENT_START)],
+                ..Token::new("", Span { start, end: start })
             }];
             tokenize_words(
                 self.word_tokenizer,
@@ -323,14 +309,16 @@ impl Engine for NativeEngine {
                 let sentence_initial = token.span.start == range.start;
                 self.words
                     .tag(token, self.sentence_start_lowercase && sentence_initial);
-                push_structural_tags(token, self.tagset);
+                if !self.lt_chunker {
+                    token.chunks = Some(Vec::new());
+                }
             }
             if let Some(chunker) = &self.chunker {
                 add_chunk_tags(chunker, text, range.clone(), &mut sentence);
             }
             // SENT_END marks the sentence's final token — 331 grammar rules anchor on it.
             if let Some(last) = sentence.last_mut() {
-                push_unique(&mut last.tags, self.tagset.sent_end);
+                last.set_sentence_end();
             }
             // Disambiguation runs per sentence (LT's rules don't cross boundaries; the sentinels
             // bound them), narrowing/fixing tags before the L2 matcher sees them.
@@ -454,38 +442,6 @@ pub fn english_lexicon(tagger: &[u8]) -> Result<NativeLexicon, NativeError> {
     ))
 }
 
-/// Add the tokenizer-level **structural** tags LanguageTool's tagger assigns by token *shape* — the
-/// ones grammar rules anchor on heavily but the morphological lexicon doesn't carry. The tag *strings*
-/// come from the language's [`TagSet`] (English Penn `CD`/`PCT` vs German STTS `ZAL`/…):
-/// - all-digit token → `digit_tag` (a replacement, per `<token regexp>\d+</token>`);
-/// - punctuation → `punctuation_tag`, plus the per-character literal class;
-/// - an out-of-lexicon word → `oov_tag`, capitalised or not, as LT's taggers leave it without
-///   readings (an earlier proper-noun guess for capitalised words hid them from
-///   `postag="UNKNOWN"`, which the multi-word spelling rules match).
-fn push_structural_tags(token: &mut Token, tagset: &TagSet) {
-    let text = token.text.as_str();
-    if !text.is_empty() && text.chars().all(is_decimal_digit) {
-        token.tags.clear();
-        token.lemmas.clear();
-        token.tags.push(tagset.digit_tag.to_owned());
-        return;
-    }
-    if !text.is_empty() && text.chars().all(|c| tagset.punctuation_chars.contains(&c)) {
-        push_unique(&mut token.tags, tagset.punctuation_tag);
-        if let Some((_, class)) = tagset
-            .punctuation_classes
-            .iter()
-            .find(|(ch, _)| *ch == text)
-        {
-            push_unique(&mut token.tags, class);
-        }
-        return;
-    }
-    if token.tags.is_empty() {
-        push_unique(&mut token.tags, tagset.oov_tag);
-    }
-}
-
 /// Append the word tokens of `text` (which starts at byte `base` of the document) to `out`, split
 /// by the language's word tokenizer, then by its elision clitics (`l'homme` → `l'` + `homme`, so
 /// each part is tagged from the dictionary). Whitespace makes no tokens.
@@ -536,7 +492,7 @@ fn add_chunk_tags(
         lt_tokens.push(LtToken {
             text: &token.text,
             // `EnglishChunkFilter.hasNounWithPluralReading` (EnglishChunkFilter.java:120-129).
-            has_nns: token.tags.iter().any(|t| t == "NNS"),
+            has_nns: token.has_tag("NNS"),
         });
         pos = pos.max(token.span.end);
     }
@@ -572,13 +528,6 @@ fn is_combining_mark(c: char) -> bool {
     c.general_category() == GeneralCategory::NonspacingMark
 }
 
-/// Whether `c` is a Unicode decimal digit (general category `Nd`) — ASCII `0–9`, Arabic-Indic `٠–٩`,
-/// Persian/Extended `۰–۹`, Devanagari, etc. Excludes `Nl`/`No` (Roman numerals, fractions like ½) so
-/// en/de/ru stay byte-identical: their digit tokens are ASCII ⊂ Nd, so the truth value is unchanged.
-fn is_decimal_digit(c: char) -> bool {
-    c.general_category() == GeneralCategory::DecimalNumber
-}
-
 /// Tokenize `sentence` into word + punctuation tokens (whitespace is a boundary, not a token),
 /// appending to `out` with byte spans **absolute** into the source text (offset by `base`). Tags and
 /// lemmas are left empty here — the tagger fills them.
@@ -602,7 +551,7 @@ pub fn tokenize_into(sentence: &str, base: usize, out: &mut Vec<Token>) {
 }
 
 /// Expand each token through [`split_elision`], so an elided clitic (`l'`, `dell'`) becomes its own
-/// token. Tokens are still untagged here, so the new fragments inherit empty tags/lemmas.
+/// token. Tokens are still untagged here, so the new fragments have no readings.
 fn apply_elision(tokens: Vec<Token>, clitics: &[&str]) -> Vec<Token> {
     let mut out = Vec::with_capacity(tokens.len());
     for token in tokens {
@@ -624,33 +573,11 @@ fn split_elision(token: Token, clitics: &[&str], out: &mut Vec<Token>) {
                 .iter()
                 .any(|c| rlt_core::fold_case(c).eq(rlt_core::fold_case(prefix)))
             {
-                let start = token.span.start;
-                out.push(Token {
-                    text: prefix.to_owned(),
-                    span: Span {
-                        start,
-                        end: start + after,
-                    },
-                    tags: Vec::new(),
-                    lemmas: Vec::new(),
-                    chunks: None,
-                    immunized: false,
-                });
-                split_elision(
-                    Token {
-                        text: token.text[after..].to_owned(),
-                        span: Span {
-                            start: start + after,
-                            end: token.span.end,
-                        },
-                        tags: Vec::new(),
-                        lemmas: Vec::new(),
-                        chunks: None,
-                        immunized: false,
-                    },
-                    clitics,
-                    out,
-                );
+                let Span { start, end } = token.span;
+                let middle = start + after;
+                out.push(Token::new(prefix, Span { start, end: middle }));
+                let rest = Token::new(&token.text[after..], Span { start: middle, end });
+                split_elision(rest, clitics, out);
                 return;
             }
         }
@@ -659,17 +586,11 @@ fn split_elision(token: Token, clitics: &[&str], out: &mut Vec<Token>) {
 }
 
 fn make_token(sentence: &str, start: usize, end: usize, base: usize) -> Token {
-    Token {
-        text: sentence[start..end].to_owned(),
-        span: Span {
-            start: base + start,
-            end: base + end,
-        },
-        tags: Vec::new(),
-        lemmas: Vec::new(),
-        chunks: None,
-        immunized: false,
-    }
+    let span = Span {
+        start: base + start,
+        end: base + end,
+    };
+    Token::new(&sentence[start..end], span)
 }
 
 /// Segment `text` into sentences and tokenize each, returning all tokens (untagged) in source order.
@@ -776,34 +697,6 @@ mod tests {
     }
 
     #[test]
-    fn unicode_decimal_digits_get_digit_tag() {
-        let tagset = &rlt_lang::EN.tagset; // digit_tag = "CD" (language-agnostic generalization)
-        let digit_tags = |text: &str| {
-            let mut t = Token {
-                text: text.to_owned(),
-                span: Span {
-                    start: 0,
-                    end: text.len(),
-                },
-                tags: Vec::new(),
-                lemmas: Vec::new(),
-                chunks: None,
-                immunized: false,
-            };
-            push_structural_tags(&mut t, tagset);
-            t.tags
-        };
-        // Arabic-Indic ٠–٩ and Extended/Persian ۰–۹ are Nd → digit_tag, like ASCII.
-        assert_eq!(digit_tags("٢٠٢٤"), vec!["CD".to_owned()]);
-        assert_eq!(digit_tags("۱۲۳"), vec!["CD".to_owned()]);
-        assert_eq!(digit_tags("2024"), vec!["CD".to_owned()]);
-        // Nl/No (Roman numerals, fractions) are NOT decimal digits → must stay out of digit_tag, so
-        // en/de/ru never reclassify "½"/"Ⅻ" — proves the Nd (not is_numeric) choice.
-        assert_ne!(digit_tags("½"), vec!["CD".to_owned()]);
-        assert_ne!(digit_tags("Ⅻ"), vec!["CD".to_owned()]);
-    }
-
-    #[test]
     fn segmenter_splits_with_real_lt_srx() {
         // Exercise the actual LanguageTool segment.srx (fetched to resources/); skip if absent.
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/segment.srx");
@@ -857,7 +750,7 @@ mod tests {
                 .tokens
                 .into_iter()
                 .filter(|t| t.text == "Ich")
-                .map(|t| t.tags)
+                .map(|t| t.tags().map(str::to_owned).collect())
                 .collect()
         };
         let de = engine(&rlt_lang::DE);
@@ -912,14 +805,12 @@ mod tests {
                 .tokens
                 .into_iter()
                 .find(|t| t.text == surface);
-            let mut tags = token.unwrap().tags;
-            tags.retain(|t| t.chars().all(|c| c.is_ascii_uppercase()));
-            tags
+            token.unwrap().tags().map(str::to_owned).collect()
         };
         assert_eq!(tags("I paid Bill today", "Bill"), ["NNP", "NN"]);
         assert_eq!(tags("I paid BILL today", "BILL"), ["NN"]);
         // A mixed-case word is looked up as written only, so it stays unknown.
-        assert_eq!(tags("I paid bILL today", "bILL"), ["UNKNOWN"]);
+        assert_eq!(tags("I paid bILL today", "bILL"), [] as [&str; 0]);
         assert_eq!(tags("I love FRANCE today", "FRANCE"), ["NNP"]);
         assert_eq!(tags("I am goin' home", "goin'"), ["VBG"]);
     }
@@ -957,7 +848,7 @@ mod tests {
         let toks: Vec<(&str, Vec<&str>)> = analysis
             .tokens
             .iter()
-            .map(|t| (t.text.as_str(), t.tags.iter().map(String::as_str).collect()))
+            .map(|t| (t.text.as_str(), t.tags().collect()))
             .collect();
         assert_eq!(
             toks,
@@ -965,7 +856,7 @@ mod tests {
                 ("", vec!["SENT_START"]), // zero-width sentence-start sentinel
                 ("The", vec!["DT"]),      // lower-case fallback resolves the sentence-initial cap
                 ("cat", vec!["NN"]),
-                (".", vec!["PCT", ".", "SENT_END"]), // structural: punctuation class + sentence-final
+                (".", vec!["SENT_END"]), // punctuation gets its tags from the disambiguation rules
             ]
         );
         assert!(engine.is_known("The") && !engine.is_known("zzz"));

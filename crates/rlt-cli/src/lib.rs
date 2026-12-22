@@ -4,3 +4,4 @@
 
 pub mod coverage;
 pub mod oracle_score;
+pub mod parity;

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rlt_core::{Analysis, GrammarChecker as _, IrMatcher, Span, Synthesizer, Token};
+use rlt_core::{Analysis, GrammarChecker as _, IrMatcher, Reading, Span, Synthesizer, Token};
 use rlt_ir::{Case, Construct, Rule, SugPart, Suggestion, TokenPat};
 use rlt_native::DictSynthesizer;
 
@@ -56,14 +56,14 @@ fn matcher(postag: &str, regexp: bool, synth: Arc<dyn Synthesizer>) -> IrMatcher
 /// The suggestions for one token `word` with the lemma `lemma` and no tag.
 fn suggestions(matcher: &IrMatcher, word: &str, lemma: &str) -> Vec<String> {
     let text = format!("{word} zz");
-    let token = |text: &str, start: usize, lemma: &str| Token {
-        text: text.to_owned(),
-        span: Span {
-            start,
-            end: start + text.len(),
-        },
-        lemmas: vec![lemma.to_owned()],
-        ..Token::default()
+    let token = |text: &str, start: usize, lemma: &str| {
+        let end = start + text.len();
+        let mut token = Token::new(text, Span { start, end });
+        token.analyses = vec![Reading {
+            lemma: Some(lemma.to_owned()),
+            tag: None,
+        }];
+        token
     };
     let analysis = Analysis {
         tokens: vec![token(word, 0, lemma), token("zz", word.len() + 1, "zz")],

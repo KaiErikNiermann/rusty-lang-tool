@@ -16,7 +16,7 @@ use rlt_native::NativeEngine;
 use std::hint::black_box;
 
 /// A fixed multi-sentence prose fixture — representative load for `analyze` (segmentation,
-/// tokenization, tagging, structural tags, disambiguation).
+/// tokenization, tagging, disambiguation).
 const CORPUS: &str = "The committee reviewed the proposal carefully before the meeting. \
 Several members raised concerns about the budget, which had grown considerably. \
 She argued that the new policy would affect thousands of employees across the country. \

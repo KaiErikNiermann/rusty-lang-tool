@@ -44,10 +44,5 @@
       "feeds": "tagger.rkyv",
       "optional": true
     }
-  },
-  "tagset_values": {
-    "digit_tag": "Y",
-    "oov_tag": "UNKNOWN",
-    "punctuation_tag": "M"
   }
 }

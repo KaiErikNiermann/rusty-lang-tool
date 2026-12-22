@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use rlt_ir::{Construct, TokenPat};
 
-use super::{Elem, MatchScratch, compile_elements, match_elements, sentence_ranges};
+use super::scan::{Pattern, Sentence};
+use super::{TextWords, compile_pattern, sentence_ranges};
 use crate::string_tools::is_all_uppercase;
 use crate::{Diagnostic, Lexicon, Source, Span, Suggestion, Token};
 
@@ -126,7 +127,7 @@ impl CompoundData {
 pub struct CompoundRule {
     spec: CompoundRuleSpec,
     data: CompoundData,
-    anti_patterns: Vec<Vec<Elem>>,
+    anti_patterns: Vec<Pattern>,
 }
 
 impl std::fmt::Debug for CompoundRule {
@@ -173,7 +174,7 @@ impl CompoundRule {
                             })
                         })
                         .collect();
-                    compile_elements(&constructs)
+                    compile_pattern(&constructs)
                         .ok_or_else(|| format!("anti-pattern does not compile: {ap:?}"))
                 })
                 .collect::<Result<Vec<_>, _>>()
@@ -200,22 +201,14 @@ impl CompoundRule {
         out
     }
 
-    /// Tokens of `sentence` that a match of an anti-pattern covers (LT immunizes every token from
-    /// the first matched to the last).
+    /// Tokens of `sentence` that a match of an anti-pattern covers.
     fn immunized(&self, sentence: &[Token]) -> Vec<bool> {
-        let mut immune = vec![false; sentence.len()];
-        let mut scratch = MatchScratch::default();
-        for ap in &self.anti_patterns {
-            for from in 0..sentence.len() {
-                scratch.reset(ap, sentence, from);
-                if let Some(stop) = match_elements(ap, 0, sentence, from, &mut scratch, None)
-                    && stop > from
-                {
-                    immune[from..stop].fill(true);
-                }
-            }
-        }
-        immune
+        let tokens = Sentence {
+            tokens: sentence,
+            synth: None,
+            skip_immunized: false,
+        };
+        tokens.covered(&self.anti_patterns, &TextWords::new(sentence))
     }
 
     /// `AbstractCompoundRule.match` (lines 107-205) over one sentence.
@@ -516,12 +509,13 @@ fn to_id(input: &str, lang: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Reading, SENT_START};
 
     fn tokens(text: &str) -> Vec<Token> {
         let mut out = vec![Token {
             text: String::new(),
             span: Span { start: 0, end: 0 },
-            tags: vec!["SENT_START".to_owned()],
+            analyses: vec![Reading::tag_only(SENT_START)],
             ..Token::default()
         }];
         let mut at = 0;
@@ -531,7 +525,6 @@ mod tests {
             out.push(Token {
                 text: w.to_owned(),
                 span: Span { start, end: at },
-                tags: Vec::new(),
                 ..Token::default()
             });
         }

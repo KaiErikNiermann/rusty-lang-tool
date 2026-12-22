@@ -12,8 +12,8 @@ struct Input {
 }
 
 // Compile the disambiguator from arbitrary rules (regex compilation, marker resolution) and run it
-// over an arbitrary token graph. Stresses the reused backtracking matcher (min/max/skip recursion),
-// non-overlapping match scanning, and the tag-action application (retain/push over tags & lemmas).
+// over arbitrary tokens. Stresses the match loop (min/max/skip positions), unification, and the actions
+// that change the readings of the matched tokens.
 fuzz_target!(|input: Input| {
     let disambiguator = Disambiguator::new(&input.rules);
     let mut tokens = input.tokens;

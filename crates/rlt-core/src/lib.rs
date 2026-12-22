@@ -186,7 +186,63 @@ pub struct Diagnostic {
     pub priority: i32,
 }
 
-/// A single analysed token: surface text, its span, POS tags and lemmas.
+/// The tag of the zero-width token opening a sentence (LT `SENTENCE_START_TAGNAME`).
+pub const SENT_START: &str = "SENT_START";
+/// The tag added to a sentence's last token (LT `SENTENCE_END_TAGNAME`).
+pub const SENT_END: &str = "SENT_END";
+/// The tag added to a paragraph's last token (LT `PARAGRAPH_END_TAGNAME`).
+pub const PARA_END: &str = "PARA_END";
+/// The `postag` that matches a token without readings (LT `PatternToken.UNKNOWN_TAG`). No reading
+/// carries it.
+pub const UNKNOWN_TAG: &str = "UNKNOWN";
+
+/// One analysis of a token (LT `AnalyzedToken`): a lemma with its tag. A word the tagger does not
+/// know has a single reading with neither.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct Reading {
+    /// The base form, or `None` where the tagger gives none.
+    pub lemma: Option<String>,
+    /// The part-of-speech tag (LT tagset), or `None` for a word it does not know.
+    pub tag: Option<String>,
+}
+
+impl Reading {
+    /// The reading of a word nothing is known about.
+    pub const BLANK: Self = Self {
+        lemma: None,
+        tag: None,
+    };
+
+    /// `lemma` tagged `tag`.
+    #[must_use]
+    pub fn new(lemma: impl Into<String>, tag: impl Into<String>) -> Self {
+        Self {
+            lemma: Some(lemma.into()),
+            tag: Some(tag.into()),
+        }
+    }
+
+    /// A tag that comes without a lemma (`SENT_START`, a punctuation class).
+    #[must_use]
+    pub fn tag_only(tag: impl Into<String>) -> Self {
+        Self {
+            lemma: None,
+            tag: Some(tag.into()),
+        }
+    }
+
+    /// Whether the reading says something about the word: it has a tag that is not the edge of a
+    /// sentence or paragraph.
+    #[must_use]
+    pub fn is_analysis(&self) -> bool {
+        self.tag
+            .as_deref()
+            .is_some_and(|t| t != SENT_END && t != PARA_END)
+    }
+}
+
+/// A single analysed token: surface text, its span and its readings.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct Token {
@@ -194,10 +250,9 @@ pub struct Token {
     pub text: String,
     /// Where the token sits in the source text.
     pub span: Span,
-    /// Part-of-speech tags from the engine's tagger (LT tagset).
-    pub tags: Vec<String>,
-    /// Lemmas (base forms) the tagger assigned — used by L2 `inflected` token matching.
-    pub lemmas: Vec<String>,
+    /// The analyses, in the tagger's order. Read them through [`readings`](Self::readings), which
+    /// gives a token without any its blank one.
+    pub analyses: Vec<Reading>,
     /// Chunk tags (`B-NP-singular`, `I-VP`, …), or `None` when no chunker ran, in which case a
     /// pattern's `chunk`/`chunk_re` constraint is not checked.
     pub chunks: Option<Vec<String>>,
@@ -205,6 +260,106 @@ pub struct Token {
     /// `AnalyzedTokenReadings.immunize`): no grammar-rule pattern token matches it, and the spelling
     /// check and the compound rule pass over it.
     pub immunized: bool,
+    /// Set by a disambiguation rule with `action="ignore_spelling"`: the spelling check passes over
+    /// it.
+    pub ignore_spelling: bool,
+}
+
+impl Token {
+    /// The token `text` at `span`, not analysed yet.
+    #[must_use]
+    pub fn new(text: impl Into<String>, span: Span) -> Self {
+        Self {
+            text: text.into(),
+            span,
+            ..Self::default()
+        }
+    }
+
+    /// The analyses, at least one: a token the tagger gave none has [`Reading::BLANK`].
+    #[must_use]
+    pub fn readings(&self) -> &[Reading] {
+        if self.analyses.is_empty() {
+            &[Reading::BLANK]
+        } else {
+            &self.analyses
+        }
+    }
+
+    /// The tags of its readings, in order.
+    pub fn tags(&self) -> impl Iterator<Item = &str> {
+        self.analyses.iter().filter_map(|r| r.tag.as_deref())
+    }
+
+    /// The lemmas of its readings, in order; one per reading that has one.
+    pub fn lemmas(&self) -> impl Iterator<Item = &str> {
+        self.analyses.iter().filter_map(|r| r.lemma.as_deref())
+    }
+
+    /// Whether some reading has exactly this tag.
+    #[must_use]
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags().any(|t| t == tag)
+    }
+
+    /// Whether some reading says something about the word (LT `isTagged`).
+    #[must_use]
+    pub fn is_tagged(&self) -> bool {
+        self.analyses.iter().any(Reading::is_analysis)
+    }
+
+    /// The first reading's tag, or [`UNKNOWN_TAG`].
+    #[must_use]
+    pub fn first_tag(&self) -> &str {
+        self.tags().next().unwrap_or(UNKNOWN_TAG)
+    }
+
+    /// Add a reading; it takes the place of a last one without a tag (LT
+    /// `AnalyzedTokenReadings.addReading`).
+    pub fn add_reading(&mut self, reading: Reading) {
+        if self.analyses.last().is_some_and(|r| r.tag.is_none()) {
+            self.analyses.pop();
+        }
+        self.analyses.push(reading);
+    }
+
+    /// Mark the token as its sentence's last (LT `setSentEnd`): one more reading, with the first
+    /// one's lemma.
+    pub fn set_sentence_end(&mut self) {
+        self.set_edge(SENT_END);
+    }
+
+    fn set_edge(&mut self, tag: &str) {
+        if !self.has_tag(tag) {
+            let lemma = self.readings()[0].lemma.clone();
+            self.add_reading(Reading {
+                lemma,
+                tag: Some(tag.to_owned()),
+            });
+        }
+    }
+
+    /// Replace the readings, keeping the marks of a sentence's and a paragraph's end (LT's
+    /// `AnalyzedTokenReadings(old, newReadings, rule)`).
+    pub fn replace_readings(&mut self, readings: Vec<Reading>) {
+        let edges = [SENT_END, PARA_END].map(|edge| self.has_tag(edge).then_some(edge));
+        self.analyses = readings;
+        for edge in edges.into_iter().flatten() {
+            self.set_edge(edge);
+        }
+    }
+
+    /// Drop the readings `matches` holds for, keeping the marks of a sentence's and a paragraph's
+    /// end (LT `removeReading`).
+    pub fn remove_readings(&mut self, matches: impl Fn(&Reading) -> bool) {
+        let kept = self
+            .analyses
+            .iter()
+            .filter(|r| !matches(r))
+            .cloned()
+            .collect();
+        self.replace_readings(kept);
+    }
 }
 
 /// The result of running an [`Engine`] over a piece of text: the token graph downstream layers walk.
@@ -506,5 +661,44 @@ mod boundary_tests {
         assert!(!is_valid_span(S, 0, 3), "3 is mid-character");
         assert!(!is_valid_span(S, 0, 999), "past the end");
         assert!(!is_valid_span(S, 4, 2), "inverted");
+    }
+}
+
+/// Builders the unit tests share.
+#[cfg(test)]
+pub(crate) mod testing {
+    use rlt_ir::{Construct, TokenPat};
+
+    use crate::{Reading, Span, Token};
+
+    /// A token at the start of the text with one reading per tag and lemma, paired in order; the
+    /// shorter list repeats its last entry, and an empty one gives readings without a tag or lemma.
+    pub(crate) fn token(text: &str, tags: &[&str], lemmas: &[&str]) -> Token {
+        let nth = |list: &[&str], i: usize| {
+            let last = list.len().checked_sub(1)?;
+            Some(list[i.min(last)].to_owned())
+        };
+        let end = text.len();
+        let mut token = Token::new(text, Span { start: 0, end });
+        token.analyses = (0..tags.len().max(lemmas.len()))
+            .map(|i| Reading {
+                lemma: nth(lemmas, i),
+                tag: nth(tags, i),
+            })
+            .collect();
+        token
+    }
+
+    /// The tags of a token's readings.
+    pub(crate) fn tags(token: &Token) -> Vec<&str> {
+        token.tags().collect()
+    }
+
+    /// A pattern token for exactly `word`.
+    pub(crate) fn lit(word: &str) -> Construct {
+        Construct::Token(TokenPat {
+            text: Some(word.to_owned()),
+            ..Default::default()
+        })
     }
 }

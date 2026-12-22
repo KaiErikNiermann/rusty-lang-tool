@@ -213,14 +213,8 @@ impl GrammarChecker for ConfusionChecker {
                 .then(|| lower[i + 1].as_str())
                 .filter(|w| is_word(w));
             // Neighbours' context-disambiguated primary POS, for the POS-generalised score.
-            let lpos = i
-                .checked_sub(1)
-                .and_then(|j| tokens[j].tags.first())
-                .map(String::as_str);
-            let rpos = tokens
-                .get(i + 1)
-                .and_then(|t| t.tags.first())
-                .map(String::as_str);
+            let lpos = i.checked_sub(1).map(|j| tokens[j].first_tag());
+            let rpos = tokens.get(i + 1).map(crate::Token::first_tag);
 
             // Evidence-gate first: most candidates lack the bigram support to fire, and the gate is
             // far cheaper than the two log-ratios — so skip those before scoring them.

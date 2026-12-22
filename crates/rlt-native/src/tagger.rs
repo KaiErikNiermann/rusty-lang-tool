@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use fst::{Map, MapBuilder};
 use rkyv::{Archive, Deserialize, Serialize};
 
-use rlt_core::{Token, push_unique};
+use rlt_core::{Reading, Token};
 
 /// One morphological analysis of a word: its base form and POS tag (LT tagset).
 #[derive(Debug, Clone, Archive, Serialize, Deserialize, serde::Serialize, serde::Deserialize)]
@@ -120,7 +120,7 @@ impl Tagger {
     }
 
     /// The analyses for `word` as owned `(lemma, tag)` pairs (resolving the interned indices). `None`
-    /// if unknown. Not the hot path — [`tag_token`](Self::tag_token) writes directly without allocating.
+    /// if unknown. Not the hot path — [`tag_token_as`](Self::tag_token_as) writes to the token.
     #[must_use]
     pub fn analyses(&self, word: &str) -> Option<Vec<WordData>> {
         let entry = self.entries.get(self.index(word)?)?;
@@ -147,8 +147,6 @@ impl Tagger {
         self.fst.get(word.as_bytes()).is_some()
     }
 
-    /// Fill `token.tags` and `token.lemmas` from its analyses (deduplicated, order-preserving —
-    /// matching the vendored engine's behaviour). Resolves interned indices in place.
     /// The entry of exactly `key` (no lower-case fallback).
     fn exact_entry(&self, key: &str) -> Option<&[(u32, u32)]> {
         let i = usize::try_from(self.fst.get(key.as_bytes())?).ok()?;
@@ -171,32 +169,34 @@ impl Tagger {
     /// Add the analyses of exactly `key` (no lower-case fallback) to `token`; whether it had any.
     pub fn tag_token_exact(&self, token: &mut Token, key: &str) -> bool {
         let entry = self.exact_entry(key).unwrap_or_default();
-        for &(li, ti) in entry {
-            push_unique(&mut token.tags, &self.tags[ti as usize]);
-            push_unique(&mut token.lemmas, &self.lemmas[li as usize]);
-        }
+        self.add_entry(token, entry);
         !entry.is_empty()
     }
 
-    pub fn tag_token(&self, token: &mut Token) {
-        if let Some(entry) = self.index(&token.text).and_then(|i| self.entries.get(i)) {
-            for &(li, ti) in entry {
-                push_unique(&mut token.tags, &self.tags[ti as usize]);
-                push_unique(&mut token.lemmas, &self.lemmas[li as usize]);
-            }
+    /// Tag `token` from the lexicon entry for `key`: its text, or that after the engine's
+    /// normalization (Arabic tashkeel stripped), so a vocalized word resolves to its unvocalized
+    /// entry while the token keeps the text as it was.
+    pub fn tag_token_as(&self, token: &mut Token, key: &str) {
+        if let Some(entry) = self.index(key).and_then(|i| self.entries.get(i)) {
+            self.add_entry(token, entry);
         }
     }
 
-    /// Tag `token` from the lexicon entry for `key` — the surface form after the engine's
-    /// normalization (e.g. Arabic tashkeel stripped), so a vocalized word resolves to its unvocalized
-    /// dict entry while `token.text`/`span` keep the original marked bytes.
-    pub fn tag_token_as(&self, token: &mut Token, key: &str) {
-        if let Some(entry) = self.index(key).and_then(|i| self.entries.get(i)) {
-            for &(li, ti) in entry {
-                push_unique(&mut token.tags, &self.tags[ti as usize]);
-                push_unique(&mut token.lemmas, &self.lemmas[li as usize]);
-            }
+    fn add_entry(&self, token: &mut Token, entry: &[(u32, u32)]) {
+        for &(li, ti) in entry {
+            add_analysis(token, &self.lemmas[li as usize], &self.tags[ti as usize]);
         }
+    }
+}
+
+/// Add a reading to `token` unless it has the same one already.
+pub(crate) fn add_analysis(token: &mut Token, lemma: &str, tag: &str) {
+    let same = |r: &Reading| r.lemma.as_deref() == Some(lemma) && r.tag.as_deref() == Some(tag);
+    if !token.analyses.iter().any(same) {
+        token.analyses.push(Reading {
+            lemma: Some(lemma.to_owned()),
+            tag: Some(tag.to_owned()),
+        });
     }
 }
 
@@ -400,14 +400,16 @@ mod tests {
     }
 
     #[test]
-    fn tags_token_with_deduped_tags_and_lemmas() {
+    fn tags_token_with_deduped_readings() {
         let mut tok = Token {
             text: "left".to_owned(),
             ..Default::default()
         };
-        fixture().tag_token(&mut tok);
-        // leave appears twice (VBD, VBN) -> one lemma; left -> the JJ analysis.
-        assert_eq!(tok.tags, vec!["VBD", "VBN", "JJ"]);
-        assert_eq!(tok.lemmas, vec!["leave", "left"]);
+        fixture().tag_token_as(&mut tok, "left");
+        let readings: Vec<_> = tok.lemmas().zip(tok.tags()).collect();
+        assert_eq!(
+            readings,
+            [("leave", "VBD"), ("leave", "VBN"), ("left", "JJ")]
+        );
     }
 }

@@ -47,7 +47,7 @@ fn engine(idx: usize) -> Option<&'static NativeEngine> {
 
 /// Run `analyze` over `text` for the language picked by `selector` — or the one pinned by the
 /// `RLT_FUZZ_LANG` env var, if set — and assert every token span is in-bounds, on a char boundary, and
-/// equal to its source slice. Segmentation, tokenization (incl. elision), FST + structural tagging,
+/// equal to its source slice. Segmentation, tokenization (incl. elision), FST tagging,
 /// normalization and disambiguation all do byte-offset arithmetic over arbitrary Unicode; an
 /// off-by-one surfaces here as a panic (a fuzz crash). A no-op when the chosen language is unbuilt.
 pub fn fuzz_analyze(selector: u8, text: &str) {

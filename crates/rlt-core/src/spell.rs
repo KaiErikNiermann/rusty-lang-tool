@@ -42,9 +42,12 @@ pub(crate) fn spelling_diagnostics<E: Engine>(
     let alphabet: Vec<char> = alphabet.chars().collect();
     let mut diagnostics = Vec::new();
     for token in &analysis.tokens {
-        // LT's spellers pass over immunized tokens (`HunspellRule.java:469`,
-        // `MorfologikSpellerRule.java:270`, v6.8).
-        if token.immunized || !is_checkable(&token.text, &alphabet) || engine.is_known(&token.text)
+        // LT's spellers pass over immunized tokens and those marked to ignore
+        // (`HunspellRule.java:469`, `MorfologikSpellerRule.java:270`, v6.8).
+        if token.immunized
+            || token.ignore_spelling
+            || !is_checkable(&token.text, &alphabet)
+            || engine.is_known(&token.text)
         {
             continue;
         }
@@ -206,13 +209,19 @@ mod tests {
     }
 
     #[test]
-    fn passes_over_immunized_tokens() {
+    fn passes_over_immunized_and_ignored_tokens() {
         let engine = FakeEngine { lexicon: &[] };
         let analysis = Analysis {
-            tokens: vec![Token {
-                immunized: true,
-                ..token("Sambal")
-            }],
+            tokens: vec![
+                Token {
+                    immunized: true,
+                    ..token("Sambal")
+                },
+                Token {
+                    ignore_spelling: true,
+                    ..token("Oelek")
+                },
+            ],
         };
         let diags = spelling_diagnostics(&engine, &analysis, ASCII_ALPHABET, "misspelled");
         assert_eq!(diags, []);

@@ -16,7 +16,8 @@ use std::path::Path;
 
 use nlprule::{Rules, Tokenizer};
 use rlt_core::{
-    Analysis, Diagnostic, Engine, GrammarChecker, Source, Span, Suggestion, Token, push_unique,
+    Analysis, Diagnostic, Engine, GrammarChecker, Reading, Source, Span, Suggestion, Token,
+    push_unique,
 };
 
 // The nlprule baseline runs its own pipeline from `text`, so it ignores the precomputed analysis.
@@ -159,23 +160,20 @@ impl Engine for VendoredEngine {
                     continue; // skip nlprule's sentence-boundary sentinels
                 }
                 let byte = token.span().byte();
-                let mut tags = Vec::new();
-                let mut lemmas = Vec::new();
+                let (start, end) = (byte.start, byte.end);
+                let mut token = Token::new(surface, Span { start, end });
                 for d in word.tags() {
-                    push_unique(&mut tags, d.pos().as_str());
-                    push_unique(&mut lemmas, d.lemma().as_str());
+                    // nlprule writes a word it has no tag or lemma for with an empty string.
+                    let given = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+                    let reading = Reading {
+                        lemma: given(d.lemma().as_str()),
+                        tag: given(d.pos().as_str()),
+                    };
+                    if !token.analyses.contains(&reading) {
+                        token.analyses.push(reading);
+                    }
                 }
-                tokens.push(Token {
-                    text: surface.to_owned(),
-                    span: Span {
-                        start: byte.start,
-                        end: byte.end,
-                    },
-                    tags,
-                    lemmas,
-                    chunks: None,
-                    immunized: false,
-                });
+                tokens.push(token);
             }
         }
         Analysis { tokens }

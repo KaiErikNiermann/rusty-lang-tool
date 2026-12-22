@@ -11,7 +11,7 @@ use rlt_morfologik::Dictionary;
 use rlt_morfologik::speller::Speller;
 use rlt_spell::LtSpelling;
 
-use crate::tagger::Tagger;
+use crate::tagger::{Tagger, add_analysis};
 use crate::{case, compound, is_combining_mark};
 
 /// The lexical half of the engine: the dictionary and how a word is looked up in it.
@@ -31,20 +31,17 @@ impl WordAnalyzer {
     /// `add_lowercase` (German at sentence start), its lower-case form's too; and, for an unknown
     /// word in a compounding language, those of its compound split.
     pub(crate) fn tag(&self, token: &mut Token, add_lowercase: bool) {
-        // Tag by the normalized lookup key (Arabic: tashkeel stripped) while preserving the
-        // token's surface text/span. en/de/ru + unvocalized input take the existing zero-alloc
-        // `tag_token` path; only marked input allocates a stripped key.
-        match (self.word_tagger, self.lookup_key(&token.text)) {
-            (WordTagger::English, _) => self.en_tag_token(token),
-            (WordTagger::Lookup, Cow::Borrowed(_)) => self.tagger.tag_token(token),
-            (WordTagger::Lookup, Cow::Owned(key)) => self.tagger.tag_token_as(token, &key),
+        let text = token.text.clone();
+        match self.word_tagger {
+            WordTagger::English => self.en_tag_token(token),
+            WordTagger::Lookup => self.tagger.tag_token_as(token, &self.lookup_key(&text)),
         }
         if add_lowercase {
             self.add_lowercase_analyses(token);
         }
         // Out-of-lexicon word + a compounding language → try a compound split, taking the head
         // constituent's analyses (so e.g. German `Haustür` is tagged, not flagged unknown).
-        if token.tags.is_empty() {
+        if token.analyses.is_empty() {
             if let Some(rules) = self.compounds {
                 // LT's GermanTagger tries a compound split first and only then a
                 // dash-linked word's last part.
@@ -52,8 +49,7 @@ impl WordAnalyzer {
                     .or_else(|| compound::analyze_hyphenated(&token.text, &self.tagger, rules))
                 {
                     for wd in &analyses {
-                        push_unique(&mut token.tags, &wd.tag);
-                        push_unique(&mut token.lemmas, &wd.lemma);
+                        add_analysis(token, &wd.lemma, &wd.tag);
                     }
                 }
             }
@@ -90,8 +86,7 @@ impl WordAnalyzer {
         }
         if let Some(analyses) = self.tagger.analyses(&lower) {
             for wd in &analyses {
-                push_unique(&mut token.tags, &wd.tag);
-                push_unique(&mut token.lemmas, &wd.lemma);
+                add_analysis(token, &wd.lemma, &wd.tag);
             }
         }
     }
@@ -187,19 +182,14 @@ impl NativeLexicon {
 
 impl Lexicon for NativeLexicon {
     fn word_tags(&self, word: &str) -> Vec<String> {
-        let mut token = Token {
-            text: word.to_owned(),
-            span: Span {
-                start: 0,
-                end: word.len(),
-            },
-            tags: Vec::new(),
-            lemmas: Vec::new(),
-            chunks: None,
-            immunized: false,
-        };
+        let end = word.len();
+        let mut token = Token::new(word, Span { start: 0, end });
         self.words.tag(&mut token, self.first_word_lowercase);
-        token.tags
+        let mut tags = Vec::new();
+        for tag in token.tags() {
+            push_unique(&mut tags, tag);
+        }
+        tags
     }
 
     /// LT's `FindSuggestionsFilter` keeps one `MorfologikSpeller` with edit distance 1 (its

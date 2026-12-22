@@ -7,14 +7,19 @@
 //! [`rlt_ir::TokenPat`] so the runtime matcher can run these rules with the exact same engine it uses
 //! for grammar rules.
 //!
-//! Constructs we can't faithfully run become [`TagAction::Unsupported`] (a `<match>` postag-synthesis,
-//! `<unify>`, `filterall`, `ignore_spelling`). `chunk`/`chunk_re` constraints are lowered; the
-//! disambiguator runs a rule that has them only on a sentence that carries chunk tags:
-//! the rule is kept and named, but inert — so coverage stays a computed number, not a silent drop.
+//! Rules keep the order of the file, which is the order LT runs them in, and languages whose LT
+//! disambiguator asks for it get the rules of `disambiguation-global.xml` after their own
+//! (`XmlRuleDisambiguator`, v6.8, lines 53-72).
+//!
+//! A rule with something we can't run faithfully becomes [`TagAction::Unsupported`]: it is kept and
+//! named but does nothing, so coverage stays a computed number and not a silent drop.
+
+use std::collections::HashMap;
 
 use anyhow::{Context, Result, anyhow};
 use rlt_ir::{
-    ChunkPat, Construct, DisambigRule, ExceptionPat, ExceptionScope, TagAction, TokenPat,
+    BackRef, BackRefSynth, Case, ChunkPat, Construct, DisambigRule, ExceptionPat, ExceptionScope,
+    NewReading, RefToken, TagAction, TagSelect, TokenPat, UnifyFeature,
 };
 use serde::Deserialize;
 
@@ -32,6 +37,16 @@ pub struct DisambigReport {
     pub applicable: usize,
 }
 
+impl DisambigReport {
+    fn new(rules: Vec<DisambigRule>) -> Self {
+        let applicable = rules.iter().filter(|r| !r.action.is_unsupported()).count();
+        Self { rules, applicable }
+    }
+}
+
+/// A feature's values, each with the token test a reading having it passes, in file order.
+type Values = Vec<(String, TokenPat)>;
+
 /// Parse and lower `disambiguation.xml` at `path` into IR rules.
 ///
 /// # Errors
@@ -41,54 +56,90 @@ pub fn lower_disambiguation(path: &std::path::Path) -> Result<DisambigReport> {
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let xml = expand_entities(&raw, path.parent())
         .with_context(|| format!("expanding entities in {}", path.display()))?;
-    let parsed: XRules = quick_xml::de::from_str(&xml)
-        .with_context(|| format!("deserializing {}", path.display()))?;
-
-    let mut rules = Vec::new();
-    for group in &parsed.rulegroup {
-        for rule in &group.rule {
-            rules.push(lower_rule(rule, group.id.as_deref()));
-        }
-    }
-    for rule in &parsed.rule {
-        rules.push(lower_rule(rule, None));
-    }
-    let applicable = rules.iter().filter(|r| !r.action.is_unsupported()).count();
-    Ok(DisambigReport { rules, applicable })
+    let rules = lower_xml(&xml).with_context(|| format!("deserializing {}", path.display()))?;
+    Ok(DisambigReport::new(rules))
 }
 
-/// Lower `disambiguation.xml` and serialize the rules to an rkyv artifact at `out`.
+/// Lower a `<rules>` document whose entities are expanded.
+fn lower_xml(xml: &str) -> Result<Vec<DisambigRule>, quick_xml::DeError> {
+    let parsed: XRules = quick_xml::de::from_str(xml)?;
+    let mut rules = Vec::new();
+    let mut unification: HashMap<String, Values> = HashMap::new();
+    for item in &parsed.items {
+        match item {
+            XItem::Unification(u) => {
+                let values = u
+                    .equivalence
+                    .iter()
+                    .filter_map(|e| Some((e.r#type.clone(), lower_token(&e.token, false)?)));
+                unification
+                    .entry(u.feature.clone())
+                    .or_default()
+                    .extend(values);
+            }
+            XItem::Rulegroup(group) => {
+                for rule in &group.rule {
+                    let shared = &group.antipattern;
+                    rules.push(lower_rule(rule, group.id.as_deref(), shared, &unification));
+                }
+            }
+            XItem::Rule(rule) => rules.push(lower_rule(rule, None, &[], &unification)),
+        }
+    }
+    Ok(rules)
+}
+
+/// Lower `disambiguation.xml`, then `global` (`disambiguation-global.xml`) if given, and serialize
+/// the rules to an rkyv artifact at `out`.
 ///
 /// # Errors
 /// Returns an error if the XML can't be parsed or the artifact can't be written.
 pub fn convert_disambiguation(
     disambig_path: &std::path::Path,
+    global: Option<&std::path::Path>,
     out: &std::path::Path,
 ) -> Result<DisambigReport> {
-    let report = lower_disambiguation(disambig_path)?;
+    let mut rules = lower_disambiguation(disambig_path)?.rules;
+    if let Some(global) = global {
+        rules.extend(lower_disambiguation(global)?.rules);
+    }
+    let report = DisambigReport::new(rules);
     let bytes = rlt_ir::serialize_disambig(&report.rules)
         .map_err(|e| anyhow!("serializing disambiguation rules: {e}"))?;
     std::fs::write(out, &bytes).with_context(|| format!("writing {}", out.display()))?;
     Ok(report)
 }
 
-/// Lower one `<rule>` into a [`DisambigRule`]. The action is [`TagAction::Unsupported`] if the pattern
-/// uses a construct we can't run (a `<match>` token, `<unify>`) or the `<disambig>` action
-/// isn't one we apply.
-fn lower_rule(rule: &XRule, group_id: Option<&str>) -> DisambigRule {
+/// Lower one `<rule>`, with the antipatterns its group shares, into a [`DisambigRule`]. The action is
+/// [`TagAction::Unsupported`] if the pattern or the `<disambig>` element holds something we don't run.
+fn lower_rule(
+    rule: &XRule,
+    group_id: Option<&str>,
+    shared_antipatterns: &[XPattern],
+    unification: &HashMap<String, Values>,
+) -> DisambigRule {
     let id = rule
         .id
         .as_deref()
         .or(group_id)
         .unwrap_or("DISAMBIG")
         .to_owned();
-    let mut pattern = Vec::new();
-    let supported_pattern = match &rule.pattern {
-        // `<pattern case_sensitive="yes">` applies to the pattern's tokens unless a token says
-        // otherwise (98 such patterns in en, 284 in de).
-        Some(p) => lower_items(&p.items, &mut pattern, is_yes(p.case_sensitive.as_deref())),
-        None => false,
+    // `<pattern case_sensitive="yes">` applies to the pattern's tokens unless a token says
+    // otherwise (98 such patterns in en, 284 in de).
+    let lower = |p: &XPattern| {
+        let mut lowerer = PatternLowerer {
+            case_sensitive: is_yes(p.case_sensitive.as_deref()),
+            unification,
+            out: Vec::new(),
+        };
+        (lowerer.items(&p.items).is_some() && !lowerer.out.is_empty()).then_some(lowerer.out)
     };
+    let pattern = rule.pattern.as_ref().and_then(lower);
+    let action = match (&pattern, &rule.disambig) {
+        (Some(_), Some(d)) => lower_action(d),
+        _ => TagAction::Unsupported,
+    };
+    let mut pattern = pattern.unwrap_or_default();
     // The filter goes last, as in a grammar rule; the matcher applies the ones it ports and leaves a
     // rule with any other inert.
     if let Some(f) = &rule.filter {
@@ -97,23 +148,12 @@ fn lower_rule(rule: &XRule, group_id: Option<&str>) -> DisambigRule {
             args: f.args.clone(),
         });
     }
-    let action = if supported_pattern && !pattern.is_empty() {
-        rule.disambig
-            .as_ref()
-            .map_or(TagAction::Unsupported, lower_action)
-    } else {
-        TagAction::Unsupported
-    };
     // Antipatterns suppress the action in excluded contexts. Drop (don't fail the rule for) any with an
     // unmatchable token — a missing antipattern only costs precision, mirroring the grammar matcher.
-    let antipatterns = rule
-        .antipattern
+    let antipatterns = shared_antipatterns
         .iter()
-        .filter_map(|a| {
-            let mut ap = Vec::new();
-            let case_sensitive = is_yes(a.case_sensitive.as_deref());
-            (lower_items(&a.items, &mut ap, case_sensitive) && !ap.is_empty()).then_some(ap)
-        })
+        .chain(&rule.antipattern)
+        .filter_map(lower)
         .collect();
     DisambigRule {
         id,
@@ -123,53 +163,150 @@ fn lower_rule(rule: &XRule, group_id: Option<&str>) -> DisambigRule {
     }
 }
 
-/// Lower an ordered list of pattern items into constructs, returning `false` if any is unsupported
-/// (a `<match>` token, `<unify>`) — in which case the rule must not run.
-fn lower_items(items: &[XPatItem], out: &mut Vec<Construct>, case_sensitive: bool) -> bool {
-    for item in items {
-        match item {
-            XPatItem::Token(t) => match lower_token(t, case_sensitive) {
-                Some(p) => out.push(Construct::Token(p)),
-                None => return false,
-            },
-            XPatItem::Marker(m) => {
-                out.push(Construct::MarkerStart);
-                if !lower_items(&m.items, out, case_sensitive) {
-                    return false;
+/// Lowers a pattern's items into constructs, in order.
+struct PatternLowerer<'a> {
+    /// The enclosing pattern's `case_sensitive`.
+    case_sensitive: bool,
+    unification: &'a HashMap<String, Values>,
+    out: Vec<Construct>,
+}
+
+impl PatternLowerer<'_> {
+    /// Lower `items`; `None` if any is unsupported, in which case the rule must not run.
+    fn items(&mut self, items: &[XPatItem]) -> Option<()> {
+        for item in items {
+            match item {
+                XPatItem::Token(t) => {
+                    let token = lower_token(t, self.case_sensitive)?;
+                    self.out.push(match t.r#match.as_slice() {
+                        [] => Construct::Token(token),
+                        [m] => lower_ref_token(token, m)?,
+                        _ => return None,
+                    });
                 }
-                out.push(Construct::MarkerEnd);
+                XPatItem::Marker(m) => {
+                    self.region(Construct::MarkerStart, &m.items, Construct::MarkerEnd)?;
+                }
+                XPatItem::And(g) => {
+                    let alts = self.group(g)?;
+                    self.out.push(Construct::And(alts));
+                }
+                XPatItem::Or(g) => {
+                    let alts = self.group(g)?;
+                    self.out.push(Construct::Or(alts));
+                }
+                XPatItem::Unify(u) => {
+                    let start = Construct::UnifyStart {
+                        features: self.features(&u.items)?,
+                        negate: is_yes(u.negate.as_deref()),
+                    };
+                    self.region(start, &u.items, Construct::UnifyEnd)?;
+                }
+                XPatItem::UnifyIgnore(u) => self.region(
+                    Construct::UnifyIgnoreStart,
+                    &u.items,
+                    Construct::UnifyIgnoreEnd,
+                )?,
+                XPatItem::Feature(_) => {} // read by `features`
             }
-            XPatItem::And(g) => match lower_group(g, case_sensitive) {
-                Some(alts) => out.push(Construct::And(alts)),
-                None => return false,
-            },
-            XPatItem::Or(g) => match lower_group(g, case_sensitive) {
-                Some(alts) => out.push(Construct::Or(alts)),
-                None => return false,
-            },
-            // No unification support — the rule can't run faithfully.
-            XPatItem::Unify(_) | XPatItem::Feature(_) => return false,
         }
+        Some(())
     }
-    true
+
+    fn region(&mut self, start: Construct, items: &[XPatItem], end: Construct) -> Option<()> {
+        self.out.push(start);
+        self.items(items)?;
+        self.out.push(end);
+        Some(())
+    }
+
+    /// Lower an `<and>`/`<or>` group's tokens.
+    fn group(&self, g: &XGroup) -> Option<Vec<TokenPat>> {
+        let alts: Option<Vec<TokenPat>> = g
+            .token
+            .iter()
+            .map(|t| {
+                t.r#match
+                    .is_empty()
+                    .then(|| lower_token(t, self.case_sensitive))?
+            })
+            .collect();
+        alts.filter(|a| !a.is_empty())
+    }
+
+    /// The `<feature>`s among a `<unify>`'s children, with the values each asks for: the `<type>`s
+    /// it names, or all of the feature's. `None` if one is not defined.
+    fn features(&self, items: &[XPatItem]) -> Option<Vec<UnifyFeature>> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                XPatItem::Feature(f) => Some(f),
+                _ => None,
+            })
+            .map(|f| {
+                let all = self.unification.get(&f.id)?;
+                let values = if f.r#type.is_empty() {
+                    all.clone()
+                } else {
+                    f.r#type
+                        .iter()
+                        .map(|t| all.iter().find(|(name, _)| *name == t.id).cloned())
+                        .collect::<Option<_>>()?
+                };
+                Some(UnifyFeature {
+                    name: f.id.clone(),
+                    values,
+                })
+            })
+            .collect()
+    }
 }
 
-/// Lower an `<and>`/`<or>` group's tokens, or `None` if any token is unsupported.
-fn lower_group(g: &XGroup, case_sensitive: bool) -> Option<Vec<TokenPat>> {
-    let alts: Option<Vec<TokenPat>> = g
-        .token
-        .iter()
-        .map(|t| lower_token(t, case_sensitive))
-        .collect();
-    alts.filter(|a| !a.is_empty())
-}
-
-/// Lower a `<token>` to a [`TokenPat`], or `None` if it carries a `<match>` back-reference.
-/// `pattern_case_sensitive` is the enclosing pattern's `case_sensitive`.
-fn lower_token(t: &XToken, pattern_case_sensitive: bool) -> Option<TokenPat> {
-    if !t.r#match.is_empty() {
+/// `token` with its `<match no="N"/>` child `m`; `None` for `setpos="yes"`, which would replace the
+/// token's POS test (`PatternToken.doCompile`).
+fn lower_ref_token(mut token: TokenPat, m: &XMatch) -> Option<Construct> {
+    if is_yes(m.setpos.as_deref()) {
         return None;
     }
+    let no = m.no?;
+    // LT appends the placeholder to the token's text (`DisambiguationRuleHandler`, `MATCH`).
+    token.text = Some(format!("{}\\{no}", token.text.unwrap_or_default()));
+    let back_ref = BackRef {
+        no,
+        case: case_conversion(m.case_conversion.as_deref())?,
+        transform: m.regexp_match.clone().zip(m.regexp_replace.clone()),
+        synth: m.postag.as_ref().map(|postag| BackRefSynth {
+            postag: postag.clone(),
+            postag_regexp: is_yes(m.postag_regexp.as_deref()),
+            postag_replace: m.postag_replace.clone(),
+        }),
+    };
+    Some(Construct::RefToken(Box::new(RefToken { token, back_ref })))
+}
+
+/// LT's `Match.CaseConversion` by its XML name; `None` for an unknown one.
+fn case_conversion(name: Option<&str>) -> Option<Case> {
+    Some(match name.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("none") => Case::Keep,
+        Some("startlower") => Case::StartLower,
+        Some("startupper") => Case::StartUpper,
+        Some("firstupper") => Case::FirstUpper,
+        Some("allupper") => Case::Upper,
+        Some("alllower") => Case::Lower,
+        Some("preserve") => Case::Preserve,
+        Some(_) => return None,
+    })
+}
+
+/// Lower a `<token>`'s own attributes to a [`TokenPat`]. `pattern_case_sensitive` is the enclosing
+/// pattern's `case_sensitive`.
+fn lower_token(t: &XToken, pattern_case_sensitive: bool) -> Option<TokenPat> {
+    let int = |v: &Option<String>| -> Option<Option<i32>> {
+        match v {
+            Some(v) => v.trim().parse().ok().map(Some),
+            None => Some(None),
+        }
+    };
     let mut token = TokenPat {
         text: trimmed(t.text.as_deref()),
         postag: t.postag.clone(),
@@ -178,9 +315,9 @@ fn lower_token(t: &XToken, pattern_case_sensitive: bool) -> Option<TokenPat> {
         negate_pos: is_yes(t.negate_pos.as_deref()),
         negate: is_yes(t.negate.as_deref()),
         inflected: is_yes(t.inflected.as_deref()),
-        min: t.min,
-        max: t.max,
-        skip: t.skip,
+        min: int(&t.min)?,
+        max: int(&t.max)?,
+        skip: int(&t.skip)?,
         case_sensitive: false, // resolved below
         space_before: space_before(t.spacebefore.as_deref()),
         exceptions: t.exception.iter().map(lower_exception).collect(),
@@ -234,40 +371,51 @@ fn lower_exception(e: &XException) -> ExceptionPat {
     }
 }
 
-/// Lower a `<disambig>` element into a [`TagAction`]. A `<match>` child means postag synthesis we
-/// don't support; `filterall`/`unify`/`ignore_spelling` aren't applied.
+/// Lower a `<disambig>` element into a [`TagAction`], as `DisambiguationRuleHandler` reads it and
+/// `DisambiguationPatternRuleReplacer.executeAction` (v6.8) uses it: which of the `postag`, the
+/// `<wd>`s and the `<match>` counts depends on the action.
 fn lower_action(d: &XDisambig) -> TagAction {
-    if !d.r#match.is_empty() {
-        return TagAction::Unsupported;
-    }
-    // Readings: the `<disambig postag=…>` shorthand and each `<wd pos=… lemma=…>` child.
-    let mut postags: Vec<String> = d.postag.iter().cloned().collect();
-    let mut lemmas = Vec::new();
-    for wd in &d.wd {
-        if let Some(p) = &wd.pos {
-            postags.push(p.clone());
+    let readings: Vec<NewReading> =
+        d.wd.iter()
+            .map(|wd| NewReading {
+                text: wd.text.clone().filter(|t| !t.is_empty()),
+                lemma: wd.lemma.clone(),
+                tag: wd.pos.clone(),
+            })
+            .collect();
+    let select = || {
+        // Only the last `<match>` counts (`posSelector`). None of LT's uses more than its tags.
+        let m = d.r#match.last()?;
+        let plain = m.setpos.is_none()
+            && m.case_conversion.is_none()
+            && m.regexp_match.is_none()
+            && trimmed(m.text.as_deref()).is_none();
+        Some(TagSelect {
+            postag: m.postag.clone().filter(|_| plain)?,
+            regexp: is_yes(m.postag_regexp.as_deref()),
+            replace: m.postag_replace.clone(),
+        })
+    };
+    let has_match = !d.r#match.is_empty();
+    let action = d.action.as_deref().unwrap_or("replace");
+    match (action, d.postag.clone()) {
+        ("filter", Some(postag)) if !has_match => TagAction::Filter(postag),
+        ("replace", _) if !readings.is_empty() => TagAction::Replace(readings),
+        ("replace" | "filter", _) if has_match => {
+            select().map_or(TagAction::Unsupported, TagAction::Select)
         }
-        if let Some(l) = &wd.lemma {
-            lemmas.push(l.clone());
+        ("replace", postag) => TagAction::ReplaceTag(postag),
+        ("add", _) => TagAction::Add(readings),
+        ("addchunk", _) => {
+            TagAction::AddChunk(readings.into_iter().filter_map(|r| r.tag).collect())
         }
-    }
-    let postag_regexp = is_yes(d.postag_regexp.as_deref());
-    match d.action.as_deref().unwrap_or("replace") {
-        "replace" => TagAction::Replace { postags, lemmas },
-        "add" => TagAction::Add { postags, lemmas },
-        "remove" => TagAction::Remove {
-            postags,
-            lemmas,
-            postag_regexp,
-        },
-        // LT matches a filter's postag as a regex whether or not `postag_regexp` is set
-        // (`DisambiguationPatternRuleReplacer`, FILTER, v6.8): `postag="NN.*"` keeps the NN readings.
-        "filter" => TagAction::Filter {
-            postags,
-            postag_regexp: true,
-        },
-        "immunize" => TagAction::Immunize,
-        _ => TagAction::Unsupported, // filterall, unify, ignore_spelling
+        ("remove", _) if !readings.is_empty() => TagAction::Remove(readings),
+        ("remove", Some(postag)) if !postag.is_empty() => TagAction::RemoveTag(postag),
+        ("filterall", _) => TagAction::FilterAll,
+        ("unify", _) => TagAction::Unify,
+        ("immunize", _) => TagAction::Immunize,
+        ("ignore_spelling", _) => TagAction::IgnoreSpelling,
+        _ => TagAction::Unsupported,
     }
 }
 
@@ -285,16 +433,40 @@ fn is_yes(v: Option<&str>) -> bool {
 
 #[derive(Debug, Deserialize)]
 struct XRules {
+    #[serde(rename = "$value", default)]
+    items: Vec<XItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum XItem {
+    Unification(XUnification),
+    Rulegroup(XRulegroup),
+    Rule(XRule),
+}
+
+/// `<unification feature="number">`: the values of a feature that `<unify>` compares.
+#[derive(Debug, Deserialize)]
+struct XUnification {
+    #[serde(rename = "@feature")]
+    feature: String,
     #[serde(default)]
-    rulegroup: Vec<XRulegroup>,
-    #[serde(default)]
-    rule: Vec<XRule>,
+    equivalence: Vec<XEquivalence>,
+}
+
+#[derive(Debug, Deserialize)]
+struct XEquivalence {
+    #[serde(rename = "@type")]
+    r#type: String,
+    token: XToken,
 }
 
 #[derive(Debug, Deserialize)]
 struct XRulegroup {
     #[serde(rename = "@id")]
     id: Option<String>,
+    #[serde(default)]
+    antipattern: Vec<XPattern>,
     #[serde(default)]
     rule: Vec<XRule>,
 }
@@ -342,9 +514,57 @@ enum XPatItem {
     #[serde(rename = "or")]
     Or(XGroup),
     #[serde(rename = "unify")]
-    Unify(serde::de::IgnoredAny),
+    Unify(XUnify),
+    #[serde(rename = "unify-ignore")]
+    UnifyIgnore(XMarker),
     #[serde(rename = "feature")]
-    Feature(serde::de::IgnoredAny),
+    Feature(XFeature),
+}
+
+/// `<unify>`: its `<feature>`s, then the pattern items that must agree in them.
+#[derive(Debug, Deserialize)]
+struct XUnify {
+    #[serde(rename = "@negate")]
+    negate: Option<String>,
+    #[serde(rename = "$value", default)]
+    items: Vec<XPatItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct XFeature {
+    #[serde(rename = "@id")]
+    id: String,
+    #[serde(default)]
+    r#type: Vec<XType>,
+}
+
+#[derive(Debug, Deserialize)]
+struct XType {
+    #[serde(rename = "@id")]
+    id: String,
+}
+
+/// A `<match>`, in a token or in a `<disambig>`.
+#[derive(Debug, Deserialize)]
+struct XMatch {
+    #[serde(rename = "@no")]
+    no: Option<usize>,
+    #[serde(rename = "@postag")]
+    postag: Option<String>,
+    #[serde(rename = "@postag_regexp")]
+    postag_regexp: Option<String>,
+    #[serde(rename = "@postag_replace")]
+    postag_replace: Option<String>,
+    #[serde(rename = "@regexp_match")]
+    regexp_match: Option<String>,
+    #[serde(rename = "@regexp_replace")]
+    regexp_replace: Option<String>,
+    #[serde(rename = "@case_conversion")]
+    case_conversion: Option<String>,
+    #[serde(rename = "@setpos")]
+    setpos: Option<String>,
+    #[serde(rename = "$text")]
+    text: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -376,11 +596,11 @@ struct XToken {
     #[serde(rename = "@inflected")]
     inflected: Option<String>,
     #[serde(rename = "@min")]
-    min: Option<i32>,
+    min: Option<String>,
     #[serde(rename = "@max")]
-    max: Option<i32>,
+    max: Option<String>,
     #[serde(rename = "@skip")]
-    skip: Option<i32>,
+    skip: Option<String>,
     #[serde(rename = "@case_sensitive")]
     case_sensitive: Option<String>,
     #[serde(rename = "@chunk")]
@@ -392,7 +612,7 @@ struct XToken {
     #[serde(default)]
     exception: Vec<XException>,
     #[serde(default, rename = "match")]
-    r#match: Vec<serde::de::IgnoredAny>,
+    r#match: Vec<XMatch>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -425,12 +645,10 @@ struct XDisambig {
     action: Option<String>,
     #[serde(rename = "@postag")]
     postag: Option<String>,
-    #[serde(rename = "@postag_regexp")]
-    postag_regexp: Option<String>,
     #[serde(default)]
     wd: Vec<XWd>,
     #[serde(default, rename = "match")]
-    r#match: Vec<serde::de::IgnoredAny>,
+    r#match: Vec<XMatch>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -439,21 +657,144 @@ struct XWd {
     pos: Option<String>,
     #[serde(rename = "@lemma")]
     lemma: Option<String>,
+    #[serde(rename = "$text")]
+    text: Option<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The rules of `body`, the inside of a `<rules>` element.
+    fn lower(body: &str) -> Vec<DisambigRule> {
+        lower_xml(&format!("<rules>{body}</rules>")).expect("lower")
+    }
+
+    fn only(body: &str) -> DisambigRule {
+        let mut rules = lower(body);
+        assert_eq!(rules.len(), 1);
+        rules.remove(0)
+    }
+
+    /// LT runs the rules in the order of the file, whether or not they are in a group, and a
+    /// group's antipatterns apply to each of its rules.
+    #[test]
+    fn rules_keep_the_order_of_the_file() {
+        let rule = |id: &str| {
+            format!(
+                "<rule id=\"{id}\"><pattern><token>x</token></pattern><disambig postag=\"NN\"/></rule>"
+            )
+        };
+        let rules = lower(&format!(
+            "{}<rulegroup id=\"G\"><antipattern><token>y</token></antipattern>{}{}</rulegroup>{}",
+            rule("A"),
+            rule("B"),
+            rule("C"),
+            rule("D")
+        ));
+        let seen: Vec<(&str, usize)> = rules
+            .iter()
+            .map(|r| (r.id.as_str(), r.antipatterns.len()))
+            .collect();
+        assert_eq!(seen, [("A", 0), ("B", 1), ("C", 1), ("D", 0)]);
+    }
+
+    #[test]
+    fn unify_carries_the_values_of_its_features() {
+        let rule = only(
+            "<unification feature=\"number\">\
+             <equivalence type=\"sg\"><token postag=\".*:SIN\" postag_regexp=\"yes\"/></equivalence>\
+             <equivalence type=\"pl\"><token postag=\".*:PLU\" postag_regexp=\"yes\"/></equivalence>\
+             </unification>\
+             <rule id=\"U\"><pattern><unify><feature id=\"number\"/><token>a</token>\
+             <unify-ignore><token>b</token></unify-ignore><token>c</token></unify></pattern>\
+             <disambig action=\"unify\"/></rule>",
+        );
+        assert!(matches!(rule.action, TagAction::Unify));
+        let [
+            Construct::UnifyStart {
+                features,
+                negate: false,
+            },
+            Construct::Token(_),
+            Construct::UnifyIgnoreStart,
+            Construct::Token(_),
+            Construct::UnifyIgnoreEnd,
+            Construct::Token(_),
+            Construct::UnifyEnd,
+        ] = rule.pattern.as_slice()
+        else {
+            panic!("{:?}", rule.pattern);
+        };
+        let values: Vec<&str> = features[0].values.iter().map(|v| v.0.as_str()).collect();
+        assert_eq!(
+            (features[0].name.as_str(), values),
+            ("number", vec!["sg", "pl"])
+        );
+    }
+
+    /// What each `<disambig>` element of LT's files turns into.
+    #[test]
+    fn actions_follow_lt() {
+        let action = |disambig: &str| {
+            only(&format!(
+                "<rule><pattern><token>x</token></pattern>{disambig}</rule>"
+            ))
+            .action
+        };
+        let wd = NewReading {
+            text: Some("t".to_owned()),
+            lemma: Some("l".to_owned()),
+            tag: Some("P".to_owned()),
+        };
+        let wd_xml = "<wd lemma=\"l\" pos=\"P\">t</wd>";
+        assert!(matches!(action("<disambig postag=\"NN\"/>"),
+            TagAction::ReplaceTag(Some(t)) if t == "NN"));
+        assert!(matches!(action(&format!("<disambig>{wd_xml}</disambig>")),
+            TagAction::Replace(r) if r == [wd.clone()]));
+        assert!(
+            matches!(action(&format!("<disambig action=\"add\">{wd_xml}</disambig>")),
+            TagAction::Add(r) if r == [wd.clone()])
+        );
+        assert!(
+            matches!(action(&format!("<disambig action=\"remove\">{wd_xml}</disambig>")),
+            TagAction::Remove(r) if r == [wd.clone()])
+        );
+        assert!(
+            matches!(action("<disambig action=\"remove\" postag=\"V.*\"/>"),
+            TagAction::RemoveTag(t) if t == "V.*")
+        );
+        assert!(
+            matches!(action("<disambig action=\"filter\" postag=\"V.*\"/>"),
+            TagAction::Filter(t) if t == "V.*")
+        );
+        assert!(matches!(
+            action("<disambig action=\"filter\"><match no=\"1\" postag=\"V.*\" postag_regexp=\"yes\"/></disambig>"),
+            TagAction::Select(s) if s.postag == "V.*" && s.regexp));
+        assert!(matches!(
+            action("<disambig action=\"filterall\"/>"),
+            TagAction::FilterAll
+        ));
+        assert!(matches!(
+            action("<disambig action=\"ignore_spelling\"/>"),
+            TagAction::IgnoreSpelling
+        ));
+        // LT adds nothing for an `add` without `<wd>` (SECOND_LARGEST_JJS, en).
+        assert!(
+            matches!(action("<disambig action=\"add\" postag=\"JJS\"/>"),
+            TagAction::Add(r) if r.is_empty())
+        );
+        assert!(action("<disambig action=\"unknown\"/>").is_unsupported());
+    }
+
     /// `chunk` and `chunk_re` are lowered on plain tokens and inside `<and>` (E_NP_VBP, en).
     #[test]
     fn chunk_constraints_are_lowered() {
-        let xml = "<rules><rule id=\"X\"><pattern>\
+        let xml = "<rule id=\"X\"><pattern>\
                    <and><token chunk=\"E-NP-plural\"/><token postag=\"NNS\"/></and>\
                    <marker><token chunk_re=\"B-VP|I-VP\"/></marker></pattern>\
-                   <disambig postag=\"VBP\"/></rule></rules>";
-        let parsed: XRules = quick_xml::de::from_str(xml).expect("parse");
-        let rule = lower_rule(&parsed.rule[0], None);
+                   <disambig postag=\"VBP\"/></rule>";
+        let rule = only(xml);
         let chunks: Vec<Option<(String, bool)>> = rule
             .pattern
             .iter()
@@ -478,13 +819,12 @@ mod tests {
     /// A rule's `<filter>` is kept as the pattern's last construct (IGNORE_ENGLISH_WORDS2, de).
     #[test]
     fn filters_are_kept() {
-        let xml = "<rules><rule id=\"X\"><pattern><token postag=\"_english_ignore_\"/>\
+        let xml = "<rule id=\"X\"><pattern><token postag=\"_english_ignore_\"/>\
                    <marker><token regexp=\"yes\">[a-z]+</token></marker></pattern>\
                    <filter class=\"org.languagetool.rules.IsEnglishWordFilter\" \
                    args=\"formPositions:2\"/>\
-                   <disambig action=\"add\"><wd pos=\"_english_ignore_\"/></disambig></rule></rules>";
-        let parsed: XRules = quick_xml::de::from_str(xml).expect("parse");
-        let rule = lower_rule(&parsed.rule[0], None);
+                   <disambig action=\"add\"><wd pos=\"_english_ignore_\"/></disambig></rule>";
+        let rule = only(xml);
         assert!(matches!(
             rule.pattern.last(),
             Some(Construct::Opaque { class, args })
@@ -497,11 +837,10 @@ mod tests {
     /// case-sensitive (98 such patterns in en, 284 in de) — else uppercase regexes mis-tag.
     #[test]
     fn pattern_case_sensitive_propagates_in_disambig() {
-        let xml = "<rules><rule id=\"X\"><pattern case_sensitive=\"yes\">\
+        let xml = "<rule id=\"X\"><pattern case_sensitive=\"yes\">\
                    <token regexp=\"yes\">[A-Z]+</token></pattern>\
-                   <disambig postag=\"NNP\"/></rule></rules>";
-        let parsed: XRules = quick_xml::de::from_str(xml).expect("parse");
-        let rule = lower_rule(&parsed.rule[0], None);
+                   <disambig postag=\"NNP\"/></rule>";
+        let rule = only(xml);
         assert!(
             rule.pattern
                 .iter()
@@ -514,13 +853,12 @@ mod tests {
     /// dropping them inverts or misplaces the constraint.
     #[test]
     fn negate_pos_scope_and_spacebefore_are_lowered() {
-        let xml = "<rules><rule id=\"X\"><pattern>\
+        let xml = "<rule id=\"X\"><pattern>\
                    <token postag=\"V.*\" postag_regexp=\"yes\" negate_pos=\"yes\" spacebefore=\"no\">\
                    <exception postag=\"N\" negate_pos=\"yes\" scope=\"next\" spacebefore=\"yes\"/>\
                    </token></pattern>\
-                   <disambig postag=\"NNP\"/></rule></rules>";
-        let parsed: XRules = quick_xml::de::from_str(xml).expect("parse");
-        let rule = lower_rule(&parsed.rule[0], None);
+                   <disambig postag=\"NNP\"/></rule>";
+        let rule = only(xml);
         let Some(Construct::Token(t)) = rule.pattern.first() else {
             panic!("expected a token, got {:?}", rule.pattern);
         };
@@ -550,20 +888,8 @@ mod tests {
         // The file has ~1061 <disambig> actions; most should lower to an applicable action.
         let n = report.rules.len();
         let applied = report.applicable;
-        let action_mix =
-            |f: fn(&TagAction) -> bool| report.rules.iter().filter(|r| f(&r.action)).count();
-        eprintln!(
-            "disambig: {n} rules, {applied} applicable | replace={} add={} remove={} filter={} unsupported={}",
-            action_mix(|a| matches!(a, TagAction::Replace { .. })),
-            action_mix(|a| matches!(a, TagAction::Add { .. })),
-            action_mix(|a| matches!(a, TagAction::Remove { .. })),
-            action_mix(|a| matches!(a, TagAction::Filter { .. })),
-            action_mix(TagAction::is_unsupported),
-        );
+        eprintln!("disambig: {n} rules, {applied} applicable");
         assert!(n > 800, "expected ~1000 rules, got {n}");
-        assert!(
-            applied > 500,
-            "expected most rules applicable, got {applied}"
-        );
+        assert_eq!(applied, n, "a rule of LT's file is not run");
     }
 }

@@ -782,7 +782,7 @@ fn insert_comma(m: &Matched<'_>) -> Option<Verdict> {
     // `patternTokenPos`: the match's first token, counted from its sentence's start token.
     let sentence = (0..=start).rev().find(|&i| m.is_sentence_start(i))?;
     let has = |t: Option<&Token>, prefix: &str| {
-        t.is_some_and(|t| t.tags.iter().any(|tag| tag.starts_with(prefix)))
+        t.is_some_and(|t| t.tags().any(|tag| tag.starts_with(prefix)))
     };
     // For a one-token match LT's `patternTokens[1]` (`InsertCommaFilter.java:86`) throws, and
     // only when a four-word suggestion reaches that test; here that test is false instead.

@@ -44,10 +44,5 @@
       "feeds": "tagger.rkyv",
       "optional": true
     }
-  },
-  "tagset_values": {
-    "digit_tag": "DET-NUM-CARD",
-    "oov_tag": "UNKNOWN",
-    "punctuation_tag": "PON"
   }
 }

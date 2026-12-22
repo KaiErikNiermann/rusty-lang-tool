@@ -115,17 +115,11 @@ pub(crate) fn tokenize(
         } else {
             raw.to_owned()
         };
-        out.push(Token {
-            text,
-            span: Span {
-                start: base + start,
-                end: base + end,
-            },
-            tags: Vec::new(),
-            lemmas: Vec::new(),
-            chunks: None,
-            immunized: false,
-        });
+        let span = Span {
+            start: base + start,
+            end: base + end,
+        };
+        out.push(Token::new(text, span));
     };
     let mut word_start: Option<usize> = None;
     for (i, c) in sentence.char_indices() {

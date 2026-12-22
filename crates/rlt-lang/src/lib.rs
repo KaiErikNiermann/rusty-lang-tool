@@ -3,7 +3,7 @@
 //! Adding a language should be *data, not code*: a new [`LangConfig`] constant plus one arm in
 //! [`config`]. Everything language-specific lives here — the LanguageTool module name, the POS-dict
 //! Maven coordinates (which differ per language: English is `org.languagetool:english-pos-dict`,
-//! German is `de.danielnaber:german-pos-dict`), the structural [`TagSet`] (Penn vs STTS tag names),
+//! German is `de.danielnaber:german-pos-dict`),
 //! which optional sources apply (AGID/closed-class/L3/L4), and the compound-splitting rules.
 //!
 //! Built artifacts live under `resources/<code>/` (`tagger.rkyv`, `disambig.rkyv`, `grammar.rkyv`,
@@ -30,8 +30,13 @@ pub struct LangConfig {
     pub name: &'static str,
     /// Where the morfologik POS dictionary is published (coordinates differ per language).
     pub pos_dict: PosDict,
-    /// The structural tags the engine assigns by token shape (tagset differs per language).
-    pub tagset: TagSet,
+    /// Whether LT gives this language's sentences the rules of its `disambiguation-global.xml` as well
+    /// (`new XmlRuleDisambiguator(lang, true)`, v6.8).
+    pub global_disambiguation: bool,
+    /// Whether LT adds chunk tags outside the disambiguation rules (a chunker, or French's
+    /// tokenizer). Without one a token has no chunk tags but those the rules add, so tests for others
+    /// fail; with one we do not have, they are not made.
+    pub lt_chunker: bool,
     /// Which optional dictionary sources / cascade layers apply.
     pub sources: Sources,
     /// L1 spell-checking parameters (the script's alphabet).
@@ -204,28 +209,6 @@ pub struct SpellConfig {
     /// The L1 spelling-diagnostic message, in the language itself — LanguageTool's `spelling` string
     /// from `MessagesBundle_<code>.properties` (so a German hit reads German, not English).
     pub message: &'static str,
-}
-
-/// The structural tags a language's grammar anchors on, assigned by the engine from token shape.
-/// `SENT_START`/`SENT_END`/`oov_tag` are LanguageTool-universal; the rest are tagset-specific
-/// (English Penn `CD`/`PCT`/`NNP` vs German STTS-style `ZAL`/punct/`EIG`).
-#[derive(Debug, Clone, Copy)]
-pub struct TagSet {
-    /// Tag for an all-digit token (Penn `CD`, German `ZAL`).
-    pub digit_tag: &'static str,
-    /// The punctuation class tag (Penn `PCT`).
-    pub punctuation_tag: &'static str,
-    /// Extra literal tags per punctuation character, e.g. `[(",", ","), (".", ".")]`.
-    pub punctuation_classes: &'static [(&'static str, &'static str)],
-    /// The characters treated as `punctuation_tag` punctuation.
-    pub punctuation_chars: &'static [char],
-    /// Tag for an out-of-lexicon word (`UNKNOWN`, universal: LT's taggers leave such a word without
-    /// readings, which `postag="UNKNOWN"` matches).
-    pub oov_tag: &'static str,
-    /// Sentence-start sentinel tag (`SENT_START`, universal).
-    pub sent_start: &'static str,
-    /// Sentence-end tag on the final token (`SENT_END`, universal).
-    pub sent_end: &'static str,
 }
 
 /// Which optional dictionary sources and cascade layers a language uses.
@@ -595,6 +578,12 @@ impl LangConfig {
     pub fn disambiguation_xml_path(&self) -> String {
         format!("{}/disambiguation.xml", self.lt_resource_dir())
     }
+    /// Local path of LT's `disambiguation-global.xml`, if this language's sentences get its rules.
+    #[must_use]
+    pub fn global_disambiguation_xml_path(&self) -> Option<&'static str> {
+        self.global_disambiguation
+            .then_some("resources/disambiguation-global.xml")
+    }
     /// The `languagetool-language-modules/<lt_module>/…/org/languagetool` sparse-checkout path.
     #[must_use]
     pub fn lt_sparse_path(&self) -> String {
@@ -628,10 +617,7 @@ pub fn known() -> String {
         .join(", ")
 }
 
-/// The `SENT_END`/`SENT_START` punctuation characters LanguageTool tags `PCT`. Shared default.
-const PCT_CHARS: &[char] = &['.', ',', ';', ':', '…', '!', '?'];
-
-/// English — the reference language. `tagset` reproduces today's hardcoded Penn literals exactly.
+/// English — the reference language.
 pub static EN: LangConfig = LangConfig {
     code: "en",
     lt_module: "en",
@@ -643,23 +629,8 @@ pub static EN: LangConfig = LangConfig {
         jar_dict_path: "org/languagetool/resource/en/english.dict",
         jar_info_path: "org/languagetool/resource/en/english.info",
     },
-    tagset: TagSet {
-        digit_tag: "CD",
-        punctuation_tag: "PCT",
-        punctuation_classes: &[
-            (",", ","),
-            (".", "."),
-            ("!", "."),
-            ("?", "."),
-            ("…", "."),
-            (":", ":"),
-            (";", ":"),
-        ],
-        punctuation_chars: PCT_CHARS,
-        oov_tag: "UNKNOWN",
-        sent_start: "SENT_START",
-        sent_end: "SENT_END",
-    },
+    global_disambiguation: true,
+    lt_chunker: true,
     sources: Sources {
         uses_agid: true,
         closed_class: Some("data/en-closed-class.tsv"),
@@ -706,8 +677,6 @@ pub static EN: LangConfig = LangConfig {
 };
 
 /// German. The morfologik dict is complete (no AGID/closed-class); STTS-style tagset; compounds split.
-/// The exact STTS structural-tag strings are refined against the dict vocabulary + de tagset.txt (P4);
-/// the values here are the initial best-guess, validated by the German oracle.
 pub static DE: LangConfig = LangConfig {
     code: "de",
     lt_module: "de",
@@ -719,19 +688,8 @@ pub static DE: LangConfig = LangConfig {
         jar_dict_path: "org/languagetool/resource/de/german.dict",
         jar_info_path: "org/languagetool/resource/de/german.info",
     },
-    // STTS-derived structural tags, verified against de/tagset.txt + grammar.xml + disambiguation.xml:
-    // ZAN = digit sequence (Ziffernfolge, not the number-word ZAL); PKT = the `[.,;:…!?]` class (88
-    // literal + many regex rule refs); EIG = Eigenname — grammar references `EIG:.*` regex, so the
-    // colon-suffixed form matches the most rules; German grammar uses no literal punctuation postags.
-    tagset: TagSet {
-        digit_tag: "ZAN",
-        punctuation_tag: "PKT",
-        punctuation_classes: &[],
-        punctuation_chars: PCT_CHARS,
-        oov_tag: "UNKNOWN",
-        sent_start: "SENT_START",
-        sent_end: "SENT_END",
-    },
+    global_disambiguation: true,
+    lt_chunker: true,
     sources: Sources {
         uses_agid: false,
         closed_class: None,
@@ -805,7 +763,6 @@ pub static DE: LangConfig = LangConfig {
 /// `russian.dict`/`russian.info` (KOI8-R encoded — handled by the morfologik reader's `encoding`
 /// support), so it needs no Maven download. Cyrillic alphabet for L1; no compounding; L3 confusion
 /// uses the repo's `confusion_sets.txt` (n-grams come from a Leipzig corpus, no prebuilt set exists).
-/// Structural tags are derived from `tags_russian.txt` + the ru rules and validated by the oracle (P4).
 pub static RU: LangConfig = LangConfig {
     code: "ru",
     lt_module: "ru",
@@ -814,18 +771,8 @@ pub static RU: LangConfig = LangConfig {
         dict_file: "russian.dict",
         info_file: "russian.info",
     },
-    // NN:Name:Masc:Sin:Nom = a masculine-nominative-singular proper name (the dict's general
-    // proper-noun form); the ru rules reference SENT_START/SENT_END but no punctuation postag, so
-    // that value is low-stakes; digit/number tagging (NumC:Nom) is the initial guess refined in P4.
-    tagset: TagSet {
-        digit_tag: "NumC:Nom",
-        punctuation_tag: "PNCT",
-        punctuation_classes: &[],
-        punctuation_chars: PCT_CHARS,
-        oov_tag: "UNKNOWN",
-        sent_start: "SENT_START",
-        sent_end: "SENT_END",
-    },
+    global_disambiguation: false,
+    lt_chunker: true,
     sources: Sources {
         uses_agid: false,
         closed_class: None,
@@ -846,15 +793,10 @@ pub static RU: LangConfig = LangConfig {
     synth: None,
 };
 
-/// The Arabic `[.,;:…!?]` punctuation class plus the Arabic comma `،`, semicolon `؛`, and question
-/// mark `؟` (so they're tagged `PCT` like their Latin counterparts).
-const AR_PCT_CHARS: &[char] = &['.', ',', ';', ':', '…', '!', '?', '،', '؛', '؟'];
-
 /// Arabic — the first RTL / combining-mark language. Dict ships in the LT repo (`arabic.dict`, CFSA2,
 /// UTF-8); input is vocalized but the dict keys are not, so `StripCombiningMarks` removes tashkeel
-/// before lookup. L3 skipped (upstream `confusion_sets.txt` is empty). Tagset/alphabet derived via
-/// `cargo xtask lang-inspect --code ar`; `PCT` is the punctuation postag the ar rules reference; the
-/// proper-noun/digit tags are structurally near-dead (Arabic is caseless; no rule references digits).
+/// before lookup. L3 skipped (upstream `confusion_sets.txt` is empty). Alphabet derived via
+/// `cargo xtask lang-inspect --code ar`.
 pub static AR: LangConfig = LangConfig {
     code: "ar",
     lt_module: "ar",
@@ -863,15 +805,8 @@ pub static AR: LangConfig = LangConfig {
         dict_file: "arabic.dict",
         info_file: "arabic.info",
     },
-    tagset: TagSet {
-        digit_tag: "CD",
-        punctuation_tag: "PCT",
-        punctuation_classes: &[],
-        punctuation_chars: AR_PCT_CHARS,
-        oov_tag: "UNKNOWN",
-        sent_start: "SENT_START",
-        sent_end: "SENT_END",
-    },
+    global_disambiguation: false,
+    lt_chunker: false,
     sources: Sources {
         uses_agid: false,
         closed_class: None,
@@ -896,8 +831,7 @@ pub static AR: LangConfig = LangConfig {
 
 /// French — Romance. Maven dict (`org.languagetool:french-pos-dict`, CFSA2/UTF-8/SUFFIX, `_` sep).
 /// Latin + accented base letters `àâçéèêëîïôûùüÿœæ` (ligatures œ/æ are single dict letters); accents
-/// are precomposed (NFC), so `Normalization::None`. Tagset via `lang-inspect --code fr` + tagset.txt:
-/// `Y` = cardinal digit, `Z` = proper name, `M` = punctuation marker class. L3 deferred (`confusion:false`).
+/// are precomposed (NFC), so `Normalization::None`.
 pub static FR: LangConfig = LangConfig {
     code: "fr",
     lt_module: "fr",
@@ -909,15 +843,8 @@ pub static FR: LangConfig = LangConfig {
         jar_dict_path: "org/languagetool/resource/fr/french.dict",
         jar_info_path: "org/languagetool/resource/fr/french.info",
     },
-    tagset: TagSet {
-        digit_tag: "Y",
-        punctuation_tag: "M",
-        punctuation_classes: &[],
-        punctuation_chars: PCT_CHARS,
-        oov_tag: "UNKNOWN",
-        sent_start: "SENT_START",
-        sent_end: "SENT_END",
-    },
+    global_disambiguation: true,
+    lt_chunker: true,
     sources: Sources {
         uses_agid: false,
         closed_class: None,
@@ -944,11 +871,8 @@ pub static FR: LangConfig = LangConfig {
 };
 
 /// Spanish — Romance. Maven dict shipped by Softcatalà (`org.softcatala:spanish-pos-dict`, jar entries
-/// `…/resource/es/es-ES.dict`+`es-ES.info`, CFSA2/UTF-8/SUFFIX). EAGLES/Freeling tagset: `Z` = cifra
-/// (digit), `NP00000` = underspecified proper noun (grammar anchors on `NP.*`); punctuation is the
-/// disambiguation-added `_PUNCT` class (referenced `_PUNCT.*` 44× in grammar.xml) — assigned by token
-/// shape. Inverted `¿¡` are SRX/disambiguation-level (`_QM_OPEN`), not structural, so not in
-/// `punctuation_chars`. Accents `áéíóúüñ` are full dict letters → `Normalization::None`. L3 deferred.
+/// `…/resource/es/es-ES.dict`+`es-ES.info`, CFSA2/UTF-8/SUFFIX). EAGLES/Freeling
+/// tagset. Accents `áéíóúüñ` are full dict letters → `Normalization::None`.
 pub static ES: LangConfig = LangConfig {
     code: "es",
     lt_module: "es",
@@ -960,15 +884,8 @@ pub static ES: LangConfig = LangConfig {
         jar_dict_path: "org/languagetool/resource/es/es-ES.dict",
         jar_info_path: "org/languagetool/resource/es/es-ES.info",
     },
-    tagset: TagSet {
-        digit_tag: "Z",
-        punctuation_tag: "_PUNCT",
-        punctuation_classes: &[],
-        punctuation_chars: PCT_CHARS,
-        oov_tag: "UNKNOWN",
-        sent_start: "SENT_START",
-        sent_end: "SENT_END",
-    },
+    global_disambiguation: true,
+    lt_chunker: false,
     sources: Sources {
         uses_agid: false,
         closed_class: None,
@@ -1002,15 +919,8 @@ pub static IT: LangConfig = LangConfig {
         dict_file: "italian.dict",
         info_file: "italian.info",
     },
-    tagset: TagSet {
-        digit_tag: "DET-NUM-CARD",
-        punctuation_tag: "PON",
-        punctuation_classes: &[],
-        punctuation_chars: PCT_CHARS,
-        oov_tag: "UNKNOWN",
-        sent_start: "SENT_START",
-        sent_end: "SENT_END",
-    },
+    global_disambiguation: false,
+    lt_chunker: false,
     sources: Sources {
         uses_agid: false,
         closed_class: None,
@@ -1051,7 +961,6 @@ mod tests {
                 .as_deref()
                 .is_some_and(|u| u.ends_with("french-pos-dict-0.7.jar"))
         );
-        assert_eq!(fr.tagset.digit_tag, "Y");
         let en = config("en").unwrap();
         assert_eq!(en.tagger_path(), "resources/en/tagger.rkyv");
         assert_eq!(en.grammar_blob_path(), "resources/en/grammar.rkyv");

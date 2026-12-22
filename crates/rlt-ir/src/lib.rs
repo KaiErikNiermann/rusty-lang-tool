@@ -649,6 +649,21 @@ pub enum Construct {
         /// `case_sensitive="yes"`.
         case_sensitive: bool,
     },
+    /// `<unify>`: the tokens up to [`UnifyEnd`](Self::UnifyEnd) must agree in `features`. With
+    /// `negate`, they must not.
+    UnifyStart {
+        /// The features to agree in, each with its values spelled out.
+        features: Vec<UnifyFeature>,
+        /// `negate="yes"`: the match stands only if the tokens do not agree.
+        negate: bool,
+    },
+    /// Closes a [`UnifyStart`](Self::UnifyStart) region.
+    UnifyEnd,
+    /// `<unify-ignore>`: the tokens up to [`UnifyIgnoreEnd`](Self::UnifyIgnoreEnd) are part of the
+    /// pattern but need not agree.
+    UnifyIgnoreStart,
+    /// Closes a [`UnifyIgnoreStart`](Self::UnifyIgnoreStart) region.
+    UnifyIgnoreEnd,
     /// A structurally-recognized construct whose matching semantics are not yet lowered
     /// (`<unify>`, `<phraseref>` to an undefined phrase). The `kind` is the LT element name,
     /// preserved so coverage gaps are named rather than silent.
@@ -672,6 +687,18 @@ impl Construct {
     pub fn is_opaque(&self) -> bool {
         matches!(self, Construct::Opaque { .. })
     }
+}
+
+/// One feature of a `<unify>`, such as `number`, with the values a token may have (LT's
+/// `<unification feature>` and its `<equivalence>`s, looked up when the rule is converted).
+#[derive(Debug, Clone, Archive, Serialize, Deserialize, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct UnifyFeature {
+    /// The feature's name.
+    pub name: String,
+    /// The values asked for (all of the feature's when the rule names none): each with the token
+    /// test that a reading having that value passes.
+    pub values: Vec<(String, TokenPat)>,
 }
 
 /// A `<token>` pattern matcher: the attributes that select which token(s) it matches.
@@ -874,49 +901,83 @@ pub struct DisambigRule {
     pub action: TagAction,
 }
 
-/// What a matched [`DisambigRule`] does to the marked tokens. Operates on the token's flattened,
-/// deduplicated `tags`/`lemmas` lists (the engine models analyses as separate tag + lemma lists, not
-/// paired readings), which captures the disambiguation effect the L2 matcher keys on.
+/// What a matched [`DisambigRule`] does to the marked tokens' readings: LT's
+/// `DisambiguationPatternRule.DisambiguatorAction` with the `<disambig>` element's data. The actions
+/// are those of `DisambiguationPatternRuleReplacer.executeAction` (v6.8).
 #[derive(Debug, Clone, Archive, Serialize, Deserialize, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 #[non_exhaustive]
 pub enum TagAction {
-    /// `action="replace"` (LT's default): replace the marked tokens' readings with these.
-    Replace {
-        /// Postags to set.
-        postags: Vec<String>,
-        /// Lemmas to set (empty = leave the surface-derived lemmas).
-        lemmas: Vec<String>,
-    },
-    /// `action="add"`: add these as additional readings.
-    Add {
-        /// Postags to add.
-        postags: Vec<String>,
-        /// Lemmas to add.
-        lemmas: Vec<String>,
-    },
-    /// `action="remove"`: drop readings whose postag (or lemma) matches one of these.
-    Remove {
-        /// Postags to remove (regex patterns when `postag_regexp`).
-        postags: Vec<String>,
-        /// Lemmas to remove.
-        lemmas: Vec<String>,
-        /// Whether `postags` are regexes (`postag_regexp="yes"`).
-        postag_regexp: bool,
-    },
-    /// `action="filter"`: keep only the postags matching one of these patterns.
-    Filter {
-        /// Postag patterns to keep (regex when `postag_regexp`).
-        postags: Vec<String>,
-        /// Whether `postags` are regexes (`postag_regexp="yes"`).
-        postag_regexp: bool,
-    },
-    /// `action="immunize"`: mark the tokens so that no grammar-rule pattern token matches them and
-    /// the spelling check passes over them (LT's `DisambiguationPatternRuleReplacer`, `IMMUNIZE`).
+    /// `action="replace"` (the default) with `<wd>`s: each marked token gets its `<wd>` as its only
+    /// reading.
+    Replace(Vec<NewReading>),
+    /// `action="replace"` with a `postag`: the first marked token keeps one reading, with this tag.
+    ReplaceTag(Option<String>),
+    /// `action="replace"` or `"filter"` with a `<match>`: the first marked token keeps the readings
+    /// the match selects, rewritten.
+    Select(TagSelect),
+    /// `action="add"` with `<wd>`s: each marked token gets its `<wd>` as one more reading.
+    Add(Vec<NewReading>),
+    /// `action="addchunk"`: each marked token gets its `<wd>`'s `pos` as one more chunk tag.
+    AddChunk(Vec<String>),
+    /// `action="remove"` with `<wd>`s: each marked token loses the readings its `<wd>` matches.
+    Remove(Vec<NewReading>),
+    /// `action="remove"` with a `postag`: the first marked token loses the readings whose whole tag
+    /// this regex matches.
+    RemoveTag(String),
+    /// `action="filter"`: the first marked token keeps the readings whose whole tag this regex
+    /// matches, if it has any.
+    Filter(String),
+    /// `action="filterall"`: every marked token keeps the readings that match the `postag` of the
+    /// pattern token that matched it.
+    FilterAll,
+    /// `action="unify"`: every marked token keeps the readings that agree.
+    Unify,
+    /// `action="immunize"`: no grammar-rule pattern token matches the marked tokens, and the
+    /// spelling check passes over them.
     Immunize,
-    /// `action="unify"/"filterall"/"ignore_spelling"`, `<match>` postag synthesis, or a `chunk_re`
-    /// token (no chunker) — recognized but not applied. The rule is kept (named) but inert.
+    /// `action="ignore_spelling"`: the spelling check passes over the marked tokens.
+    IgnoreSpelling,
+    /// An action or a pattern that is not run: the rule is kept, so that it is counted, but does
+    /// nothing.
     Unsupported,
+}
+
+/// A `<wd>` of a `<disambig>`: a reading to add, set or remove.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Archive,
+    Serialize,
+    Deserialize,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct NewReading {
+    /// The element's text, if any: the lemma of a new reading without `lemma`, and what the token's
+    /// text must be for a reading to be removed.
+    pub text: Option<String>,
+    /// `lemma`. Without it (and without `text`) a new reading's lemma is the token's text, and a
+    /// reading with any lemma is removed.
+    pub lemma: Option<String>,
+    /// `pos`.
+    pub tag: Option<String>,
+}
+
+/// The `<match>` of a `<disambig>`: which readings to keep, by tag, and how to rewrite their tags.
+#[derive(Debug, Clone, Archive, Serialize, Deserialize, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+pub struct TagSelect {
+    /// `postag`: the tag to set, or a regex over the tags to keep.
+    pub postag: String,
+    /// `postag_regexp="yes"`.
+    pub regexp: bool,
+    /// `postag_replace`: a (Java) replacement for what the regex finds in a kept tag.
+    pub replace: Option<String>,
 }
 
 impl TagAction {

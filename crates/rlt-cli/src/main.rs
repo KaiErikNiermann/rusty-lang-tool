@@ -247,7 +247,7 @@ fn load_nlprule_engine() -> Result<VendoredEngine> {
 }
 
 /// Load the native analysis engine for `cfg` (`segment.srx` + `resources/<lang>/tagger.rkyv`, with
-/// `disambig.rkyv` when present), using the language's structural tagset.
+/// `disambig.rkyv` when present).
 fn load_native_engine(cfg: &'static rlt_lang::LangConfig) -> Result<rlt_native::NativeEngine> {
     rlt_native::NativeEngine::for_lang(cfg).with_context(|| {
         format!(
@@ -343,12 +343,20 @@ fn run_tokens(text: &str, cfg: &'static rlt_lang::LangConfig) -> Result<()> {
             .as_ref()
             .map(|c| format!(" {{{}}}", c.join(", ")))
             .unwrap_or_default();
+        let readings: Vec<String> = token
+            .analyses
+            .iter()
+            .map(|r| {
+                let lemma = r.lemma.as_deref().unwrap_or("-");
+                format!("{lemma}/{}", r.tag.as_deref().unwrap_or("-"))
+            })
+            .collect();
         println!(
             "{:>3}..{:<3} {:<14} [{}]{chunks}",
             token.span.start,
             token.span.end,
             token.text,
-            token.tags.join(", "),
+            readings.join(", "),
         );
     }
     Ok(())

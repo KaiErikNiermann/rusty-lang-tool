@@ -3,7 +3,8 @@
 //! Resolves the pinned LanguageTool release from Maven Central into `tools/lt-runtime/` (Gradle,
 //! once per version and language), runs `tools/lt-probe/LtProbe.java` over the examples (cached by
 //! a hash of its inputs), and hands both sides to [`rlt_cli::coverage::compare`]. Writes
-//! `target/coverage/<lang>/report.json` and `outcomes.jsonl` and prints a summary. Needs `java`
+//! `target/coverage/<lang>/report.json`, `outcomes.jsonl` and `readings.jsonl` (the tokens we read
+//! differently) and prints a summary. Needs `java`
 //! (21+) and `gradle` on `PATH`, `fetch-lt` and the language's built artifacts.
 
 use std::fmt::Write as _;
@@ -63,7 +64,6 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str, record: bool) -
         &rules,
         &examples,
         &lt,
-        &cfg.tagset,
         coverage::MatcherParts {
             synthesizer: synthesizer.as_ref(),
             lexicon: Some(&lexicon),
@@ -74,8 +74,7 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str, record: bool) -
     write_outputs(&report, &out_dir)?;
     print!("{}", summary(cfg.code, version, &report));
     println!(
-        "details: {}/report.json, {}/outcomes.jsonl",
-        out_dir.display(),
+        "details: report.json, outcomes.jsonl and readings.jsonl in {}",
         out_dir.display()
     );
     if record {
@@ -212,17 +211,24 @@ fn cause_entries<C: Cause>(list: &[CauseCount<C>]) -> serde_json::Value {
         .collect()
 }
 
-fn write_outputs(report: &CoverageReport, out_dir: &Path) -> Result<()> {
-    let mut f = BufWriter::new(std::fs::File::create(out_dir.join("outcomes.jsonl"))?);
-    for o in &report.outcomes {
-        serde_json::to_writer(&mut f, o)?;
+/// Write `rows` as one JSON object per line.
+fn write_lines<T: serde::Serialize>(path: &Path, rows: &[T]) -> Result<()> {
+    let mut f = BufWriter::new(std::fs::File::create(path)?);
+    for row in rows {
+        serde_json::to_writer(&mut f, row)?;
         f.write_all(b"\n")?;
     }
-    f.flush()?;
+    Ok(f.flush()?)
+}
+
+fn write_outputs(report: &CoverageReport, out_dir: &Path) -> Result<()> {
+    write_lines(&out_dir.join("outcomes.jsonl"), &report.outcomes)?;
+    write_lines(&out_dir.join("readings.jsonl"), &report.token_differences)?;
     let summary = serde_json::json!({
         "totals": report.totals,
         "gaps": report.gaps,
         "false_positives": report.false_positives,
+        "analysis": report.analysis,
     });
     std::fs::write(
         out_dir.join("report.json"),
@@ -283,6 +289,18 @@ fn summary(code: &str, version: &str, r: &CoverageReport) -> String {
         out,
         "false positives ({} correct examples): LT {}, ours {}, ours on LT's analysis {}",
         t.negatives, t.lt_false_positives, t.ours_false_positives, t.ours_on_lt_false_positives,
+    );
+    let a = &r.analysis;
+    let _ = writeln!(
+        out,
+        "analysis ({} texts, {} split alike): of LT's {} tokens, same token {:.2}%, same tags \
+         {:.2}%, same readings {:.2}%",
+        a.texts,
+        a.same_split,
+        a.tokens,
+        pct(a.same_token, a.tokens),
+        pct(a.same_tags, a.tokens),
+        pct(a.same_readings, a.tokens),
     );
     causes(&mut out, "LT reproduces, we do not", &r.gaps);
     causes(&mut out, "we fire, LT does not", &r.false_positives);

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use regex::Regex;
 
 use crate::string_tools::lowercase_first_char_if_capitalized;
-use crate::{Token, java_regex};
+use crate::{PARA_END, SENT_END, SENT_START, Token, java_regex};
 
 /// The tag that offers a word with "a"/"an" and with "the" (`EnglishSynthesizer.java` line 56,
 /// LT v6.8).
@@ -110,10 +110,20 @@ impl<'a> Determiner<'a> {
     }
 }
 
-/// Whether `tag` says nothing about the word itself: the tag of a word the tagger does not know (a
-/// reading with neither tag nor lemma in LT), or the edge of a sentence or paragraph.
-fn is_no_analysis(tag: &str) -> bool {
-    matches!(tag, "UNKNOWN" | "SENT_START" | "SENT_END" | "PARA_END")
+/// Whether a `<match>` with a tag regex shows `token` as it is instead of inflecting it (`oneForm`,
+/// `MatchState.java` lines 236-257): its last reading without a lemma has no tag either, or only
+/// marks the edge of a sentence or paragraph. The second value says whether some such reading adds
+/// the token's text to the forms, which one that is not the last does as well.
+fn stands_for_itself(token: &Token) -> (bool, bool) {
+    let (mut one_form, mut shown) = (false, false);
+    for reading in token.readings().iter().filter(|r| r.lemma.is_none()) {
+        one_form = matches!(
+            reading.tag.as_deref(),
+            None | Some(SENT_START | SENT_END | PARA_END)
+        );
+        shown |= one_form;
+    }
+    (one_form, shown)
 }
 
 /// One `<match postag="…">` of a suggestion, with its regexes compiled.
@@ -181,32 +191,31 @@ impl CompiledSynth {
             // offered (LT then cuts the suggestion's own text out of the message as well, which
             // is not reproduced: the suggestion is dropped).
             let forms: BTreeSet<String> = token
-                .lemmas
-                .iter()
+                .lemmas()
                 .flat_map(|lemma| synth.synthesize(lemma, &self.postag))
                 .collect();
             return (!forms.is_empty()).then(|| forms.into_iter().collect());
         }
-        let (lemmas, target) = match &self.lemma {
-            Some(lemma) => (vec![lemma.clone()], self.static_target_tag(&token.tags)),
-            None => (token.lemmas.clone(), self.target_tag(&token.tags)),
-        };
-        let word = self.lemma.as_deref().unwrap_or(&token.text);
         let mut forms = BTreeSet::new();
-        if lemmas.is_empty() {
-            // LT lines 236-257: a word with no reading, or only the end of a sentence or
-            // paragraph, stands for itself; one with a tag but no lemma (a number) has no forms.
-            // LT decides this per reading (`oneForm`), so a token where only some readings lack a
-            // lemma can also skip synthesis there. Our tokens keep one flat lemma list and always
-            // synthesize then; LT's analysis of its examples has such readings on punctuation, on
-            // years (86 of 250,113 English tokens) and on 8 other words in five languages.
-            if token.tags.iter().all(|t| is_no_analysis(t)) {
+        let (lemmas, target) = if let Some(lemma) = &self.lemma {
+            (vec![lemma.as_str()], self.static_target_tag(token))
+        } else {
+            let (one_form, shown) = stands_for_itself(token);
+            if shown {
                 forms.insert(token.text.clone());
             }
-        } else {
+            let lemmas = if one_form {
+                Vec::new()
+            } else {
+                token.lemmas().collect()
+            };
+            (lemmas, self.target_tag(token))
+        };
+        let word = self.lemma.as_deref().unwrap_or(&token.text);
+        if !lemmas.is_empty() {
             let (pattern, determiner) = Determiner::split(&target, synth.articles());
             if let Ok(tags) = Regex::new(&format!("^(?:{})$", java_regex::translate(pattern))) {
-                for lemma in &lemmas {
+                for lemma in lemmas {
                     forms.extend(determiner.synthesize(synth, lemma, &tags));
                 }
             }
@@ -234,20 +243,17 @@ impl CompiledSynth {
         Some(forms.into_iter().collect())
     }
 
-    /// The tags of `tags` that `postag` matches in full, in reading order.
-    fn matching<'a>(&self, tags: &'a [String]) -> Vec<&'a str> {
-        tags.iter()
-            .map(String::as_str)
-            .filter(|t| self.tag_full.is_match(t))
-            .collect()
+    /// The tags of `token` that `postag` matches in full, in reading order.
+    fn matching<'a>(&self, token: &'a Token) -> Vec<&'a str> {
+        token.tags().filter(|t| self.tag_full.is_match(t)).collect()
     }
 
     /// `MatchState.getTargetPosTag` for a matched token's own lemmas (lines 345-372): the last
     /// matching tag (`BaseSynthesizer.getTargetPosTag`, line 356 — LT's own `FIXME` says this is not
     /// always right), or `postag` itself when none matches; with `postag_replace`, every matching tag
     /// rewritten and joined by `|` into one regex.
-    fn target_tag(&self, tags: &[String]) -> String {
-        let matching = self.matching(tags);
+    fn target_tag(&self, token: &Token) -> String {
+        let matching = self.matching(token);
         let target = matching.last().copied().unwrap_or(&self.postag);
         let Some(replace) = &self.replace else {
             return target.to_owned();
@@ -266,8 +272,8 @@ impl CompiledSynth {
 
     /// `MatchState.getTargetPosTag` for a fixed lemma (lines 334-344): the replacement applies to the
     /// one chosen tag, and only if some tag of the matched token matched.
-    fn static_target_tag(&self, tags: &[String]) -> String {
-        let matching = self.matching(tags);
+    fn static_target_tag(&self, token: &Token) -> String {
+        let matching = self.matching(token);
         let target = matching.last().copied().unwrap_or(&self.postag);
         match &self.replace {
             Some(replace) if !matching.is_empty() => {
@@ -313,13 +319,9 @@ mod tests {
         }
     }
 
+    /// A token with a reading per pair of a tag and a lemma; the shorter list repeats its last.
     fn token(text: &str, tags: &[&str], lemmas: &[&str]) -> Token {
-        Token {
-            text: text.to_owned(),
-            tags: tags.iter().map(|t| (*t).to_owned()).collect(),
-            lemmas: lemmas.iter().map(|l| (*l).to_owned()).collect(),
-            ..Token::default()
-        }
+        crate::testing::token(text, tags, lemmas)
     }
 
     fn adjectives() -> Table {
@@ -334,7 +336,7 @@ mod tests {
         // `ADJ:(.*)` with `ADJ:PRD:GRU` replaces the tag wholesale: one fixed target.
         let c = CompiledSynth::new("ADJ:(.*)", true, Some("ADJ:PRD:GRU"), None).unwrap();
         let t = token("schnelle", &["ADJ:NOM:SIN:MAS:GRU:DEF"], &["schnell"]);
-        assert_eq!(c.target_tag(&t.tags), "ADJ:PRD:GRU");
+        assert_eq!(c.target_tag(&t), "ADJ:PRD:GRU");
         assert_eq!(
             c.forms(&adjectives(), &t, false),
             Some(vec!["schnell".to_owned()])
@@ -362,7 +364,7 @@ mod tests {
             &["schnell"],
         );
         assert_eq!(
-            c.target_tag(&t.tags),
+            c.target_tag(&t),
             "ADJ:NOM:SIN:MAS:GRU:SOL|ADJ:NOM:SIN:FEM:GRU:SOL"
         );
         assert_eq!(
@@ -379,7 +381,7 @@ mod tests {
             &["ADJ:PRD:GRU", "SUB:NOM:SIN:MAS", "ADJ:NOM:SIN:MAS:GRU:DEF"],
             &["schnell"],
         );
-        assert_eq!(c.target_tag(&t.tags), "ADJ:NOM:SIN:MAS:GRU:DEF");
+        assert_eq!(c.target_tag(&t), "ADJ:NOM:SIN:MAS:GRU:DEF");
     }
 
     #[test]
@@ -387,7 +389,7 @@ mod tests {
         // LT's `posTags.isEmpty()` branch: the regex is run over the language's tag list.
         let c = CompiledSynth::new("ADJ:PRD:.*", true, None, None).unwrap();
         let t = token("x", &["SUB:NOM:SIN:MAS"], &["schnell"]);
-        assert_eq!(c.target_tag(&t.tags), "ADJ:PRD:.*");
+        assert_eq!(c.target_tag(&t), "ADJ:PRD:.*");
         assert_eq!(
             c.forms(&adjectives(), &t, false),
             Some(vec!["schnell".to_owned()])
@@ -400,7 +402,7 @@ mod tests {
         // applies (and the pattern then selects nothing, as nothing is tagged plain `ADJ`).
         let c = CompiledSynth::new("ADJ", true, None, None).unwrap();
         let t = token("x", &["ADJ:PRD:GRU"], &["schnell"]);
-        assert_eq!(c.target_tag(&t.tags), "ADJ");
+        assert_eq!(c.target_tag(&t), "ADJ");
         assert_eq!(
             c.forms(&adjectives(), &t, false),
             Some(vec!["(x)".to_owned()])
@@ -459,7 +461,7 @@ mod tests {
     #[test]
     fn a_word_without_lemma_stands_for_itself() {
         let c = CompiledSynth::new("ADJ:.*", true, None, None).unwrap();
-        let t = token("Blorp", &["UNKNOWN"], &[]);
+        let t = token("Blorp", &[], &[]);
         assert_eq!(
             c.forms(&adjectives(), &t, false),
             Some(vec!["Blorp".to_owned()])
@@ -472,8 +474,8 @@ mod tests {
             .with("verfügen", "VER:3:SIN:PRÄ:NON", &["verfügt"])
             .with("verfügen", "VER:1:SIN:PRÄ:NON", &["verfüge"]);
         let c = CompiledSynth::new("(.+)", false, Some("$1"), Some("verfügen")).unwrap();
-        let t = token("verfugt", &["UNKNOWN", "VER:3:SIN:PRÄ:NON"], &[]);
-        assert_eq!(c.static_target_tag(&t.tags), "VER:3:SIN:PRÄ:NON");
+        let t = token("verfugt", &["VER:3:SIN:PRÄ:NON"], &[]);
+        assert_eq!(c.static_target_tag(&t), "VER:3:SIN:PRÄ:NON");
         assert_eq!(c.forms(&table, &t, false), Some(vec!["verfügt".to_owned()]));
     }
 
@@ -482,7 +484,7 @@ mod tests {
         // LT replaces only `if (... && !posTags.isEmpty())` (`MatchState.java` line 342).
         let c = CompiledSynth::new("VER:(.*)", false, Some("X:$1"), Some("sein")).unwrap();
         let t = token("Hund", &["SUB:NOM:SIN:MAS"], &["Hund"]);
-        assert_eq!(c.static_target_tag(&t.tags), "VER:(.*)");
+        assert_eq!(c.static_target_tag(&t), "VER:(.*)");
     }
 
     #[test]
@@ -492,7 +494,7 @@ mod tests {
         let c =
             CompiledSynth::new("VER:(.*)2:SIN:(.+)", true, Some("VER:$12:PLU:$2"), None).unwrap();
         let t = token("fragst", &["VER:2:SIN:PRÄ:NON"], &["fragen"]);
-        assert_eq!(c.target_tag(&t.tags), "VER:2:PLU:PRÄ:NON");
+        assert_eq!(c.target_tag(&t), "VER:2:PLU:PRÄ:NON");
     }
 
     /// A [`Table`] with articles: "an" before a vowel, nothing before an all-capitals word.
@@ -542,7 +544,7 @@ mod tests {
     #[test]
     fn plain_determiner_tags_are_made_from_the_text_not_the_lemma() {
         // `EnglishSynthesizer.java` lines 83-88; an unknown word has no lemma and still gets one.
-        let t = token("Eggs", &["UNKNOWN"], &[]);
+        let t = token("Eggs", &[], &[]);
         assert_eq!(
             forms_of("+INDT", false, &t),
             Some(vec!["a Eggs".to_owned()])

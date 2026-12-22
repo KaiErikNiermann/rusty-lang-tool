@@ -12,7 +12,7 @@ authors.workspace = true
 rlt-core.workspace = true
 # `align_bytes` — shared rkyv alignment helper, so loading is robust to any input alignment.
 rlt-ir.workspace = true
-# Per-language config: the structural TagSet (Penn vs STTS) + the SRX language code.
+# Per-language config: disambiguation and tokenizer options + the SRX language code.
 rlt-lang.workspace = true
 # The morfologik reader the synthesis dictionary is looked up with.
 rlt-morfologik.workspace = true

@@ -56,10 +56,5 @@
       "feeds": "tagger.rkyv",
       "optional": true
     }
-  },
-  "tagset_values": {
-    "digit_tag": "ZAN",
-    "oov_tag": "UNKNOWN",
-    "punctuation_tag": "PKT"
   }
 }
