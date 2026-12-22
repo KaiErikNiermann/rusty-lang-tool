@@ -243,8 +243,10 @@ impl IrMatcher {
                 &mut out,
             );
         }
-        for rr in &self.regexp_rules {
-            rr.diagnostics(text, &mut out);
+        for (at, sentence) in sentence_texts(text, tokens) {
+            for rr in &self.regexp_rules {
+                rr.diagnostics(sentence, at, &mut out);
+            }
         }
         // LT runs its Java rules before the XML ones (order 0; XML rules count from 1).
         if let Some(cr) = &self.compound_rule {
@@ -508,6 +510,27 @@ fn sentence_ranges(tokens: &[Token]) -> Vec<std::ops::Range<usize>> {
     starts.insert(0, 0);
     starts.push(tokens.len());
     starts.windows(2).map(|w| w[0]..w[1]).collect()
+}
+
+/// The most UTF-16 units a sentence may have for `<regexp>` rules to read it
+/// (`RegexPatternRule.MAX_SENT_LENGTH`, v6.8).
+const MAX_REGEXP_SENTENCE: usize = 2000;
+
+/// The sentences `<regexp>` rules read, with their byte offsets in `text`: a sentence runs from its
+/// first token (the engine's zero-width one) to the next sentence, white space included.
+fn sentence_texts<'t>(text: &'t str, tokens: &[Token]) -> Vec<(usize, &'t str)> {
+    let mut starts: Vec<usize> = sentence_ranges(tokens)
+        .iter()
+        .skip(1)
+        .map(|r| tokens[r.start].span.start)
+        .collect();
+    starts.insert(0, 0);
+    starts.push(text.len());
+    starts
+        .windows(2)
+        .filter_map(|w| Some((w[0], text.get(w[0]..w[1])?)))
+        .filter(|(_, sentence)| sentence.encode_utf16().count() <= MAX_REGEXP_SENTENCE)
+        .collect()
 }
 
 /// A key equal for rules whose first element is the same token test, if that test decides whether
@@ -1001,9 +1024,9 @@ struct CompiledRegexpRule {
 }
 
 impl CompiledRegexpRule {
-    /// Append a diagnostic for each regex match over `text`.
-    /// Each is paired with the rule's [`CompiledRegexpRule::order`].
-    fn diagnostics(&self, text: &str, out: &mut Vec<(usize, Diagnostic)>) {
+    /// Append a diagnostic for each regex match over `text`, the sentence at byte `at` of the
+    /// checked text. Each is paired with the rule's [`CompiledRegexpRule::order`].
+    fn diagnostics(&self, text: &str, at: usize, out: &mut Vec<(usize, Diagnostic)>) {
         // LT's filter drops a match that touches (even at one end) a match of an antipattern.
         let anti: Vec<(usize, usize)> = self
             .anti
@@ -1057,8 +1080,8 @@ impl CompiledRegexpRule {
                 self.order,
                 Diagnostic {
                     span: Span {
-                        start: m_start,
-                        end: m_end,
+                        start: at + m_start,
+                        end: at + m_end,
                     },
                     code: self.id.clone(),
                     message: render_message(&self.message, &rendered, |n| {
@@ -3610,6 +3633,47 @@ mod tests {
         assert_eq!(fix("In punkto Preis"), "In puncto");
         assert_eq!(fix("Gut in punkto Preis"), "in puncto");
         assert_eq!(fix("Gut In punkto Preis"), "in puncto");
+    }
+
+    #[test]
+    fn a_regexp_rule_reads_one_sentence_at_a_time() {
+        let rule = Rule {
+            id: "R".to_owned(),
+            pattern: vec![Construct::Regexp {
+                pattern: r"^ab|b\.\s+a".to_owned(),
+                mark: None,
+                case_sensitive: false,
+            }],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
+            priority: 0,
+        };
+        let matcher = IrMatcher::new(&[rule]);
+        let spans = |text: &str, starts: &[usize]| -> Vec<(usize, usize, String)> {
+            let tokens = starts
+                .iter()
+                .map(|&start| Token::new("", Span { start, end: start }))
+                .collect();
+            matcher
+                .grammar_diagnostics(text, &Analysis { tokens })
+                .into_iter()
+                .map(|d| {
+                    let fix = d.suggestions[0].replacement.clone();
+                    (d.span.start, d.span.end, fix)
+                })
+                .collect()
+        };
+        // `^` holds at each sentence's start, and no match runs into the next sentence.
+        assert_eq!(
+            spans("ab. Ab.", &[0, 4]),
+            [(0, 2, "x".to_owned()), (4, 6, "X".to_owned())]
+        );
+        assert_eq!(spans("cab. Ab.", &[0]), [(2, 6, "x".to_owned())]);
+        assert_eq!(spans("cab. Ab.", &[0, 5]), [(5, 7, "X".to_owned())]);
+        // `MAX_SENT_LENGTH` counts the whole sentence.
+        let long = format!("ab {}. Ab.", "c".repeat(2000));
+        assert_eq!(spans(&long, &[0, 2005]).len(), 1);
     }
 
     #[test]
