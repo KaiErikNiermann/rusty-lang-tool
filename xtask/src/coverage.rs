@@ -18,6 +18,8 @@ use rlt_convert::Example;
 
 const PROBE_DIR: &str = "tools/lt-probe";
 const PROBE_SRC: &str = "tools/lt-probe/LtProbe.java";
+/// Which modules a runtime holds, so both the runtimes and the probe's results depend on it.
+const PROBE_BUILD: &str = "tools/lt-probe/build.gradle";
 const RUNTIME_DIR: &str = "tools/lt-runtime";
 /// Rules listed per cause in the printed summary (the JSON report has all of them).
 const TOP_RULES: usize = 5;
@@ -92,13 +94,15 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str, record: bool) -
     Ok(())
 }
 
-/// The Maven runtime for `version`/`module`, resolved with Gradle on first use. `version` may
-/// carry the git tag's `v` (`v6.8`); Maven's version has none.
+/// The Maven runtime for `version`/`module`, resolved with Gradle on first use and again when
+/// [`PROBE_BUILD`] has changed. `version` may carry the git tag's `v` (`v6.8`); Maven's version has
+/// none.
 pub(crate) fn ensure_runtime(version: &str, module: &str) -> Result<PathBuf> {
     let version = version.trim_start_matches('v');
     let dir = PathBuf::from(format!("{RUNTIME_DIR}/{version}/{module}"));
     let done = dir.join(".complete");
-    if done.exists() {
+    let build = crate::sha256_bytes(&std::fs::read(PROBE_BUILD)?).0;
+    if std::fs::read_to_string(&done).is_ok_and(|b| b == build) {
         return Ok(dir);
     }
     println!(
@@ -116,7 +120,7 @@ pub(crate) fn ensure_runtime(version: &str, module: &str) -> Result<PathBuf> {
     if !status.success() {
         bail!("gradle could not resolve org.languagetool:language-{module}:{version}");
     }
-    std::fs::write(&done, b"")?;
+    std::fs::write(&done, &build)?;
     Ok(dir)
 }
 
@@ -138,6 +142,7 @@ fn probe(
     }
     let mut keyed = format!("{version}\n{code}\n").into_bytes();
     keyed.extend(std::fs::read(PROBE_SRC)?);
+    keyed.extend(std::fs::read(PROBE_BUILD)?);
     keyed.extend(input.as_bytes());
     let key = crate::sha256_bytes(&keyed).0;
 
