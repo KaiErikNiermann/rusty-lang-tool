@@ -14,7 +14,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
+
+/// The most memory one regex may use for its lazily built automaton. A pattern whose automaton does
+/// not fit is matched by a much slower engine: German's two lists of names (120 kB each) took about
+/// 60 µs per word with the default 2 MB, and 8 ns with this. Smaller patterns use no more than before.
+const AUTOMATON_LIMIT: usize = 8 << 20;
 
 /// The regexes built so far in a [`scoped`] build, by source.
 #[derive(Default)]
@@ -49,17 +54,25 @@ pub(crate) fn scoped<T>(build: impl FnOnce() -> T) -> T {
     build()
 }
 
-/// `Regex::new(src).ok()`, shared with earlier calls for the same `src` inside [`scoped`].
+fn build(src: &str) -> Option<Arc<Regex>> {
+    RegexBuilder::new(src)
+        .dfa_size_limit(AUTOMATON_LIMIT)
+        .build()
+        .ok()
+        .map(Arc::new)
+}
+
+/// The regex for `src`, if it compiles, shared with earlier calls for the same `src` inside [`scoped`].
 pub(crate) fn compile(src: &str) -> Option<Arc<Regex>> {
     CACHE.with(|c| {
         let mut cache = c.borrow_mut();
         let Some(cache) = cache.as_mut() else {
-            return Regex::new(src).ok().map(Arc::new);
+            return build(src);
         };
         if let Some(hit) = cache.plain.get(src) {
             return hit.clone();
         }
-        let re = Regex::new(src).ok().map(Arc::new);
+        let re = build(src);
         cache.plain.insert(src.to_owned(), re.clone());
         re
     })
