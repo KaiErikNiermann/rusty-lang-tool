@@ -56,19 +56,23 @@ static E_MAIL: LazyLock<FancyRegex> = LazyLock::new(|| {
 });
 
 /// A token as a byte range of the sentence.
-type Piece = (usize, usize);
+pub(crate) type Piece = (usize, usize);
 
 /// Tokenize one sentence as LT's `WordTokenizer.tokenize` does, with `extra` added to the splitting
 /// characters (`"_‚"` for German), appending non-whitespace tokens with spans offset by `base`.
 pub fn tokenize(sentence: &str, base: usize, extra: &str, out: &mut Vec<Token>) {
-    let pieces = split(sentence, extra);
+    let pieces = join_emails_and_urls(sentence, split(sentence, extra));
+    out.extend(pieces.map(|(s, e)| super::make_token(sentence, s, e, base)));
+}
+
+/// `joinEMailsAndUrls` (lines 129-131), then without the whitespace.
+pub(crate) fn join_emails_and_urls(
+    sentence: &str,
+    pieces: Vec<Piece>,
+) -> impl Iterator<Item = Piece> {
     let pieces = join_urls(sentence, &join_emails(sentence, pieces));
-    out.extend(
-        pieces
-            .into_iter()
-            .filter(|&(s, e)| !sentence[s..e].chars().all(char::is_whitespace))
-            .map(|(s, e)| super::make_token(sentence, s, e, base)),
-    );
+    let is_word = |&(s, e): &Piece| !sentence[s..e].chars().all(char::is_whitespace);
+    pieces.into_iter().filter(is_word)
 }
 
 /// `StringTokenizer(text, chars, true)`: maximal runs of non-splitting characters, and each

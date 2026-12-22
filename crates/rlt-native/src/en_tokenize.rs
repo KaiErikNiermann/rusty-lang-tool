@@ -14,9 +14,8 @@
 //! - Each piece goes through `wordsToAdd` (lines 119-174): leading and trailing hyphens become
 //!   tokens; a piece with a hyphen or apostrophe stays whole when the English tagger knows it,
 //!   and is otherwise split at its apostrophes (never at its hyphens).
-//!
-//! Not ported: `joinEMailsAndUrls` (the base `WordTokenizer` joining e-mail addresses and URLs
-//! back into one token).
+//! - E-mail addresses and URLs are joined back into one token (line 115), as in every language with
+//!   LT's base tokenizer.
 //!
 //! LT's `EnglishTagger.tag` then replaces a typographic apostrophe with a straight one in every
 //! token longer than one character (lines 52-57 of `EnglishTagger.java`), so rules written with
@@ -28,6 +27,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use rlt_core::{Span, Token};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+
+use crate::lt_tokenize::{self, Piece};
 
 /// The splitting patterns of `EnglishWordTokenizer.patternList` (lines 46-53), in order, compiled
 /// case-insensitively as the Java's `CASE_INSENSITIVE | UNICODE_CASE`.
@@ -108,7 +109,8 @@ pub(crate) fn tokenize(
     is_tagged: &dyn Fn(&str) -> bool,
     out: &mut Vec<Token>,
 ) {
-    let emit = |start: usize, end: usize, out: &mut Vec<Token>| {
+    let pieces = lt_tokenize::join_emails_and_urls(sentence, split(sentence, is_tagged));
+    out.extend(pieces.map(|(start, end)| {
         let raw = &sentence[start..end];
         let text = if raw.chars().nth(1).is_some() && raw.contains('’') {
             raw.replace('’', "'")
@@ -119,8 +121,13 @@ pub(crate) fn tokenize(
             start: base + start,
             end: base + end,
         };
-        out.push(Token::new(text, span));
-    };
+        Token::new(text, span)
+    }));
+}
+
+/// The pieces of `sentence` before e-mail addresses and URLs are joined, whitespace included.
+fn split(sentence: &str, is_tagged: &dyn Fn(&str) -> bool) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
     let mut word_start: Option<usize> = None;
     for (i, c) in sentence.char_indices() {
         if is_word_char(c) {
@@ -128,26 +135,21 @@ pub(crate) fn tokenize(
             continue;
         }
         if let Some(s) = word_start.take() {
-            split_word(sentence, s, i, is_tagged, &mut |a, b| emit(a, b, out));
+            split_word(sentence, s, i, is_tagged, &mut |a, b| out.push((a, b)));
         }
-        if c.is_whitespace() {
-            continue;
+        let end = i + c.len_utf8();
+        match out.last_mut() {
+            // A variation selector belongs to the character before it (lines 86-89).
+            Some(last) if ('\u{FE00}'..='\u{FE0F}').contains(&c) => last.1 = end,
+            _ => out.push((i, end)),
         }
-        // A variation selector joins the token before it (lines 87-90).
-        if ('\u{FE00}'..='\u{FE0F}').contains(&c) {
-            if let Some(last) = out.last_mut().filter(|t| t.span.end == base + i) {
-                last.span.end += c.len_utf8();
-                last.text.push(c);
-                continue;
-            }
-        }
-        emit(i, i + c.len_utf8(), out);
     }
     if let Some(s) = word_start {
         split_word(sentence, s, sentence.len(), is_tagged, &mut |a, b| {
-            emit(a, b, out);
+            out.push((a, b));
         });
     }
+    out
 }
 
 /// Split the word `sentence[start..end]` (lines 96-115), reporting each token's byte range.
@@ -248,6 +250,29 @@ mod tests {
             );
         }
         out.into_iter().map(|t| t.text).collect()
+    }
+
+    #[test]
+    fn emails_and_urls_are_one_token() {
+        assert_eq!(
+            toks(
+                "Mail j.doe@ex-am.org, or see https://a.org/b-c/it's?x=1.",
+                &[]
+            ),
+            [
+                "Mail",
+                "j.doe@ex-am.org",
+                ",",
+                "or",
+                "see",
+                "https://a.org/b-c/it's?x=1",
+                "."
+            ]
+        );
+        assert_eq!(
+            toks("(www.a.org) a.b/c", &[]),
+            ["(", "www.a.org", ")", "a", ".", "b", "/", "c"]
+        );
     }
 
     #[test]
