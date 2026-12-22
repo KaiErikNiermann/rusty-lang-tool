@@ -83,6 +83,9 @@ pub enum SugPart {
         case: Case,
         /// `(regexp_match, regexp_replace)` applied to the copied surface before `case`, if any.
         transform: Option<(String, String)>,
+        /// The element's own text (`<match no="N">zumindest</match>`), copied in place of the
+        /// surface, which then only decides the case (LT v6.8 `MatchState.java`, `isStaticLemma`).
+        word: Option<String>,
     },
     /// `<match no="N" postag="…">`: inflected forms generated from the lemma(s) of the Nth matched
     /// token (or from `lemma`) and a target POS tag, by the language's synthesizer.

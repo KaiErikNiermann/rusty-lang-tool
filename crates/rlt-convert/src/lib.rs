@@ -807,6 +807,9 @@ fn lower_suggestion(s: &rules::SuggestionElementType, rule_suppress: bool) -> Su
             _ => None,
         };
         let case = map_case(m.case_conversion.as_ref());
+        let own_text = (m.text.as_ref())
+            .map(|t| t.0.trim().to_owned())
+            .filter(|t| !t.is_empty());
         let following = matches!(m.include_skipped, pattern::IncludeSelectorType::Following);
         if following {
             parts.push(SugPart::Skipped {
@@ -822,16 +825,13 @@ fn lower_suggestion(s: &rules::SuggestionElementType, rule_suppress: bool) -> Su
                     postag: postag.clone(),
                     postag_regexp: is_yes(&m.postag_regexp),
                     postag_replace: m.postag_replace.clone(),
-                    lemma: m
-                        .text
-                        .as_ref()
-                        .map(|t| t.0.trim().to_owned())
-                        .filter(|l| !l.is_empty()),
+                    lemma: own_text,
                 },
                 None => SugPart::Token {
                     no: m.no,
                     case,
                     transform,
+                    word: own_text,
                 },
             });
             if matches!(m.include_skipped, pattern::IncludeSelectorType::All) {
@@ -859,16 +859,21 @@ fn push_text(parts: &mut Vec<SugPart>, text: &str) {
     while let Some(c) = chars.next() {
         if c == '\\' {
             match chars.peek() {
-                Some(d) if d.is_ascii_digit() => {
+                Some('1'..='9') => {
                     if !literal.is_empty() {
                         parts.push(SugPart::Text(std::mem::take(&mut literal)));
                     }
-                    let no = (*d as u8 - b'0') as usize;
-                    chars.next();
+                    // `formatMatches` reads every digit (`\12` is the twelfth token).
+                    let mut no = 0;
+                    while let Some(d) = chars.peek().and_then(|d| d.to_digit(10)) {
+                        no = no * 10 + d as usize;
+                        chars.next();
+                    }
                     parts.push(SugPart::Token {
                         no,
                         case: Case::Keep,
                         transform: None,
+                        word: None,
                     });
                 }
                 // `\\` → literal backslash; any other escape → keep the next char literally.
@@ -1957,5 +1962,21 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_reference_in_a_text_has_as_many_digits_as_follow() {
+        use super::{SugPart, push_text};
+        let mut parts = Vec::new();
+        push_text(&mut parts, r"\12 a\1. \0");
+        let numbers: Vec<_> = parts
+            .iter()
+            .map(|p| match p {
+                SugPart::Token { no, .. } => no.to_string(),
+                SugPart::Text(t) => t.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(numbers, ["12", " a", "1", ". 0"]);
     }
 }

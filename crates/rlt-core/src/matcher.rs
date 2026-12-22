@@ -550,11 +550,13 @@ impl CompiledSuggestion {
 
 enum CompiledPart {
     Text(String),
-    /// Copy the Nth matched token's surface, apply the optional regex substitution, then `case`.
+    /// Copy the Nth matched token's surface (or `word`), apply the optional regex substitution, then
+    /// `case`, which follows the surface.
     Token {
         no: usize,
         case: Case,
         regex: Option<(TextRegex, String)>,
+        word: Option<String>,
     },
     /// The inflected forms of the Nth matched token (see [`CompiledSynth`]); every form is cased
     /// like the matched surface and yields its own suggestion.
@@ -907,8 +909,14 @@ fn compile_suggestion(s: &IrSuggestion, synthesis: bool) -> Option<CompiledSugge
                 no,
                 case,
                 transform,
+                word,
             } => {
-                parts.push(compile_token_part(*no, *case, transform.as_ref())?);
+                parts.push(compile_token_part(
+                    *no,
+                    *case,
+                    transform.as_ref(),
+                    word.as_deref(),
+                )?);
             }
             SugPart::Synth {
                 no,
@@ -935,7 +943,7 @@ fn compile_suggestion(s: &IrSuggestion, synthesis: bool) -> Option<CompiledSugge
                     // line 232); this matcher always dropped a suggestion that needed `postag_replace`.
                     return None;
                 } else {
-                    parts.push(compile_token_part(*no, *case, transform.as_ref())?);
+                    parts.push(compile_token_part(*no, *case, transform.as_ref(), None)?);
                 }
             }
             SugPart::Skipped { no, following } => parts.push(CompiledPart::Skipped {
@@ -951,11 +959,13 @@ fn compile_suggestion(s: &IrSuggestion, synthesis: bool) -> Option<CompiledSugge
     })
 }
 
-/// A copy of the Nth matched token's surface, with its `regexp_replace` compiled.
+/// A copy of the Nth matched token's surface, or `word` in its place, with its `regexp_replace`
+/// compiled.
 fn compile_token_part(
     no: usize,
     case: Case,
     transform: Option<&(String, String)>,
+    word: Option<&str>,
 ) -> Option<CompiledPart> {
     let regex = match transform {
         Some((m, r)) => {
@@ -965,7 +975,12 @@ fn compile_token_part(
         }
         None => None,
     };
-    Some(CompiledPart::Token { no, case, regex })
+    Some(CompiledPart::Token {
+        no,
+        case,
+        regex,
+        word: word.map(str::to_owned),
+    })
 }
 
 /// A compiled rule-level `<regexp>` rule, matched as a regex over the sentence text.
@@ -1008,12 +1023,22 @@ impl CompiledRegexpRule {
             if touches(m_end) || touches(m_start) {
                 continue;
             }
+            // `RegexPatternRule.doMatch`: a capital at the very start of the sentence is kept.
+            let start_upper = caps.span(0).is_some_and(|(start, _)| start == 0)
+                && text.starts_with(char::is_uppercase);
             let rendered: Vec<Vec<String>> = self
                 .suggestions
                 .iter()
                 .map(|s| {
                     s.as_ref()
                         .and_then(|s| render_regexp_suggestion(s, &caps))
+                        .map(|s| {
+                            if start_upper {
+                                crate::string_tools::uppercase_first_char(&s)
+                            } else {
+                                s
+                            }
+                        })
                         .into_iter()
                         .collect()
                 })
@@ -1109,16 +1134,22 @@ fn render_regexp_suggestion(sug: &CompiledSuggestion, caps: &Groups<'_>) -> Opti
     for part in &sug.parts {
         match part {
             CompiledPart::Text(t) => out.push_str(t),
-            CompiledPart::Token { no, case, regex } => {
+            CompiledPart::Token {
+                no,
+                case,
+                regex,
+                word,
+            } => {
                 // A group that took no part renders as "" (`RegexPatternRule`, v6.8 lines
                 // 169-172); a number past the regex's groups has nothing to render.
                 if *no >= caps.len() {
                     return None;
                 }
                 let surface = caps.get(*no).unwrap_or("");
+                let copied = word.as_deref().unwrap_or(surface);
                 let transformed = match regex {
-                    Some((re, rep)) => re.replace_all(surface, rep),
-                    None => surface.to_owned(),
+                    Some((re, rep)) => re.replace_all(copied, rep),
+                    None => copied.to_owned(),
                 };
                 out.push_str(&apply_case(&transformed, *case, surface));
             }
@@ -1501,8 +1532,10 @@ impl Matcher {
         match self {
             Matcher::One(m) => m.matches(tokens, k, ctx) && m.chunk_holds(&tokens[k]),
             Matcher::Or(ms) => {
-                ms.iter().any(|m| m.matches(tokens, k, ctx))
-                    && ms.first().is_none_or(|m| m.chunk_holds(&tokens[k]))
+                // LT makes one rule per alternative (`PatternRuleHandler.createRules`), so each has
+                // its own chunk test.
+                ms.iter()
+                    .any(|m| m.matches(tokens, k, ctx) && m.chunk_holds(&tokens[k]))
             }
             Matcher::And(ms) => ms.split_first().is_some_and(|(main, others)| {
                 main.matches(tokens, k, ctx)
@@ -1575,8 +1608,8 @@ impl TokenMatcher {
 
     /// The chunk test of an element's first token (LT `AbstractPatternRulePerformer.testAllReadings`,
     /// v6.8 lines 246-254): $(\exists c \in \text{chunks}: \text{test}(c)) \oplus \text{negate}$.
-    /// The first token of an `<or>`/`<and>` group carries the group's test; an `<or>`'s other
-    /// tokens' chunk tags are never read. Holds when the token has no chunk information.
+    /// The first token of an `<and>` carries the group's test, and every alternative of an `<or>` its
+    /// own. Holds when the token has no chunk information.
     fn chunk_holds(&self, token: &Token) -> bool {
         match (&self.chunk, &token.chunks) {
             (Some(c), Some(chunks)) => chunks.iter().any(|t| c.test.matches(t)) != self.negate,
@@ -2035,13 +2068,19 @@ fn render_suggestion(
                     .find(|p| !matches!(p, CompiledPart::Skipped { no: n, .. } if n == no));
                 skip_leading_space = drop_extra_space(&mut out, next);
             }
-            CompiledPart::Token { no, case, regex } => {
+            CompiledPart::Token {
+                no,
+                case,
+                regex,
+                word,
+            } => {
                 let Some(surface) = captured_surface(*no, text, tokens, captures) else {
                     return Vec::new();
                 };
+                let copied = word.as_ref().unwrap_or(&surface);
                 let transformed = match regex {
-                    Some((re, rep)) => re.replace_all(&surface, rep),
-                    None => surface.clone(),
+                    Some((re, rep)) => re.replace_all(copied, rep),
+                    None => copied.clone(),
                 };
                 let copy = apply_case(&transformed, *case, &surface);
                 if sug.known_words_only && !vocab.knows(&copy) {
@@ -2360,6 +2399,7 @@ mod tests {
                 no: 1,
                 case: Case::StartUpper,
                 transform: None,
+                word: None,
             }])],
             priority: 0,
         };
@@ -2563,6 +2603,7 @@ mod tests {
                 no: 1,
                 case: Case::Keep,
                 transform: Some(("lle$".to_owned(), "l".to_owned())),
+                word: None,
             }]
         };
         let run = |rule: Rule| {
@@ -2620,6 +2661,7 @@ mod tests {
             no,
             case: Case::Keep,
             transform: None,
+            word: None,
         }
     }
 
@@ -2638,6 +2680,7 @@ mod tests {
                     no: 2,
                     case: Case::Keep,
                     transform: Some(("'".to_owned(), String::new())),
+                    word: None,
                 },
             ])],
             ..rule_of("DATES", vec![lit("1990"), lit("'s")])
@@ -2995,6 +3038,7 @@ mod tests {
                 no: 1,
                 case: Case::Lower,
                 transform: None,
+                word: None,
             }]),
         )]);
         assert_eq!(check(&converting, "Viele Erfolg"), "viele");
@@ -3215,7 +3259,7 @@ mod tests {
             Construct::Token(tok(Some("it"), true, chunk("B-VP", false))),
             Some(&["B-VP"])
         ));
-        // <or>: only the first token's chunk counts.
+        // <or>: each alternative has its own chunk test.
         let or = |first, second| {
             Construct::Or(vec![
                 tok(Some("its"), false, first),
@@ -3223,7 +3267,10 @@ mod tests {
             ])
         };
         assert!(fires(or(None, chunk("B-VP", false)), Some(&["O"])));
-        assert!(!fires(or(chunk("B-VP", false), None), Some(&["O"])));
+        assert!(fires(or(chunk("B-VP", false), None), Some(&["O"])));
+        let both = || or(chunk("B-VP", false), chunk("I-VP", false));
+        assert!(fires(both(), Some(&["I-VP"])));
+        assert!(!fires(both(), Some(&["O"])));
         // <and>: a later member's chunk_re is compared as a literal string.
         let and = |second| {
             Construct::And(vec![
@@ -3457,6 +3504,7 @@ mod tests {
                 no: 1,
                 case: Case::Keep,
                 transform: Some(("s$".to_owned(), String::new())),
+                word: None,
             }])],
             priority: 0,
         };
@@ -3496,6 +3544,7 @@ mod tests {
                     no: 1,
                     case: Case::Keep,
                     transform: Some((pattern.to_owned(), replacement.to_owned())),
+                    word: None,
                 }])],
                 priority: 0,
             };
@@ -3525,6 +3574,7 @@ mod tests {
                     no: 1,
                     case: Case::Keep,
                     transform: None,
+                    word: None,
                 },
             ])],
             priority: 0,
@@ -3536,6 +3586,51 @@ mod tests {
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].suggestions[0].replacement, "$50");
         assert_eq!(&text[diags[0].span.start..diags[0].span.end], "50 dollars");
+    }
+
+    #[test]
+    fn a_regexp_rule_keeps_the_capital_a_sentence_starts_with() {
+        let rule = Rule {
+            id: "IN_PUNCTO".to_owned(),
+            pattern: vec![Construct::Regexp {
+                pattern: r"\bin punkto\b".to_owned(),
+                mark: None,
+                case_sensitive: false,
+            }],
+            antipatterns: vec![],
+            message: String::new(),
+            suggestions: vec![suggest(vec![SugPart::Text("in puncto".to_owned())])],
+            priority: 0,
+        };
+        let matcher = IrMatcher::new(&[rule]);
+        let fix = |text: &str| {
+            let diags = matcher.grammar_diagnostics(text, &Analysis { tokens: vec![] });
+            diags[0].suggestions[0].replacement.clone()
+        };
+        assert_eq!(fix("In punkto Preis"), "In puncto");
+        assert_eq!(fix("Gut in punkto Preis"), "in puncto");
+        assert_eq!(fix("Gut In punkto Preis"), "in puncto");
+    }
+
+    #[test]
+    fn a_reference_with_its_own_text_copies_that_and_takes_the_case_of_the_token() {
+        // KOFFERWOERTER: `<match no="1">zumindest</match>`.
+        let part = |case| SugPart::Token {
+            no: 1,
+            case,
+            transform: None,
+            word: Some("zumindest".to_owned()),
+        };
+        let render = |case, text: &str| {
+            let mut rule = ref_rule(vec![lit("zumindestens")], vec![]);
+            rule.suggestions = vec![suggest(vec![SugPart::Text("so ".to_owned()), part(case)])];
+            let matcher = IrMatcher::new(&[rule]);
+            let analysis = analyze(text, &[("", &[], &[])]);
+            let diags = matcher.grammar_diagnostics(text, &analysis);
+            diags[0].suggestions[0].replacement.clone()
+        };
+        assert_eq!(render(Case::Keep, "zumindestens"), "so zumindest");
+        assert_eq!(render(Case::Preserve, "Zumindestens"), "So Zumindest");
     }
 
     /// GENANT_SPELLING_RULE: `genant(e[rsnm]?)?` suggesting `genannt\1`. A group that took no part
@@ -3558,6 +3653,7 @@ mod tests {
                     no,
                     case: Case::Keep,
                     transform: None,
+                    word: None,
                 },
             ])],
             priority: 0,
@@ -3592,6 +3688,7 @@ mod tests {
                 no: 2,
                 case: Case::StartUpper,
                 transform: None,
+                word: None,
             }])],
             priority: 0,
         };
@@ -3686,6 +3783,7 @@ mod tests {
             no,
             case: Case::Keep,
             transform: None,
+            word: None,
         };
         let skipped = |following| SugPart::Skipped { no: 1, following };
         let space = || SugPart::Text(" ".to_owned());
@@ -3728,6 +3826,7 @@ mod tests {
             no,
             case: Case::Keep,
             transform: None,
+            word: None,
         };
         let text = |t: &str| SugPart::Text(t.to_owned());
         let mut rule = ref_rule(
@@ -3918,6 +4017,7 @@ mod tests {
                 no: 1,
                 case: Case::Keep,
                 transform: None,
+                word: None,
             }])],
             priority: 0,
         };
@@ -4025,12 +4125,14 @@ mod tests {
                     no: 1,
                     case: Case::Keep,
                     transform: None,
+                    word: None,
                 },
                 SugPart::Text(" ".to_owned()),
                 SugPart::Token {
                     no: 2,
                     case: Case::Keep,
                     transform: None,
+                    word: None,
                 },
             ])],
             priority: 0,
@@ -4145,6 +4247,7 @@ mod tests {
             no,
             case: Case::Keep,
             transform: None,
+            word: None,
         }
     }
 
