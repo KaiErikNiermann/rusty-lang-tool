@@ -54,6 +54,9 @@ export async function loadMonaco(): Promise<typeof Monaco> {
       },
     });
     return monaco;
-  })();
+  })().catch((err: unknown) => {
+    monacoPromise = null; // a chunk that failed to load is asked for again next time
+    throw err;
+  });
   return monacoPromise;
 }
