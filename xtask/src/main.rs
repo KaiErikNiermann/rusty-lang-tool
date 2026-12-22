@@ -731,7 +731,7 @@ fn sweep_one(version: &str) -> AdaptResult {
     r
 }
 
-/// Restore the pinned [`LT_VERSION`] working tree after the sweep (committed bindings + v6.7 blob).
+/// Restore the pinned [`LT_VERSION`] working tree after the sweep (committed bindings + its blob).
 fn restore_pinned() -> Result<()> {
     println!("== restoring pinned {LT_VERSION} ==");
     run("git", &["checkout", "--", SCHEMA_OUT])?;

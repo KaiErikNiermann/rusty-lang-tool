@@ -408,7 +408,7 @@ fn ir_matcher_reproduces_examples() {
     let reproduced = count_reproduced(&checker, &positives);
     let false_positives = count_false_positives(&checker, &negatives);
     eprintln!(
-        "ORACLE [ir v6.7]: reproduced {reproduced}/{}; false positives {false_positives}/{}",
+        "ORACLE [ir]: reproduced {reproduced}/{}; false positives {false_positives}/{}",
         positives.len(),
         negatives.len()
     );

@@ -1,7 +1,7 @@
 //! L2 — matching `rlt-ir` rules (compiled from *current* LanguageTool) over the token graph.
 //!
 //! This is the on-thesis differentiator: instead of nlprule's bundled v5.2 rules, it runs the
-//! rules our converter compiled from LT v6.7. It is scored by the same example oracle as the
+//! rules our converter compiled from LT's own XML. It is scored by the same example oracle as the
 //! nlprule baseline, so the two are directly comparable.
 //!
 //! Scope: literal/regex/POS token matching with `inflected`, `negate`, `case_sensitive`,

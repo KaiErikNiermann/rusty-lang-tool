@@ -20,8 +20,8 @@ use rlt_tagger::{RtenTagSource, Tagger};
 enum Matcher {
     /// nlprule's bundled LanguageTool v5.2 rules (broad coverage; works after `fetch-engine`).
     Nlprule,
-    /// Our matcher over LanguageTool v6.7 rules compiled to `resources/en.rkyv` (the on-thesis
-    /// path; needs `cargo xtask build-blob` first).
+    /// Our matcher over LanguageTool rules compiled to `resources/en/grammar.rkyv` (the
+    /// on-thesis path; needs `cargo xtask build-blob` first).
     Ir,
 }
 

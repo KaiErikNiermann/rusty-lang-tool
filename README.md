@@ -35,7 +35,7 @@ Each layer slots in additively behind clean traits (`Engine` / `GrammarChecker`,
 |---|---|---|
 | L0 | Segmentation (wtpsplit/SaT ONNX) | planned |
 | **L1** | **Spelling (`is_known` + Norvig edit-1, via the engine lexicon)** | **done** |
-| **L2** | **LT rule grammar — nlprule baseline + IR matcher over converted v6.7 rules** | **done** |
+| **L2** | **LT rule grammar — nlprule baseline + IR matcher over converted v6.8 rules** | **done** |
 | **L3** | **Confusion-pair real-word errors (bigram + POS likelihood ratio over pruned n-grams)** | **done** |
 | **L4** | **Neural GECToR edit-tagger (int8 ONNX via pure-Rust `rten`), iterative, `Source::Neural`** | **done (native + wasm; F0.5 0.545)** |
 
@@ -58,9 +58,9 @@ Each layer slots in additively behind clean traits (`Engine` / `GrammarChecker`,
 ```sh
 cargo xtask fetch-engine    # nlprule tokenizer + rules binaries (resumable)
 cargo xtask fetch-lt        # pinned LT English resources + schemas (for the IR matcher)
-cargo xtask build-blob      # compile LT v6.7 grammar -> resources/en.rkyv
+cargo xtask build-blob      # compile LT v6.8 grammar -> resources/en/grammar.rkyv
 cargo run -p rlt-cli -- check path/to/file.txt                # nlprule backend (default)
-cargo run -p rlt-cli -- check --matcher ir path/to/file.txt   # our v6.7 IR matcher
+cargo run -p rlt-cli -- check --matcher ir path/to/file.txt   # our IR matcher
 cargo xtask build-l4        # export + int8-quantize the L4 neural tagger (uv + Python 3.12)
 cargo xtask build-wasm      # wasm-pack build + Node smoke test
 cargo xtask run-oracle      # score both backends against LT's example corpus
