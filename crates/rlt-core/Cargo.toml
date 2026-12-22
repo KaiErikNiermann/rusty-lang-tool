@@ -13,7 +13,6 @@ authors.workspace = true
 fst.workspace = true
 rlt-ir.workspace = true
 serde.workspace = true
-thiserror.workspace = true
 # Trace-level events (which disambiguation rule applied where), off unless a subscriber asks.
 tracing.workspace = true
 # L2 matcher: token text/postag regexes (LT patterns). Pure-Rust, compiles to wasm32.

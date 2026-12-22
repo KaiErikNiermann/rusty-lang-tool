@@ -34,7 +34,6 @@ xsd-parser-types.workspace = true
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 serde = { workspace = true }
 regex.workspace = true
-rkyv.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
