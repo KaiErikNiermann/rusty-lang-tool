@@ -45,6 +45,9 @@ pub enum SynthError {
         /// The offending line.
         text: String,
     },
+    /// A supplement file's `#separatorRegExp=` is not a regular expression.
+    #[error("{0}: separator: {1}")]
+    Separator(String, String),
 }
 
 /// One line of a supplement file: the inflected `form` of `lemma` having POS `tag`.
@@ -59,15 +62,22 @@ pub struct ManualEntry {
 }
 
 /// Parse `added.txt`/`removed.txt`/`do-not-synthesize.txt` the way LT's `ManualSynthesizer.loadMapping`
-/// does (`ManualSynthesizer.java` lines 194-222): trim each line, skip blank and `#` lines, cut a
-/// trailing `# comment`, split on tabs, and insist on exactly three fields.
+/// and `ManualTagger.loadMapping` do (`ManualSynthesizer.java` lines 194-222, `ManualTagger.java`
+/// lines 86-127): trim each line, skip blank and `#` lines, cut a trailing `# comment`, split on
+/// tabs or what a `#separatorRegExp=` line says, and insist on exactly three fields.
 ///
 /// # Errors
-/// Returns [`SynthError::Supplement`] for a line that is not three fields.
+/// Returns [`SynthError::Supplement`] for a line that is not three fields and
+/// [`SynthError::Separator`] for a separator that is no regular expression.
 pub fn parse_manual_entries(text: &str, file: &str) -> Result<Vec<ManualEntry>, SynthError> {
     let mut entries = Vec::new();
+    let mut separator: Option<Regex> = None;
     for (index, raw) in text.lines().enumerate() {
         let line = raw.trim();
+        if let Some(pattern) = line.strip_prefix("#separatorRegExp=") {
+            let bad = |e: regex::Error| SynthError::Separator(file.to_owned(), e.to_string());
+            separator = Some(Regex::new(pattern).map_err(bad)?);
+        }
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -75,7 +85,14 @@ pub fn parse_manual_entries(text: &str, file: &str) -> Result<Vec<ManualEntry>, 
             .split_once('#')
             .map_or(line, |(before, _)| before)
             .trim();
-        let fields: Vec<&str> = content.split('\t').collect();
+        let mut fields: Vec<&str> = separator.as_ref().map_or_else(
+            || content.split('\t').collect(),
+            |s| s.split(content).collect(),
+        );
+        // As Java's `split`.
+        while fields.last() == Some(&"") {
+            fields.pop();
+        }
         let &[form, lemma, tag] = fields.as_slice() else {
             return Err(SynthError::Supplement {
                 file: file.to_owned(),
@@ -87,7 +104,7 @@ pub fn parse_manual_entries(text: &str, file: &str) -> Result<Vec<ManualEntry>, 
         entries.push(ManualEntry {
             form: form.to_owned(),
             lemma: lemma.to_owned(),
-            tag: tag.to_owned(),
+            tag: tag.trim().to_owned(),
         });
     }
     Ok(entries)
@@ -390,6 +407,26 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_supplement_may_name_its_own_separator() {
+        let entries = |text| parse_manual_entries(text, "added.txt");
+        for text in [
+            "#separatorRegExp=;\nmails;mail;N m p\n",
+            "#separatorRegExp=[\\t;]\nmails\tmail;N m p\n",
+        ] {
+            let [entry] = &entries(text).unwrap()[..] else {
+                panic!("one entry: {text}");
+            };
+            assert_eq!(
+                (&*entry.form, &*entry.lemma, &*entry.tag),
+                ("mails", "mail", "N m p")
+            );
+        }
+        assert!(entries("mails;mail;N m p\n").is_err());
+        let err = entries("#separatorRegExp=[\n").unwrap_err();
+        assert!(matches!(err, SynthError::Separator(..)), "{err}");
     }
 
     #[test]

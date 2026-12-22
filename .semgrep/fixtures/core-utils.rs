@@ -21,6 +21,16 @@ fn cases(pattern: &str) {
     let _ = crate::lookaround::compile(&translated);
 }
 
+fn read_triple_file(text: &str) -> Vec<Triple> {
+    // ruleid: use-parse-manual-entries
+    text.lines().filter(|l| !l.starts_with('#')).filter_map(split_triple).collect()
+}
+
+fn load_words(text: &str) -> Vec<Word> {
+    // ok: use-parse-manual-entries
+    text.lines().filter(|l| !l.starts_with('#')).filter_map(word_of).collect()
+}
+
 // ruleid: use-langconfig-artifact-paths
 const DEFAULT_BLOB: &str = "resources/en/grammar.rkyv";
 

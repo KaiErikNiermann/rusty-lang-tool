@@ -233,3 +233,23 @@ rules:
           - pattern: rkyv::access_unchecked::<$T>($B)
       - pattern-not: rkyv::from_bytes::<$T, $E>(&rlt_ir::align_bytes(...))
       - pattern-not: rkyv::access::<$T, $E>(&rlt_ir::align_bytes(...))
+
+  - id: use-parse-manual-entries
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      One of LT's `form<TAB>lemma<TAB>tag` files (`added.txt`, `removed.txt`) read by hand. They
+      may have trailing comments, trailing blanks and a `#separatorRegExp=` line; use
+      `rlt_native::parse_manual_entries`.
+      FOUND 1 copy, in `xtask`, which read none of French's 470 added words (separated by `;`) and
+      kept the comments of 4 German removals as part of the tag.
+    paths:
+      exclude:
+        - "/crates/rlt-native/src/synth.rs"
+    patterns:
+      - pattern: $TEXT.lines().filter(|$L| <... $L.starts_with('#') ...>). ... .filter_map($F)
+      - pattern-inside: |
+          fn $NAME(...) -> $R { ... }
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: .*(triple|entr|manual|added|removed).*

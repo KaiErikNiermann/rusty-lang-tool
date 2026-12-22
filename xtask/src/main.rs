@@ -1154,9 +1154,9 @@ fn build_tagger(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     // Supplements: + added.txt, − removed.txt (both `fullform⇥baseform⇥postag`, `#` comments) — LT's
     // additions-to / removals-from the binary dict. Apply when present (every language ships them).
     let res = cfg.lt_resource_dir();
-    let added = read_triple_file_opt(&format!("{res}/added.txt"))?;
+    let added = manual_triples(&format!("{res}/added.txt"))?;
     let removed: std::collections::HashSet<(String, String, String)> =
-        read_triple_file_opt(&format!("{res}/removed.txt"))?
+        manual_triples(&format!("{res}/removed.txt"))?
             .into_iter()
             .collect();
     let n_added = added.len();
@@ -1294,7 +1294,7 @@ fn agid_triples() -> Result<Vec<(String, String, String)>> {
 
     // Closed-class override: replace the awk output for the curated function words (awk mistags/omits
     // them). Drop every awk triple whose surface is overridden, then add ours.
-    let overrides = read_triple_file(CLOSED_CLASS)?;
+    let overrides = manual_triples(CLOSED_CLASS)?;
     let overridden: std::collections::HashSet<String> = overrides
         .iter()
         .map(|(surface, ..)| surface.clone())
@@ -1344,14 +1344,7 @@ fn build_synth(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     let tags = String::from_utf8(extract(synth.jar_tags_path, cfg.synth_tags_local())?)?;
 
     let res = cfg.lt_resource_dir();
-    let read = |name: &str| -> Result<Vec<rlt_native::ManualEntry>> {
-        let path = format!("{res}/{name}");
-        if !Path::new(&path).exists() {
-            return Ok(Vec::new());
-        }
-        let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
-        Ok(rlt_native::parse_manual_entries(&text, &path)?)
-    };
+    let read = |name: &str| manual_entries(&format!("{res}/{name}"));
     let added = read(SYNTH_ADDED)?;
     let mut removed = Vec::new();
     for name in SYNTH_REMOVED {
@@ -2751,38 +2744,32 @@ fn fetch_if_absent(dest: &str, url: &str) -> Result<()> {
 /// Parse `remap.awk`'s stdout into `(inflected, lemma, tag)` triples — tab-separated, exactly three
 /// non-empty fields (awk occasionally emits a stray blank line).
 fn parse_triples(text: &str) -> Vec<(String, String, String)> {
-    text.lines().filter_map(split_triple).collect()
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let (form, lemma, tag) = (fields.next()?, fields.next()?, fields.next()?);
+            (!form.is_empty() && !tag.is_empty())
+                .then(|| (form.to_owned(), lemma.to_owned(), tag.to_owned()))
+        })
+        .collect()
 }
 
-/// Read an LT supplement file (`added.txt`/`removed.txt`) into triples, skipping `#` comments + blanks.
-fn read_triple_file(path: &str) -> Result<Vec<(String, String, String)>> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-    Ok(text
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        .filter_map(split_triple)
-        .collect())
-}
-
-/// Like [`read_triple_file`] but returns an empty vec if the file is absent (not every language ships
-/// every supplement).
-fn read_triple_file_opt(path: &str) -> Result<Vec<(String, String, String)>> {
-    if Path::new(path).exists() {
-        read_triple_file(path)
-    } else {
-        Ok(Vec::new())
+/// Read an LT supplement file (`added.txt`, `removed.txt`, …); none if it is absent, since not every
+/// language ships every one.
+fn manual_entries(path: &str) -> Result<Vec<rlt_native::ManualEntry>> {
+    if !Path::new(path).exists() {
+        return Ok(Vec::new());
     }
+    Ok(rlt_native::parse_manual_entries(
+        &std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?,
+        path,
+    )?)
 }
 
-/// Split one tab-separated line into a non-empty `(inflected, lemma, tag)` triple, or `None`.
-fn split_triple(line: &str) -> Option<(String, String, String)> {
-    let mut f = line.split('\t');
-    match (f.next(), f.next(), f.next()) {
-        (Some(i), Some(l), Some(t)) if !i.is_empty() && !t.is_empty() => {
-            Some((i.to_owned(), l.to_owned(), t.to_owned()))
-        }
-        _ => None,
-    }
+/// [`manual_entries`] as `(inflected, lemma, tag)` triples.
+fn manual_triples(path: &str) -> Result<Vec<(String, String, String)>> {
+    let entries = manual_entries(path)?.into_iter();
+    Ok(entries.map(|e| (e.form, e.lemma, e.tag)).collect())
 }
 
 /// Run an external command, inheriting stdio, failing loudly on non-zero exit.
