@@ -214,9 +214,14 @@ impl CompiledSynth {
         let word = self.lemma.as_deref().unwrap_or(&token.text);
         if !lemmas.is_empty() {
             let (pattern, determiner) = Determiner::split(&target, synth.articles());
-            if let Ok(tags) = Regex::new(&format!("^(?:{})$", java_regex::translate(pattern))) {
-                for lemma in lemmas {
-                    forms.extend(determiner.synthesize(synth, lemma, &tags));
+            match Regex::new(&format!("^(?:{})$", java_regex::translate(pattern))) {
+                Ok(tags) => {
+                    for lemma in lemmas {
+                        forms.extend(determiner.synthesize(synth, lemma, &tags));
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(pattern, %error, "a suggestion's tag pattern is no regex");
                 }
             }
         }
