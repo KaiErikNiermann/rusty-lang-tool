@@ -186,6 +186,17 @@ impl Lexicon for NativeLexicon {
         Some(self.spelling.as_ref()?.is_misspelled(word))
     }
 
+    /// For German, `GermanSpellerRule.match` on the word; for other languages `isMisspelled`.
+    fn is_reported(&self, word: &str) -> Option<bool> {
+        let spelling = self.spelling.as_ref()?;
+        Some(match (spelling.german(), &self.words.tagger.german) {
+            (Some(speller), Some(german)) => {
+                crate::german::reports(speller, &self.words, german, word)
+            }
+            _ => spelling.is_misspelled(word),
+        })
+    }
+
     /// LT's word tokenizers return each whitespace character as a token of its own, and the
     /// filters check those too; ours make no whitespace tokens, so the text between tokens is
     /// checked one character at a time.

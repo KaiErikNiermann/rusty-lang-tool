@@ -35,6 +35,7 @@ pub use artifact::{
 use added_compound::AddedCompounds;
 use english::English;
 use german::German;
+pub use german::{German as GermanSpeller, WordList};
 use multitoken::{Flavour, MultitokenSpeller};
 
 /// Why an artifact could not be loaded.
@@ -85,6 +86,7 @@ pub fn resource_paths(lang: &str) -> Option<Vec<&'static str>> {
             .into_iter()
             .chain(german::SPELLING)
             .chain(german::PROHIBIT)
+            .chain(german::WORD_LISTS)
             .collect(),
             Flavour::German,
         ),
@@ -189,6 +191,15 @@ impl LtSpelling {
             multitoken,
             added_compounds,
         })
+    }
+
+    /// The German speller's data, if this is one.
+    #[must_use]
+    pub fn german(&self) -> Option<&GermanSpeller> {
+        match &self.checker {
+            Checker::German(german) => Some(german),
+            Checker::English(_) => None,
+        }
     }
 
     /// The language code the artifact was built for (`en` or `de`).

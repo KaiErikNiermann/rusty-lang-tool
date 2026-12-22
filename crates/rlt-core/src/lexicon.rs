@@ -30,6 +30,16 @@ pub trait Lexicon: Send + Sync {
         None
     }
 
+    /// Whether the spelling rule reports `word` when it checks a text of just that word (LT
+    /// `language.getDefaultSpellingRule().match(sentence)`), which accepts more than
+    /// `isMisspelled` does: `match` also skips words its `ignoreWord` and
+    /// `ignorePotentiallyMisspelledWord` accept.
+    ///
+    /// `None` if this lexicon has no spelling data.
+    fn is_reported(&self, word: &str) -> Option<bool> {
+        self.is_misspelled(word)
+    }
+
     /// Whether any token of `text`, split by the language's word tokenizer (whitespace tokens
     /// included), is misspelled: the `isMisspelled(String, Language)` of LT's
     /// `MultitokenSpellerFilter` and `AbstractSuppressMisspelledSuggestionsFilter`.

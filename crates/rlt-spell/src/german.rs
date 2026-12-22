@@ -33,6 +33,31 @@ pub(crate) const PROHIBIT: [&str; 2] = [
     "de/hunspell/prohibit_custom.txt",
 ];
 
+/// The word lists of `GermanSpellerRule`'s constructor (lines 1789-1793), in the order of
+/// [`WordList`]'s variants.
+pub(crate) const WORD_LISTS: [&str; 5] = [
+    "de/words_infix_s.txt",
+    "de/verb_stems.txt",
+    "de/verb_prefixes.txt",
+    "de/other_prefixes.txt",
+    "de/alt_neu.csv",
+];
+
+/// One of the word lists `GermanSpellerRule` judges compounds with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordList {
+    /// `wordsNeedingInfixS`: nouns that take an `s` before another noun.
+    NeedsInfixS,
+    /// `verbStems`.
+    VerbStems,
+    /// `verbPrefixes`.
+    VerbPrefixes,
+    /// `otherPrefixes`.
+    OtherPrefixes,
+    /// `oldSpelling`: words as they were spelled before the reform.
+    OldSpelling,
+}
+
 /// `SpellingCheckRule.MAX_TOKEN_LENGTH` (line 64).
 const MAX_TOKEN_LENGTH: usize = 200;
 
@@ -88,7 +113,9 @@ impl Patterns {
     }
 }
 
-pub(crate) struct German {
+/// The de-DE spelling rule's data, and what its `match` asks of it besides
+/// [`is_misspelled`](Self::is_misspelled).
+pub struct German {
     hunspell: Hunspell,
     /// `wordsToBeIgnored`.
     ignored: HashSet<String>,
@@ -98,6 +125,10 @@ pub(crate) struct German {
     prohibited_starts: Vec<String>,
     /// `wordEndingsToBeProhibited`.
     prohibited_endings: Vec<String>,
+    /// `wordsToBeIgnoredInCompounds`: the `-*` lines.
+    ignored_in_compounds: HashSet<String>,
+    /// One set per [`WordList`].
+    lists: [HashSet<String>; 5],
     patterns: Patterns,
 }
 
@@ -117,6 +148,8 @@ impl German {
             prohibited: HashSet::new(),
             prohibited_starts: Vec::new(),
             prohibited_endings: Vec::new(),
+            ignored_in_compounds: HashSet::new(),
+            lists: std::array::from_fn(|_| HashSet::new()),
             patterns: Patterns::new(),
         };
         // `SpellingCheckRule.init` (lines 372-397).
@@ -136,6 +169,9 @@ impl German {
                 .into_iter()
                 .filter(|l| !l.starts_with('#')),
         );
+        for (list, path) in german.lists.iter_mut().zip(WORD_LISTS) {
+            *list = load_list(&file(path)?, path)?;
+        }
         tracing::debug!(
             ignored = german.ignored.len(),
             prohibited = german.prohibited.len(),
@@ -153,7 +189,8 @@ impl German {
         expander: &LineExpander<'_>,
         line: &str,
     ) -> Result<(), SpellError> {
-        if line.ends_with("-*") {
+        if let Some(word) = line.strip_suffix("-*") {
+            self.ignored_in_compounds.insert(word.to_owned());
             return Ok(());
         }
         for word in expander.expand_line(line)? {
@@ -184,7 +221,8 @@ impl German {
     }
 
     /// `GermanSpellerRule.isMisspelled` (lines 2197-2214).
-    pub(crate) fn is_misspelled(&self, word: &str) -> bool {
+    #[must_use]
+    pub fn is_misspelled(&self, word: &str) -> bool {
         let p = &self.patterns;
         if p.schaf.is_match(word) && !p.schafe.is_match(word) {
             let variant = replace_suffix(word, "schaf", "schaft")
@@ -224,8 +262,40 @@ impl German {
             || self.is_prohibited(word.strip_suffix('.').unwrap_or(word))
     }
 
+    /// `hunspell.spell(word)`: Hunspell's own verdict, without the word lists.
+    #[must_use]
+    pub fn spell(&self, word: &str) -> bool {
+        self.hunspell.spell(word)
+    }
+
+    /// `wordsToBeIgnoredInCompounds.contains(word)`.
+    #[must_use]
+    pub fn is_ignored_in_compounds(&self, word: &str) -> bool {
+        self.ignored_in_compounds.contains(word)
+    }
+
+    /// Whether `word` is on `list`.
+    #[must_use]
+    pub fn is_listed(&self, list: WordList, word: &str) -> bool {
+        self.lists[list as usize].contains(word)
+    }
+
+    /// `SpellingCheckRule.startsWithIgnoredWord(word, true)` (lines 618-647): the length in UTF-16
+    /// units of the longest ignored word `word` starts with, 0 if there is none or `word` is
+    /// shorter than 4 units. Java finds that prefix by binary search over the sorted words.
+    #[must_use]
+    pub fn starts_with_ignored_word(&self, word: &str) -> usize {
+        if java::len16(word) < 4 {
+            return 0;
+        }
+        let mut ends = word.char_indices().map(|(i, c)| i + c.len_utf8()).rev();
+        ends.find(|&end| self.ignored.contains(&word[..end]))
+            .map_or(0, |end| java::len16(&word[..end]))
+    }
+
     /// `SpellingCheckRule.ignoreWord(String)` (lines 298-319).
-    fn ignore_word(&self, word: &str) -> bool {
+    #[must_use]
+    pub fn ignore_word(&self, word: &str) -> bool {
         if java::len16(word) > MAX_TOKEN_LENGTH {
             return true;
         }
@@ -255,7 +325,8 @@ impl German {
     }
 
     /// `GermanSpellerRule.isProhibited` (lines 1891-1895).
-    fn is_prohibited(&self, word: &str) -> bool {
+    #[must_use]
+    pub fn is_prohibited(&self, word: &str) -> bool {
         self.prohibited.contains(word)
             || self
                 .prohibited_starts
@@ -267,6 +338,28 @@ impl German {
                 .any(|w| word.ends_with(w.as_str()))
     }
 }
+
+/// `GermanSpellerRule.loadFile` (lines 1796-1809): every line but the comments, trimmed and cut at
+/// the first `;`. An empty line adds the empty word.
+fn load_list(bytes: &[u8], path: &str) -> Result<HashSet<String>, SpellError> {
+    let mut words = HashSet::new();
+    for line in read_lines(bytes) {
+        if line.ends_with("_in") || EXPANDED.iter().any(|s| line.ends_with(s)) {
+            return Err(bad_line(
+                &format!("expansion is not supported in {path}"),
+                &line,
+            ));
+        }
+        if !line.starts_with('#') {
+            let word = java::trim(&line).split(';').next().unwrap_or_default();
+            words.insert(word.to_owned());
+        }
+    }
+    Ok(words)
+}
+
+/// The line endings `EXPAND_PATTERN` (`.*/[ESNAPFT]`) matches.
+const EXPANDED: [&str; 7] = ["/E", "/S", "/N", "/A", "/P", "/F", "/T"];
 
 /// The verbs of the `prefix_verb` lines in the word lists [`German::new`] expands (the
 /// `_in` gender lines excepted), sorted.

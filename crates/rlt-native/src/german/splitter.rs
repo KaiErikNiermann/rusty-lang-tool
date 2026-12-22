@@ -1,9 +1,10 @@
 //! Splitting a German compound into its parts, as LanguageTool's tagger and synthesizer do.
 //!
 //! A port of jWordSplitter 4.7 (`AbstractWordSplitter.splitWord`, `GermanInterfixDisambiguator` and
-//! `ExceptionSplits`; Apache License 2.0, copyright Daniel Naber) in the one way LanguageTool's
-//! `GermanCompoundTokenizer.getStrictInstance()` uses it: a word is split only if every part is in
-//! the word list, parts have at least three letters, and a joining `s` or `-` is kept.
+//! `ExceptionSplits`; Apache License 2.0, copyright Daniel Naber) as LanguageTool's
+//! `GermanCompoundTokenizer` sets it up: parts have at least three letters, and a joining `s` or `-`
+//! is kept. `getStrictInstance()` splits a word only if every part is in the word list;
+//! `getNonStrictInstance()` also splits off a part when only the other one is.
 
 use std::collections::HashMap;
 
@@ -25,13 +26,22 @@ pub(crate) struct Splitter {
 }
 
 impl Splitter {
-    /// The parts of `word`, or `word` alone if it is no compound.
+    /// The parts of `word`, or `word` alone if it is no compound (strict mode).
     pub(crate) fn split(&self, word: &str) -> Vec<String> {
+        self.split_in(word, true)
+    }
+
+    /// [`split`](Self::split) with `strictMode` off.
+    pub(crate) fn split_non_strict(&self, word: &str) -> Vec<String> {
+        self.split_in(word, false)
+    }
+
+    fn split_in(&self, word: &str, strict: bool) -> Vec<String> {
         let whole = || vec![word.to_owned()];
         if word.encode_utf16().count() > MAX_WORD {
             return whole();
         }
-        let Some(mut attempt) = Attempt::new(self, word) else {
+        let Some(mut attempt) = Attempt::new(self, word, strict) else {
             return whole();
         };
         if let Some(parts) = self.exception(word, &attempt.lower) {
@@ -101,11 +111,13 @@ struct Attempt<'a> {
     /// What [`split`](Self::split) gave for the first letters, by their number: without it, a word
     /// of many short parts takes exponential time.
     done: HashMap<usize, Option<Vec<String>>>,
+    /// `strictMode`.
+    strict: bool,
 }
 
 impl<'a> Attempt<'a> {
     /// `None` if a letter's lower case is not one letter.
-    fn new(splitter: &'a Splitter, word: &'a str) -> Option<Self> {
+    fn new(splitter: &'a Splitter, word: &'a str, strict: bool) -> Option<Self> {
         let lower = word.to_lowercase();
         if lower.chars().count() != word.chars().count() {
             return None;
@@ -117,6 +129,7 @@ impl<'a> Attempt<'a> {
             splitter,
             word,
             done: HashMap::new(),
+            strict,
             at,
             lower,
         })
@@ -170,22 +183,61 @@ impl<'a> Attempt<'a> {
         })
     }
 
-    /// `splitFromRight`: the longest last part that leaves something that can be split.
+    /// `splitFromRight`: the longest last part that leaves something that can be split. Out of
+    /// strict mode, a part split by hand on either side of a cut ends the search, and one listed part
+    /// next to an unlisted one is enough.
     fn split_from_right(&mut self, end: usize) -> Option<Vec<String>> {
         if let Some(parts) = self.exception(end) {
             return Some(parts);
         }
-        (MIN_PART..(end + 1).saturating_sub(MIN_PART)).find_map(|start| {
-            if !self.is_part(start, end) {
-                return None;
+        let starts = MIN_PART..(end + 1).saturating_sub(MIN_PART);
+        if !self.strict {
+            // Java walks the cuts from the right and returns at the first of these.
+            let beside = starts
+                .clone()
+                .rev()
+                .find_map(|start| self.beside_exception(start, end));
+            if beside.is_some() {
+                return beside;
             }
-            if !self.done.contains_key(&start) {
-                let parts = self.split(start, true);
-                self.done.insert(start, parts);
+        }
+        // Java goes on to the leftmost cut and keeps the last split it found.
+        starts.into_iter().find_map(|start| self.cut(start, end))
+    }
+
+    /// `getExceptionSplitOrNull(right, left)` for the cut at `start`.
+    fn beside_exception(&self, start: usize, end: usize) -> Option<Vec<String>> {
+        let (left, right) = (self.text(0, start), self.text(start, end));
+        if let Some(mut parts) = self.splitter.exception(&right, self.lower(start, end)) {
+            parts.insert(0, left);
+            return Some(parts);
+        }
+        let mut parts = self.splitter.exception(&left, self.lower(0, start))?;
+        parts.push(right);
+        Some(parts)
+    }
+
+    /// The split of the first `end` letters whose last part starts at `start`, if there is one.
+    fn cut(&mut self, start: usize, end: usize) -> Option<Vec<String>> {
+        let both = |a: &Self| Some(vec![a.text(0, start), a.text(start, end)]);
+        if !self.is_part(start, end) {
+            return if !self.strict && self.is_part(0, start) {
+                both(self)
+            } else {
+                None
+            };
+        }
+        if !self.done.contains_key(&start) {
+            let parts = self.split(start, true);
+            self.done.insert(start, parts);
+        }
+        match self.done.get(&start)?.clone() {
+            Some(mut parts) => {
+                parts.push(self.text(start, end));
+                Some(parts)
             }
-            let mut parts = self.done.get(&start)?.clone()?;
-            parts.push(self.text(start, end));
-            Some(parts)
-        })
+            None if !self.strict => both(self),
+            None => None,
+        }
     }
 }

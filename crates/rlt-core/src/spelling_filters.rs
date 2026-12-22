@@ -35,9 +35,8 @@ pub(crate) fn keeps_unknown_compound(
 /// accepts it (and the hyphenated one first when the joined word is longer than 20 UTF-16 units),
 /// else the hyphenated word.
 ///
-/// LT asks the spelling rule's `match` on a sentence holding only the joined word (lines 64-74);
-/// this asks `isMisspelled`, which that `match` is built on. Where `GermanSpellerRule.match` adds
-/// more than `isMisspelled` for one word, the two can differ (unverified).
+/// The verdict is the spelling rule's `match` on a sentence holding only the joined word (lines
+/// 64-74), [`Lexicon::is_reported`].
 pub(crate) fn potential_compound(
     lexicon: &dyn Lexicon,
     part1: &str,
@@ -58,7 +57,7 @@ pub(crate) fn potential_compound(
     };
     let joined = format!("{part1_capitalized}{part2_lower}");
     let hyphenated = format!("{part1_capitalized}-{part2_capitalized}");
-    Some(if lexicon.is_misspelled(&joined)? {
+    Some(if lexicon.is_reported(&joined)? {
         vec![hyphenated]
     } else if joined.encode_utf16().count() > 20 {
         vec![hyphenated, joined]
@@ -210,6 +209,36 @@ mod tests {
                     .unwrap_or_default(),
             )
         }
+    }
+
+    /// A speller whose `match` accepts a word its `isMisspelled` refuses.
+    struct MatchAccepts(&'static str);
+
+    impl Lexicon for MatchAccepts {
+        fn word_tags(&self, _word: &str) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn similar_words(&self, _word: &str) -> Option<Vec<String>> {
+            None
+        }
+
+        fn is_misspelled(&self, _word: &str) -> Option<bool> {
+            Some(true)
+        }
+
+        fn is_reported(&self, word: &str) -> Option<bool> {
+            Some(word != self.0)
+        }
+    }
+
+    #[test]
+    fn potential_compounds_ask_the_rules_match() {
+        assert_eq!(
+            potential_compound(&MatchAccepts("Rohkostfrühstück"), "rohkost", "Frühstück")
+                .as_deref(),
+            Some(&["Rohkostfrühstück".to_owned()][..])
+        );
     }
 
     #[test]

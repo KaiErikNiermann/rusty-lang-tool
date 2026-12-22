@@ -6,7 +6,10 @@
 //! compound, as a short imperative or a noun made from an adjective, or as a prefix with a known
 //! word after it. Several steps depend on the words around it, so a sentence is tagged as a whole.
 
+mod compounds;
 mod lists;
+mod spelling_patterns;
+mod spelling_rule;
 mod splitter;
 
 use std::collections::HashMap;
@@ -24,6 +27,7 @@ use lists::{
     NON_SEPARABLE_PREFIXES, NOT_A_VERB, NOT_COMPOUND_PREFIXES, PARTICIPLE_LIKE_PAST,
     PARTICIPLE_LIKE_PRESENT, SEPARABLE_PREFIXES,
 };
+pub(crate) use spelling_rule::reports;
 use splitter::Splitter;
 
 const IMPERATIVE_SINGULAR: &str = "VER:IMP:SIN";

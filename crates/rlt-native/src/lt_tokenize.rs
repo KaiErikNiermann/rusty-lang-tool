@@ -55,6 +55,27 @@ static E_MAIL: LazyLock<FancyRegex> = LazyLock::new(|| {
     .expect("valid regex")
 });
 
+/// `NO_PROTOCOL_URL` (line 46), matched against a whole token.
+static NO_PROTOCOL_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^([a-zA-Z0-9][a-zA-Z0-9-]+\.)?([a-zA-Z0-9][a-zA-Z0-9-]+)\.([a-zA-Z0-9][a-zA-Z0-9-]+)/[^\n\r\x{85}\x{2028}\x{2029}]*$")
+        .expect("valid regex")
+});
+
+/// `E_MAIL` against a whole token.
+static WHOLE_E_MAIL: LazyLock<FancyRegex> =
+    LazyLock::new(|| FancyRegex::new(&format!("^(?:{})$", E_MAIL.as_str())).expect("valid regex"));
+
+/// `WordTokenizer.isUrl` (lines 100-107).
+pub(crate) fn is_url(token: &str) -> bool {
+    let protocol = |p: &&str| token.strip_prefix(*p).is_some_and(|r| r.starts_with("://"));
+    PROTOCOLS.iter().any(protocol) || token.starts_with("www.") || NO_PROTOCOL_URL.is_match(token)
+}
+
+/// `WordTokenizer.isEMail` (lines 112-114).
+pub(crate) fn is_email(token: &str) -> bool {
+    WHOLE_E_MAIL.is_match(token).unwrap_or(false)
+}
+
 /// A token as a byte range of the sentence.
 pub(crate) type Piece = (usize, usize);
 
