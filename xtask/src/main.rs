@@ -1162,7 +1162,9 @@ fn build_tagger(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
             .into_iter()
             .collect();
     let n_added = added.len();
-    triples.extend(added);
+    // LT's `CombiningTagger` lists a word's readings from `added.txt` before the dictionary's, and
+    // e.g. its German spelling rule takes a noun's lemma from the first one.
+    triples.splice(0..0, added);
     let before = triples.len();
     triples.retain(|t| !removed.contains(t));
     let n_removed = before - triples.len();
