@@ -112,10 +112,15 @@ pub fn convert_disambiguation(
 
 /// Lower one `<rule>`, with the antipatterns its group shares, into a [`DisambigRule`]. The action is
 /// [`TagAction::Unsupported`] if the pattern or the `<disambig>` element holds something we don't run.
+///
+/// `before` is the antipattern LT reads just before the rule's pattern. If that one is
+/// case-sensitive, so is the pattern: LT's reader sets the flag at a `<pattern>` but clears it only
+/// after the rule (`DisambiguationRuleHandler.java`, v6.8, lines 135-142 and 325).
 fn lower_rule(
     rule: &XRule,
     group_id: Option<&str>,
     shared_antipatterns: &[XPattern],
+    before: Option<&XPattern>,
     unification: &HashMap<String, Values>,
 ) -> DisambigRule {
     let id = rule
@@ -126,15 +131,19 @@ fn lower_rule(
         .to_owned();
     // `<pattern case_sensitive="yes">` applies to the pattern's tokens unless a token says
     // otherwise (98 such patterns in en, 284 in de).
-    let lower = |p: &XPattern| {
+    let sensitive = |p: &XPattern| is_yes(p.case_sensitive.as_deref());
+    let lower_as = |p: &XPattern, case_sensitive: bool| {
         let mut lowerer = PatternLowerer {
-            case_sensitive: is_yes(p.case_sensitive.as_deref()),
+            case_sensitive,
             unification,
             out: Vec::new(),
         };
         (lowerer.items(&p.items).is_some() && !lowerer.out.is_empty()).then_some(lowerer.out)
     };
-    let pattern = rule.pattern.as_ref().and_then(lower);
+    let lower = |p: &XPattern| lower_as(p, sensitive(p));
+    let carried = before.is_some_and(sensitive);
+    let pattern = rule.pattern.as_ref();
+    let pattern = pattern.and_then(|p| lower_as(p, carried || sensitive(p)));
     let action = match (&pattern, &rule.disambig) {
         (Some(_), Some(d)) => lower_action(d),
         _ => TagAction::Unsupported,
@@ -697,6 +706,28 @@ mod tests {
             .map(|r| (r.id.as_str(), r.antipatterns.len()))
             .collect();
         assert_eq!(seen, [("A", 0), ("B", 1), ("C", 1), ("D", 0)]);
+    }
+
+    #[test]
+    fn a_case_sensitive_antipattern_makes_the_pattern_after_it_so() {
+        let sensitive = |rule: &DisambigRule| match &rule.pattern[0] {
+            Construct::Token(t) => t.case_sensitive,
+            other => panic!("{other:?}"),
+        };
+        let rule = "<pattern><token>x</token></pattern><disambig postag=\"NN\"/></rule>";
+        let anti = "<antipattern case_sensitive=\"yes\"><token>Y</token></antipattern>";
+        assert!(sensitive(&only(&format!("<rule>{anti}{rule}"))));
+        assert!(!sensitive(&only(&format!(
+            "<rule>{anti}<antipattern><token>z</token></antipattern>{rule}"
+        ))));
+        // A group's reaches only its first rule.
+        let group = lower(&format!(
+            "<rulegroup id=\"G\">{anti}<rule>{rule}<rule>{rule}</rulegroup>"
+        ));
+        assert_eq!(
+            group.iter().map(sensitive).collect::<Vec<_>>(),
+            [true, false]
+        );
     }
 
     #[test]
