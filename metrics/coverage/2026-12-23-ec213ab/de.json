@@ -1,0 +1,34 @@
+{
+  "commit": "ec213ab",
+  "date": "2026-12-23",
+  "false_positives": [
+    {
+      "cause": "matcher",
+      "count": 2,
+      "detail": null,
+      "label": "matcher: also fires on LT's analysis",
+      "rules": [
+        [
+          "ART_ADJ_SOL",
+          2
+        ]
+      ]
+    }
+  ],
+  "gaps": [],
+  "language": "de",
+  "languagetool": "6.8",
+  "time": "2026-12-23T21:32:42+01:00",
+  "totals": {
+    "lt_any": 6149,
+    "lt_false_positives": 40,
+    "lt_grammar": 6103,
+    "negatives": 3516,
+    "ours": 6172,
+    "ours_false_positives": 42,
+    "ours_not_lt": 69,
+    "ours_on_lt": 6172,
+    "ours_on_lt_false_positives": 42,
+    "positives": 6708
+  }
+}

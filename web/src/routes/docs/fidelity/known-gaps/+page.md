@@ -23,7 +23,7 @@ The coverage tool gives each gap one cause, the first of these checks that appli
 | rule not run | filter not ported | the rule has a `<filter>`, a Java class, that the matcher does not implement |
 | rule not run | construct not lowered | the rule uses an element the converter does not lower, such as `<unify>` |
 | rule not run | needs a synthesizer | every suggestion needs an inflected form, and no synthesizer is loaded for the language |
-| rule not run | no suggestion, regex not compiled | no suggestion survived lowering, or a regular expression in the rule does not compile in Rust |
+| rule not run | regex not compiled | a regular expression in the rule does not compile in Rust |
 | overlap | dropped for an overlapping match | our matcher reproduces it, but the overlap cleanup keeps another match that LanguageTool does not keep |
 | analysis | tokenization, tags, lemmas | the matcher reproduces it on LanguageTool's analysis but not on ours; our tokens differ, or the same tokens carry other tags, or other lemmas |
 | matcher | no match | not even on LanguageTool's analysis does the rule match the error |

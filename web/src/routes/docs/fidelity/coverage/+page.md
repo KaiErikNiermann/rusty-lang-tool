@@ -119,6 +119,10 @@ jq -c '[.idx, .ours, .gap]' target/coverage/de/outcomes.jsonl > b.jsonl
 diff a.jsonl b.jsonl
 ```
 
+Examples only show findings that have a correction. `findings.jsonl` in the same folder compares the findings themselves, by rule and flagged words, and holds the ones only one side reports or only one side has a fix for. <Src path="crates/rlt-cli/src/findings.rs" item="compare" />
+
+`--level picky` runs both sides with LanguageTool's picky rules as well and writes to `target/coverage/<lang>-picky/`. The snapshot on this page is of the default level.
+
 ## Updating this page
 
 The numbers on this page and on [Known gaps](/docs/fidelity/known-gaps) are not written in the text: they are read at build time from the snapshot `metrics/docs.json` pins. To move them to a new measurement:

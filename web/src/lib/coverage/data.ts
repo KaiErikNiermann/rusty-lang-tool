@@ -41,7 +41,6 @@ export function coverageOf(lang: string, run: string = pin.coverage): Snapshot {
 const CAUSE_LABELS: Readonly<Record<string, string>> = {
   "not-run.filter": "the rule's filter is not ported",
   "not-run.unsupported": "the rule uses a construct the converter does not lower",
-  "not-run.no-suggestion": "no suggestion survives lowering",
   "not-run.needs-synthesizer": "every suggestion needs inflected forms, and no synthesizer is loaded",
   "not-run.uncompilable": "a regular expression the matcher cannot compile",
   "matcher.suggestion-case": "right place, suggestion in another letter case",

@@ -1,0 +1,51 @@
+{
+  "commit": "ec213ab",
+  "date": "2026-12-23",
+  "false_positives": [
+    {
+      "cause": "analysis",
+      "count": 2,
+      "detail": null,
+      "label": "analysis: only on our analysis",
+      "rules": [
+        [
+          "ARTICOLATA_SOSTANTIVO",
+          2
+        ]
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "cause": "analysis.tokenization",
+      "count": 7,
+      "detail": null,
+      "label": "analysis: tokenization differs",
+      "rules": [
+        [
+          "GR_04_002",
+          4
+        ],
+        [
+          "GR_04_001",
+          3
+        ]
+      ]
+    }
+  ],
+  "language": "it",
+  "languagetool": "6.8",
+  "time": "2026-12-23T21:32:33+01:00",
+  "totals": {
+    "lt_any": 72,
+    "lt_false_positives": 7,
+    "lt_grammar": 72,
+    "negatives": 68,
+    "ours": 65,
+    "ours_false_positives": 9,
+    "ours_not_lt": 0,
+    "ours_on_lt": 72,
+    "ours_on_lt_false_positives": 7,
+    "positives": 91
+  }
+}

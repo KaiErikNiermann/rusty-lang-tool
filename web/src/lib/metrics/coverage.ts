@@ -57,7 +57,6 @@ export const GAP_CAUSES = [
   "not-run.compiled",
   "not-run.filter",
   "not-run.unsupported",
-  "not-run.no-suggestion",
   "not-run.needs-synthesizer",
   "not-run.uncompilable",
   "matcher.suggestion-case",
