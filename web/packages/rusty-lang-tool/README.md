@@ -19,6 +19,8 @@ for (const d of diagnostics) {
 }
 ```
 
+`check(text, { level: "picky" })` also runs the rules LanguageTool tags picky, mostly typography and style. Some rules offer no replacement, so `suggestions` can be empty.
+
 `manifest` and `sources` are required: the package has no built-in host. The artifacts and their manifest are published on this repository's GitHub releases (`artifacts-*`); GitHub release downloads send no CORS header, so serve the files from your own origin or a mirror. Sources are tried in order for every file, and a source that serves bytes not matching the manifest is skipped like one that is down.
 
 Every failure is an `RltError` with a `code` (`unsupported`, `manifest-unavailable`, `artifact-unavailable`, `artifact-invalid`, `input-too-large`, …) and a `retryable` flag.

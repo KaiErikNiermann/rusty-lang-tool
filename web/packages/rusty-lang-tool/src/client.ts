@@ -1,13 +1,13 @@
 // `createChecker`: the package's entry point. Validates options, fetches the manifest, and starts the
 // engine in a worker (or on this thread), behind one `Checker` interface.
 
-import { assertCheckable, RltError, isAbort, messageOf, throwIfAborted, toRltError } from "./errors.js";
+import { assertCheckable, RltError, isAbort, levelOf, messageOf, throwIfAborted, toRltError } from "./errors.js";
 import { languagesOf, parseManifest, type LanguageInfo, type Manifest } from "./manifest.js";
 import { Emitter, Store, type EventSource, type Readable } from "./observable.js";
 import type { FromWorker, InlineRunner, ToWorker, Transport, WorkerConfig } from "./protocol.js";
 import { absolute, normalizeSources, type ArtifactSource } from "./sources.js";
 import { detectSupport, type Feature } from "./support.js";
-import { TRACKS, type CheckResult, type CheckerEvent, type LayerEvent, type LoadPlan, type LoadState, type Track } from "./types.js";
+import { TRACKS, type CheckResult, type CheckerEvent, type LayerEvent, type Level, type LoadPlan, type LoadState, type Track } from "./types.js";
 import type { WasmInput } from "./wasm.js";
 
 /** Options of {@link createChecker}. The docs site's web library page has the full table. */
@@ -53,6 +53,8 @@ export interface LoadOptions {
 }
 
 export interface CheckOptions {
+  /** Which rules run; default `"default"`. */
+  level?: Level;
   /** Aborting discards the result; the engine finishes the check it started. */
   signal?: AbortSignal;
 }
@@ -209,9 +211,9 @@ class WorkerTransport implements Transport {
     return done;
   }
 
-  check(text: string, signal?: AbortSignal): Promise<CheckResult> {
+  check(text: string, level: Level, signal?: AbortSignal): Promise<CheckResult> {
     throwIfAborted(signal);
-    return abortable(this.request<CheckResult>((id) => ({ type: "check", id, text })).done, signal);
+    return abortable(this.request<CheckResult>((id) => ({ type: "check", id, text, level })).done, signal);
   }
 
   clearCache(language?: string): Promise<void> {
@@ -376,8 +378,9 @@ class CheckerHandle implements Checker {
   async check(text: string, options: CheckOptions = {}): Promise<CheckResult> {
     this.ensureLive();
     assertCheckable(text, this.config.maxTextLength);
+    const level = levelOf(options.level);
     try {
-      return await this.transport.check(text, options.signal);
+      return await this.transport.check(text, level, options.signal);
     } catch (err) {
       throw toRltError(err, isAbort(err) ? "aborted" : "check-failed");
     }

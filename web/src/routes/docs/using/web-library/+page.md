@@ -78,6 +78,17 @@ The engine reports UTF-8 byte offsets; JavaScript strings and editors index UTF-
 
 Progress is exposed as `checker.state`, an observable whose `subscribe` follows the Svelte store contract (called at once with the current value, returns an unsubscribe function), so Svelte pages can read it as `$state` and other frameworks can subscribe by hand. `checker.events` carries `layer`, `source-failed` and `cache-unavailable` events.
 
+## Levels and findings without a fix
+
+`check(text, { level })` takes LanguageTool's levels:
+
+| level | rules that run |
+| --- | --- |
+| `"default"` | all but the ones LanguageTool tags picky |
+| `"picky"` | those too: mostly typography (curly quotes, dashes) and style |
+
+Any other value fails with `invalid-options`. Some rules point out a problem without offering a replacement; their diagnostics have an empty `suggestions`, so show the `message` and leave out the fix button.
+
 ## Errors
 
 Every failure is an `RltError` with a `code` and a `retryable` flag:
@@ -111,7 +122,7 @@ The core entry exports what any editor binding needs:
 
 `rusty-lang-tool/monaco` builds on them:
 
-- `attachChecker(monaco, editor, checker, options)` re-checks on edits (debounced), sets markers, registers quick fixes for that editor's model, re-checks when a new layer comes online, and returns a binding with `results` (an observable of the latest `CheckResult`), `applySuggestion(diagnostic, index)`, `applyAll()`, `reveal(diagnostic)`, `checkNow()` and `dispose()`.
+- `attachChecker(monaco, editor, checker, options)` re-checks on edits (debounced), sets markers, registers quick fixes for that editor's model, re-checks when a new layer comes online, and returns a binding with `results` (an observable of the latest `CheckResult`), `applySuggestion(diagnostic, index)`, `applyAll()`, `reveal(diagnostic)`, `checkNow()`, `setLevel(level)` and `dispose()`. `options.level` sets the first level.
 - `toRange(model, range)` and `toMarkers(monaco, model, result)` for pages that want the pieces without the binding.
 
 ```ts

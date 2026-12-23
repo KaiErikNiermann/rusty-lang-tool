@@ -52,7 +52,7 @@ async function handle(msg: ToWorker): Promise<void> {
       return;
     }
     case "check": {
-      post({ type: "result", id: msg.id, result: live().check(msg.text) });
+      post({ type: "result", id: msg.id, result: live().check(msg.text, msg.level) });
       return;
     }
     case "clear-cache": {

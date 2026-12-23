@@ -8,6 +8,7 @@
     type CheckResult,
     type Diagnostic,
     type LanguageInfo,
+    type Level,
     type LoadState,
     type Track,
   } from "rusty-lang-tool";
@@ -16,7 +17,9 @@
   import {
     ARTIFACT_BASE_URL,
     DEFAULT_LANG,
+    DEFAULT_LEVEL,
     DEFAULT_TRACK,
+    LEVEL_STORAGE_KEY,
     MANIFEST_URL,
     SAMPLE_TEXT,
     TRACK_STORAGE_KEY,
@@ -27,6 +30,7 @@
   import ErrorBanner from "#lib/ui/ErrorBanner.svelte";
   import FindingsPanel from "#lib/ui/FindingsPanel.svelte";
   import LanguagePicker from "#lib/ui/LanguagePicker.svelte";
+  import LevelToggle from "#lib/ui/LevelToggle.svelte";
 
   let editorEl: HTMLDivElement;
 
@@ -34,6 +38,8 @@
   let currentLang = $state(DEFAULT_LANG);
   // Which download track the load uses (persisted across visits). Read from localStorage in onMount.
   let currentTrack = $state<Track>(DEFAULT_TRACK);
+  // Which rules run (persisted like the track).
+  let currentLevel = $state<Level>(DEFAULT_LEVEL);
   let busy = $state(true);
   let ready = $state(false);
   let loadState = $state<LoadState>({ kind: "idle" });
@@ -92,16 +98,26 @@
     busy = false;
   }
 
+  function remember(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* private mode / disabled storage — the choice just won't persist */
+    }
+  }
+
+  function selectLevel(level: Level) {
+    currentLevel = level;
+    remember(LEVEL_STORAGE_KEY, level);
+    void binding?.setLevel(level);
+  }
+
   // Switch download track: persist the choice and rebuild the current language so the new path runs
   // (codec + progressive-vs-monolithic differ). Re-fetches only the bytes not already cached.
   function selectTrack(track: Track) {
     if (track === currentTrack) return;
     currentTrack = track;
-    try {
-      localStorage.setItem(TRACK_STORAGE_KEY, track);
-    } catch {
-      /* private mode / disabled storage — the choice just won't persist */
-    }
+    remember(TRACK_STORAGE_KEY, track);
     void selectLanguage(currentLang, true);
   }
 
@@ -137,12 +153,13 @@
         overflowWidgetsDomNode: overflowWidgets,
       });
 
-      // Restore the saved download track before the first load picks a plan.
+      // Restore the saved choices before the first load picks a plan.
       try {
         const saved = localStorage.getItem(TRACK_STORAGE_KEY);
         if (saved === "reliable" || saved === "fast") currentTrack = saved;
+        if (localStorage.getItem(LEVEL_STORAGE_KEY) === "picky") currentLevel = "picky";
       } catch {
-        /* storage unavailable — fall back to the default track */
+        /* storage unavailable — fall back to the defaults */
       }
 
       try {
@@ -156,6 +173,7 @@
         languages = checker.languages;
         unsubscribers.push(checker.state.subscribe((s) => (loadState = s)));
         binding = attachChecker(monaco, editor, checker, {
+          level: currentLevel,
           onError: (err) => console.error("check failed", err),
         });
         unsubscribers.push(binding.results.subscribe((r) => (result = r)));
@@ -193,7 +211,10 @@
   {#if languages.length > 0}
     <div class="flex flex-wrap items-center justify-between gap-3">
       <LanguagePicker {languages} current={currentLang} {busy} onselect={selectLanguage} />
-      <DownloadTrackToggle current={currentTrack} {busy} onselect={selectTrack} />
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <LevelToggle current={currentLevel} {busy} onselect={selectLevel} />
+        <DownloadTrackToggle current={currentTrack} {busy} onselect={selectTrack} />
+      </div>
     </div>
   {/if}
 

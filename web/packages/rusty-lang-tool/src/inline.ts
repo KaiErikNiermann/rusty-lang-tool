@@ -7,7 +7,7 @@ import { Engine, type EngineConfig } from "./engine.js";
 import { RltError, throwIfAborted } from "./errors.js";
 import type { Emitter, Store } from "./observable.js";
 import type { InlineRunner, Transport } from "./protocol.js";
-import type { CheckResult, CheckerEvent, LayerEvent, LoadPlan, LoadState } from "./types.js";
+import type { CheckResult, CheckerEvent, LayerEvent, Level, LoadPlan, LoadState } from "./types.js";
 
 /** Runs the engine on this thread. */
 class InlineTransport implements Transport {
@@ -34,9 +34,9 @@ class InlineTransport implements Transport {
     return this.live.load(language, { rebuild, onLayer, ...(signal && { signal }), ...(plan && { plan }) });
   }
 
-  async check(text: string, signal?: AbortSignal): Promise<CheckResult> {
+  async check(text: string, level: Level, signal?: AbortSignal): Promise<CheckResult> {
     throwIfAborted(signal);
-    return this.live.check(text);
+    return this.live.check(text, level);
   }
 
   clearCache(language?: string): Promise<void> {

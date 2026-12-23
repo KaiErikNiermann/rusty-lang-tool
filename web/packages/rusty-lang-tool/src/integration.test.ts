@@ -68,6 +68,23 @@ describe.skipIf(!staged)("checker on the staged English artifacts", () => {
     expect(spell?.suggestions.length).toBeGreaterThan(0);
   });
 
+  it("runs LanguageTool's picky rules only at the picky level", async () => {
+    const text = "Well -- yes.";
+    const codes = async (options?: { level: "default" | "picky" }) =>
+      (await checker.check(text, options)).diagnostics.map((d) => d.code);
+    expect(await codes()).not.toContain("TWO_HYPHENS");
+    expect(await codes({ level: "default" })).not.toContain("TWO_HYPHENS");
+    expect(await codes({ level: "picky" })).toContain("TWO_HYPHENS");
+    expect(await failureCode(checker.check(text, { level: "strict" as "picky" }))).toBe("invalid-options");
+  });
+
+  it("reports a problem LanguageTool offers no fix for", async () => {
+    const text = "Who's the and why?";
+    const found = (await checker.check(text)).diagnostics.filter((d) => d.suggestions.length === 0);
+    expect(found.map((d) => d.code)).toContain("THE_CC");
+    expect(found.every((d) => d.message !== "")).toBe(true);
+  });
+
   it("returns valid ranges and never throws on random Unicode text", async () => {
     await fc.assert(
       fc.property(fc.string({ unit: "grapheme", maxLength: 80 }), async (text) => {

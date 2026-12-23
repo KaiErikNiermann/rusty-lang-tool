@@ -55,13 +55,15 @@ pub struct Diagnostic {
     pub code: String,          // LanguageTool rule id, or SPELL
     pub message: String,
     pub source: DiagnosticSource, // Spelling, Grammar, Statistical, Neural
-    pub suggestions: Vec<String>, // best first
+    pub suggestions: Vec<String>, // best first; empty if the rule offers no fix
 }
 ```
 
 Ranges are byte offsets, as Rust strings index text, so `&result.text[d.range.clone()]` is the flagged text. The engine's spans are snapped onto character boundaries inside the text, so slicing cannot panic whatever the engine reports. For toolkits that index UTF-16 code units (Windows, Qt, a web view), build a `Utf16Map::new(&text)` once per result and convert each range with `map.range(&d.range)`. A result is valid for its own `text` only.
 
 `plan_fixes(&diagnostics)` turns each diagnostic's first suggestion into a `TextEdit`, in document order with overlapping edits dropped (two rules can flag the same span), and `apply_edits(&text, &edits)` applies them.
+
+`check(text)` runs the rules LanguageTool runs by default. `check_at(text, Level::Picky)` adds the ones it tags picky, mostly typography and style. `Level` parses from `"default"` and `"picky"`, for a setting or a command-line flag.
 
 ## Loading, threads and cancellation
 

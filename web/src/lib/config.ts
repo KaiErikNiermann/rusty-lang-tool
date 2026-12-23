@@ -1,6 +1,6 @@
 import { resolve } from "$app/paths";
 
-import type { Track } from "rusty-lang-tool";
+import type { Level, Track } from "rusty-lang-tool";
 
 // The site root under the base path (`/<repo>/` on Pages, `/` locally). Not `asset(...)`: that is typed
 // against the files in static/, and the manifest + artifacts are only staged there at build time.
@@ -13,6 +13,11 @@ export const DEFAULT_TRACK: Track = "reliable";
 
 /** `localStorage` key persisting the user's track choice across visits. */
 export const TRACK_STORAGE_KEY = "rlt-download-track";
+
+export const DEFAULT_LEVEL: Level = "default";
+
+/** `localStorage` key persisting the user's level choice across visits. */
+export const LEVEL_STORAGE_KEY = "rlt-level";
 
 /**
  * Where the compressed artifacts live: the site's own `/artifacts` directory, where the Pages build

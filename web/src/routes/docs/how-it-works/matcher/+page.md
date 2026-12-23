@@ -50,7 +50,7 @@ A rule's filter keeps, rejects or rewrites the match (date checks, comma inserti
 </Step>
 <Step title="Render">
 
-Fill in the message and suggestions from the matched tokens, synthesize inflected forms, apply case, drop duplicates. A match with no suggestion left is dropped. <Src path="crates/rlt-core/src/matcher.rs" item="render" />
+Fill in the message and suggestions from the matched tokens, synthesize inflected forms, apply case, drop duplicates. A match left without a suggestion is still reported, with its message alone, unless the rule's `<message>` has `suppress_misspelled` (or its filter drops it), as in LanguageTool. <Src path="crates/rlt-core/src/matcher.rs" item="render" />
 
 </Step>
 </Steps>

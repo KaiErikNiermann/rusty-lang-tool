@@ -22,6 +22,7 @@ export type {
   Diagnostic,
   DiagnosticSource,
   LayerEvent,
+  Level,
   LoadPlan,
   LoadState,
   Range,

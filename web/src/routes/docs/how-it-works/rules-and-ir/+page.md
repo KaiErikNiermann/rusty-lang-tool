@@ -54,6 +54,8 @@ Run it for one language with `cargo xtask build-blob --lang de`, or `cargo xtask
 | `<suggestion>`, with `<match>` and `postag` | `Suggestion` of text, token and synthesis parts | <Src path="crates/rlt-convert/src/lib.rs" item="lower_suggestion" /> |
 | `<message>` | the message, with inline suggestions marked | <Src path="crates/rlt-convert/src/lib.rs" item="lower_message" /> |
 | category, group, rule tags and `picky` | `Rule::priority` | <Src path="crates/rlt-lang/src/priority.rs" item="rule_priority" /> |
+| `tags="picky"` | `Rule::picky`, which keeps the rule to the picky level | <Src path="crates/rlt-ir/src/lib.rs" item="Rule" /> |
+| `<message suppress_misspelled="yes">` | `Rule::needs_suggestion`, which drops a match left without one | <Src path="crates/rlt-ir/src/lib.rs" item="Rule" /> |
 
 Case sensitivity follows LanguageTool's rules for each token and exception, including its reading of `\p{Lu}` in a regex. <Src path="crates/rlt-convert/src/lib.rs" item="resolve_case" />
 

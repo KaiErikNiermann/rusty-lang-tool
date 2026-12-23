@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use rlt_core::{
     Checker, Clock, Composite, ConfusionChecker, Date, Diagnostic, Disambiguator, Engine,
-    GrammarChecker, IrMatcher, NoGrammar, Synthesizer, WithConfusion, WithGrammar,
+    GrammarChecker, IrMatcher, Level, NoGrammar, Synthesizer, WithConfusion, WithGrammar,
 };
 #[cfg(feature = "nlprule")]
 use rlt_engine::VendoredEngine;
@@ -22,12 +22,12 @@ use wasm_bindgen::prelude::*;
 /// Object-safe handle over a concrete `Checker<B>`, so a checker with or without the L4 layer (which
 /// have different concrete types) can be held behind one `RltChecker`.
 trait CheckerHandle {
-    fn run(&self, text: &str) -> Vec<Diagnostic>;
+    fn run(&self, text: &str, level: Level) -> Vec<Diagnostic>;
 }
 
 impl<B: Engine + GrammarChecker> CheckerHandle for Checker<B> {
-    fn run(&self, text: &str) -> Vec<Diagnostic> {
-        self.check(text)
+    fn run(&self, text: &str, level: Level) -> Vec<Diagnostic> {
+        self.check_at(text, level)
     }
 }
 
@@ -228,12 +228,14 @@ impl RltChecker {
         })
     }
 
-    /// Check `text` and return the diagnostics as a JS array of plain objects.
+    /// Check `text` and return the diagnostics as a JS array of plain objects; `picky` also runs the
+    /// rules LanguageTool tags picky.
     ///
     /// # Errors
     /// Returns a JS error if the diagnostics cannot be serialized to a `JsValue`.
-    pub fn check(&self, text: &str) -> Result<JsValue, JsValue> {
-        let diagnostics = self.inner.run(text);
+    pub fn check(&self, text: &str, picky: bool) -> Result<JsValue, JsValue> {
+        let level = if picky { Level::Picky } else { Level::Default };
+        let diagnostics = self.inner.run(text, level);
         serde_wasm_bindgen::to_value(&diagnostics).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 }

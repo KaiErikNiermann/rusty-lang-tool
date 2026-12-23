@@ -7,7 +7,7 @@ import { Emitter, Store } from "./observable.js";
 import { toDiagnostics, type EngineDiagnostic } from "./spans.js";
 import { ArtifactStore, type LanguageBytes } from "./store.js";
 import type { ArtifactSource } from "./sources.js";
-import type { CheckResult, CheckerEvent, LayerEvent, LoadPlan, LoadState } from "./types.js";
+import type { CheckResult, CheckerEvent, LayerEvent, Level, LoadPlan, LoadState } from "./types.js";
 import { loadWasm, type WasmInput, type WasmModule } from "./wasm.js";
 
 import type { RltChecker } from "./wasm/rlt_wasm.js";
@@ -227,15 +227,15 @@ export class Engine {
     }
   }
 
-  /** Check `text` with the active language. */
-  check(text: string): CheckResult {
+  /** Check `text` with the active language at `level`. */
+  check(text: string, level: Level): CheckResult {
     this.ensureLive();
     assertCheckable(text, this.cfg.maxTextLength);
     const checker = this.active ? this.pool.get(this.active)?.checker : undefined;
     if (!checker || !this.active) throw new RltError("not-loaded", "load a language before checking");
     let raw: EngineDiagnostic[];
     try {
-      raw = checker.check(text) as EngineDiagnostic[];
+      raw = checker.check(text, level === "picky") as EngineDiagnostic[];
     } catch (err) {
       throw new RltError("check-failed", `the engine failed on this text: ${messageOf(err)}`, { cause: err });
     }

@@ -25,9 +25,15 @@ export interface Diagnostic {
   code: string;
   message: string;
   source: DiagnosticSource;
-  /** Best first. */
+  /** Best first; empty when the rule reports a problem without offering a fix. */
   suggestions: Suggestion[];
 }
+
+/**
+ * How strict a check is, as LanguageTool's levels: `"picky"` adds the rules it tags picky (mostly
+ * typography and style), which it leaves out by default.
+ */
+export type Level = "default" | "picky";
 
 /** The diagnostics for one text. Ranges are valid for `text` only. */
 export interface CheckResult {

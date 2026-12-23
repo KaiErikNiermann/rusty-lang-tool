@@ -64,7 +64,7 @@ Only one is reported, chosen as LanguageTool's <LtSrc path="languagetool-core/sr
 
 | | LanguageTool | here |
 | --- | --- | --- |
-| `picky` rules | run only at its picky level | always run, but a picky finding never beats one that is not |
+| `picky` rules | run only at its picky level | the same: `Level::Picky` in the libraries, `--level picky` on the command line, the level switch in the demo |
 | premium rules | hidden unless enabled | do not exist |
 
 ## How the layers are put together

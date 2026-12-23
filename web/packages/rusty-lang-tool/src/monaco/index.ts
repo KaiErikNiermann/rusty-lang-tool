@@ -4,10 +4,10 @@
 import type * as Monaco from "monaco-editor";
 
 import type { Checker } from "../client.js";
-import { toRltError, type RltError } from "../errors.js";
+import { levelOf, toRltError, type RltError } from "../errors.js";
 import { planFixes, type TextEdit } from "../fixes.js";
 import { Store, type Readable } from "../observable.js";
-import type { CheckResult, Diagnostic, Range } from "../types.js";
+import type { CheckResult, Diagnostic, Level, Range } from "../types.js";
 
 type MonacoApi = typeof Monaco;
 type Model = Monaco.editor.ITextModel;
@@ -52,6 +52,8 @@ export function toMarkers(monaco: MonacoApi, model: Model, result: CheckResult, 
 export interface AttachOptions extends MarkerOptions {
   /** Delay after the last edit before checking, in ms; default 300. */
   debounceMs?: number;
+  /** Which rules run; default `"default"`. {@link MonacoBinding.setLevel} changes it. */
+  level?: Level;
   /** Register quick fixes for the editor's model; default `true`. */
   codeActions?: boolean;
   /** Failed checks (default: ignored, since the next edit checks again). */
@@ -64,6 +66,8 @@ export interface MonacoBinding {
   readonly results: Readable<CheckResult | null>;
   /** Check now instead of after the debounce. */
   checkNow(): Promise<void>;
+  /** Use `level` from now on, and check again if it changed. */
+  setLevel(level: Level): Promise<void>;
   /** Apply suggestion `index` of `d` as one undoable edit; `false` if the text changed since the check. */
   applySuggestion(d: Diagnostic, index?: number): boolean;
   /** Apply every diagnostic's first suggestion as one undoable edit; returns how many were applied. */
@@ -91,6 +95,7 @@ export function attachChecker(
   const owner = options.owner ?? "rlt";
   const results = new Store<CheckResult | null>(null);
   const byRange = new Map<string, Diagnostic>();
+  let level = levelOf(options.level);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let disposed = false;
@@ -119,7 +124,7 @@ export function attachChecker(
     const text = model.getValue();
     const mine = ++seq;
     try {
-      const result = await checker.check(text);
+      const result = await checker.check(text, { level });
       if (disposed || mine !== seq || editor.getModel() !== model || model.getValue() !== text) return;
       show(model, result);
     } catch (err) {
@@ -188,6 +193,12 @@ export function attachChecker(
   return {
     results,
     checkNow,
+    async setLevel(next) {
+      const wanted = levelOf(next);
+      if (wanted === level) return;
+      level = wanted;
+      await checkNow();
+    },
     applySuggestion(d, index = 0) {
       const model = editor.getModel();
       const s = d.suggestions[index];

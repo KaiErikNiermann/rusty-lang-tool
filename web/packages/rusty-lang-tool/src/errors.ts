@@ -1,3 +1,5 @@
+import type { Level } from "./types.js";
+
 /**
  * Every way the checker can fail, as a closed set.
  *
@@ -76,6 +78,17 @@ export function toRltError(err: unknown, code: ErrorCode): RltError {
 /** Throw `aborted` if `signal` has fired. */
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new RltError("aborted", "the operation was aborted");
+}
+
+/**
+ * The level `check()` was asked for, or the default.
+ *
+ * @throws {RltError} `invalid-options` for anything that is not a level.
+ */
+export function levelOf(level: unknown): Level {
+  if (level === undefined || level === "default") return "default";
+  if (level === "picky") return level;
+  throw new RltError("invalid-options", `\`level\` must be "default" or "picky", got ${JSON.stringify(level) ?? typeof level}`);
 }
 
 /**
