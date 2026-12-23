@@ -28,7 +28,7 @@ pub struct Diagnostic {
     pub code: String,
     pub message: String,
     pub source: DiagnosticSource,
-    /// Replacements, best first; may be empty.
+    /// Replacements, best first; empty for a rule that reports a problem without a fix.
     pub suggestions: Vec<String>,
 }
 

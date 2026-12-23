@@ -46,6 +46,8 @@ pub use fixes::{TextEdit, apply_edits, plan_fixes};
 pub use manifest::{Artifact, LanguageEntry, LanguageInfo, Manifest, Variant};
 /// The date seam of the matcher: what [`CheckerBuilder::clock`] takes.
 pub use rlt_core::{Clock, Date, FixedClock, SystemClock};
+/// How strict a check is: what [`Checker::check_at`] takes.
+pub use rlt_core::{Level, UnknownLevel};
 pub use source::{ArtifactSource, CancelToken};
 pub use stack::LanguageBytes;
 pub use store::Codec;

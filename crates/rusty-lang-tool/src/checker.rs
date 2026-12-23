@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use rlt_core::Clock;
+use rlt_core::{Clock, Level};
 
 use crate::diagnostics::{CheckResult, Diagnostic};
 use crate::error::{Error, ErrorKind, Result};
@@ -560,11 +560,20 @@ impl Checker {
         (self.events)(&CheckerEvent::Loaded { language: code });
     }
 
-    /// Check `text` with the active language.
+    /// Check `text` with the active language at the default level.
     ///
     /// # Errors
     /// [`ErrorKind::InputTooLarge`] or [`ErrorKind::NotLoaded`].
     pub fn check(&self, text: &str) -> Result<CheckResult> {
+        self.check_at(text, Level::Default)
+    }
+
+    /// Check `text` with the active language; [`Level::Picky`] adds the rules LanguageTool tags
+    /// picky, which it leaves out by default.
+    ///
+    /// # Errors
+    /// As [`check`](Self::check).
+    pub fn check_at(&self, text: &str, level: Level) -> Result<CheckResult> {
         if text.len() > self.max_text_len {
             return Err(Error::new(
                 ErrorKind::InputTooLarge,
@@ -587,7 +596,7 @@ impl Checker {
             ));
         };
         let diagnostics = stack
-            .check(text)
+            .check(text, level)
             .into_iter()
             .map(|d| Diagnostic::from_engine(text, d))
             .collect();

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use rlt_core::{
-    Checker, Clock, Composite, ConfusionChecker, Disambiguator, IrMatcher, Synthesizer,
+    Checker, Clock, Composite, ConfusionChecker, Disambiguator, IrMatcher, Level, Synthesizer,
     WithConfusion,
 };
 use rlt_lang::LangConfig;
@@ -125,8 +125,8 @@ impl LanguageChecker {
         })
     }
 
-    pub(crate) fn check(&self, text: &str) -> Vec<rlt_core::Diagnostic> {
-        self.stack.check(text)
+    pub(crate) fn check(&self, text: &str, level: Level) -> Vec<rlt_core::Diagnostic> {
+        self.stack.check_at(text, level)
     }
 }
 
