@@ -16,7 +16,7 @@ use std::path::Path;
 
 use nlprule::{Rules, Tokenizer};
 use rlt_core::{
-    Analysis, Diagnostic, Engine, GrammarChecker, Reading, Source, Span, Suggestion, Token,
+    Analysis, Diagnostic, Engine, GrammarChecker, Level, Reading, Source, Span, Suggestion, Token,
     push_unique,
 };
 
@@ -114,7 +114,12 @@ impl VendoredEngine {
 }
 
 impl GrammarChecker for VendoredEngine {
-    fn grammar_diagnostics(&self, text: &str, _analysis: &Analysis) -> Vec<Diagnostic> {
+    fn grammar_diagnostics_at(
+        &self,
+        text: &str,
+        _analysis: &Analysis,
+        _level: Level,
+    ) -> Vec<Diagnostic> {
         let Some(rules) = &self.rules else {
             return Vec::new();
         };

@@ -49,6 +49,8 @@ fn matcher(postag: &str, regexp: bool, synth: Arc<dyn Synthesizer>) -> IrMatcher
             suppress_misspelled: false,
         }],
         priority: 0,
+        picky: false,
+        needs_suggestion: false,
     };
     IrMatcher::with_synthesizer(&[rule], Some(synth))
 }

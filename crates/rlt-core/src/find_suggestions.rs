@@ -156,13 +156,13 @@ impl FindSuggestionsArgs {
 /// The match's final suggestions from its rendered ones (lines 173-239): `{suggestion}`,
 /// `{Suggestion}` and `{SUGGESTION}` in a suggestion expand to each found word; without such a
 /// placeholder the found words follow the rule's own suggestions. `original` (the matched text) is
-/// removed once. Empty when the match is suppressed (lines 178-180).
-pub(crate) fn finish(found: &Found, rendered: Vec<String>, original: &str) -> Vec<String> {
+/// removed once. `None` when the match is suppressed (lines 178-180).
+pub(crate) fn finish(found: &Found, rendered: Vec<String>, original: &str) -> Option<Vec<String>> {
     let finished = rendered
         .iter()
         .any(|k| !k.to_lowercase().contains("{suggestion}"));
     if found.replacements.is_empty() && found.suppress_match && !finished {
-        return Vec::new();
+        return None;
     }
     let mut out: Vec<String> = Vec::new();
     let mut used = false;
@@ -215,7 +215,7 @@ pub(crate) fn finish(found: &Found, rendered: Vec<String>, original: &str) -> Ve
             distinct.push(s);
         }
     }
-    distinct
+    Some(distinct)
 }
 
 #[cfg(test)]
@@ -281,7 +281,10 @@ mod tests {
             .expect("speller");
         assert_eq!(found.replacements, ["competed", "complete", "compote"]);
         let out = finish(&found, vec!["a {suggestion}".to_owned()], "a compete");
-        assert_eq!(out, ["a competed", "a complete", "a compote"]);
+        assert_eq!(
+            out.expect("kept"),
+            ["a competed", "a complete", "a compote"]
+        );
     }
 
     #[test]
@@ -314,7 +317,7 @@ mod tests {
             suppress_match: false,
         };
         assert_eq!(
-            finish(&found, Vec::new(), "thick"),
+            finish(&found, Vec::new(), "thick").expect("kept"),
             ["think", "trick"],
             "line 235 removes the matched text"
         );
@@ -324,12 +327,21 @@ mod tests {
         };
         assert_eq!(
             finish(&suppressed, vec!["x {suggestion}".into()], "y"),
-            [] as [String; 0]
+            None
         );
         assert_eq!(
-            finish(&suppressed, vec!["kept".into()], "y"),
+            finish(&suppressed, vec!["kept".into()], "y").expect("kept"),
             ["kept"],
             "a finished suggestion keeps the match (line 178)"
+        );
+        let reported = Found {
+            replacements: Vec::new(),
+            suppress_match: false,
+        };
+        assert_eq!(
+            finish(&reported, vec!["x {suggestion}".into()], "y").expect("kept"),
+            [] as [String; 0],
+            "without suppressMatch the match is reported with no suggestion"
         );
     }
 

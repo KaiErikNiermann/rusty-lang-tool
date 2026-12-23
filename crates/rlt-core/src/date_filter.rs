@@ -219,19 +219,6 @@ impl CompiledFilter {
         })
     }
 
-    /// Whether the filter builds the suggestions itself, so that a rule without any can run.
-    pub(crate) fn supplies_suggestions(&self) -> bool {
-        matches!(
-            self.kind,
-            Kind::DateCheck
-                | Kind::Adverb
-                | Kind::FindSuggestions
-                | Kind::MultitokenSpeller
-                | Kind::PotentialCompound
-                | Kind::NumberInWord
-        )
-    }
-
     /// Run the filter on a match.
     pub(crate) fn evaluate(&self, m: &Matched<'_>) -> Verdict {
         let result = match self.kind {
@@ -253,8 +240,13 @@ impl CompiledFilter {
             Kind::ValidWord => self.valid_word(m),
             Kind::NumberInWord => self.number_in_word(m),
             Kind::SuppressMisspelled => m.lexicon.map(|l| {
+                // Any value but "false" drops the match (lines 64-67).
+                let suppress_match = self
+                    .raw("suppressMatch")
+                    .is_none_or(|v| !v.eq_ignore_ascii_case("false"));
                 Verdict::Rewrite(Rewrite::SuppressMisspelled(SuppressMisspelled::new(
                     Arc::clone(l),
+                    suppress_match,
                 )))
             }),
         };

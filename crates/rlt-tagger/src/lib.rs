@@ -22,7 +22,7 @@ pub use infer::{Meta, RtenTagSource, TaggerError};
 
 use std::collections::HashMap;
 
-use rlt_core::{Analysis, Diagnostic, GrammarChecker, Source, Span, Suggestion};
+use rlt_core::{Analysis, Diagnostic, GrammarChecker, Level, Source, Span, Suggestion};
 
 /// Grammarly's verb-form transform dictionary, keyed `"{word}_{from_tag}_{to_tag}"` → target form
 /// (e.g. `"go_VB_VBZ"` → `"goes"`), used to apply `$TRANSFORM_VERB_*` tags.
@@ -321,7 +321,12 @@ impl<S: TagSource> Tagger<S> {
 }
 
 impl<S: TagSource> GrammarChecker for Tagger<S> {
-    fn grammar_diagnostics(&self, text: &str, _analysis: &Analysis) -> Vec<Diagnostic> {
+    fn grammar_diagnostics_at(
+        &self,
+        text: &str,
+        _analysis: &Analysis,
+        _level: Level,
+    ) -> Vec<Diagnostic> {
         self.decode(text)
     }
 }

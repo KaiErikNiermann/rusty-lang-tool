@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use rlt_ir::ConfusionModel;
 
-use crate::{Analysis, Diagnostic, GrammarChecker, Source, Suggestion, recase};
+use crate::{Analysis, Diagnostic, GrammarChecker, Level, Source, Suggestion, recase};
 
 /// LanguageTool `factor` exponents (`log10`) span ~1e3..1e12; clamp to this for the threshold map.
 const LF_MIN: f64 = 3.0;
@@ -189,7 +189,12 @@ impl ConfusionChecker {
 }
 
 impl GrammarChecker for ConfusionChecker {
-    fn grammar_diagnostics(&self, _text: &str, analysis: &Analysis) -> Vec<Diagnostic> {
+    fn grammar_diagnostics_at(
+        &self,
+        _text: &str,
+        analysis: &Analysis,
+        _level: Level,
+    ) -> Vec<Diagnostic> {
         let tokens = &analysis.tokens;
         // Lower-case every surface once; each token is otherwise re-lowercased up to three times
         // (as the current word, then as the next token's left neighbour, then the right neighbour).

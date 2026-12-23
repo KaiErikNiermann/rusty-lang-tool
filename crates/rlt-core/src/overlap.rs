@@ -8,11 +8,6 @@
 //! exist here, so `hidePremiumMatches` is left out; a `picky` rule's lower priority is already in
 //! [`Diagnostic::priority`] (see `rlt_lang::PICKY_OFFSET`).
 //!
-//! One difference: LT runs `picky` rules only at its picky level (`JLanguageTool.java:1228`), and
-//! this port runs them always. So that the other matches stay as LT's default level reports them,
-//! a picky match never wins over one that is not picky, which in LT only the punctuation-only
-//! preference (lines 101-121) could make it do.
-//!
 //! Positions in LT are UTF-16 offsets; where a length or a distance is compared, it is measured in
 //! UTF-16 units of the text here too.
 
@@ -84,10 +79,9 @@ fn prefer_by_priority(text: &str, diagnostics: Vec<Diagnostic>) -> Vec<Diagnosti
         if is_punctuation_only_change(text, &cur) && is_punctuation_only_change(text, &prev) {
             let cur_all = CORRECTED_ALL_AT_ONCE.contains(&cur.code.as_str());
             let prev_all = CORRECTED_ALL_AT_ONCE.contains(&prev.code.as_str());
-            if cur_all && !prev_all && cur_prio < prev_prio && !outranked_picky(&cur, &prev) {
+            if cur_all && !prev_all && cur_prio < prev_prio {
                 cur_prio = prev_prio.wrapping_add(1);
-            } else if prev_all && !cur_all && prev_prio < cur_prio && !outranked_picky(&prev, &cur)
-            {
+            } else if prev_all && !cur_all && prev_prio < cur_prio {
                 prev_prio = cur_prio.wrapping_add(1);
             }
         }
@@ -105,14 +99,6 @@ fn prefer_by_priority(text: &str, diagnostics: Vec<Diagnostic>) -> Vec<Diagnosti
     }
     clean.push(prev);
     clean
-}
-
-/// Whether `a` is from a `picky` rule and `b` is not (see the module docs). A picky rule's
-/// priority is `rlt_lang::PICKY_OFFSET` (about `i32::MIN`) plus its own, which LT keeps within a
-/// few hundred of 0.
-fn outranked_picky(a: &Diagnostic, b: &Diagnostic) -> bool {
-    let picky = |d: &Diagnostic| d.priority < i32::MIN / 2;
-    picky(a) && !picky(b)
 }
 
 /// Lines 61-78: two juxtaposed fixes that make the same change, which LT treats as overlapping.
@@ -267,17 +253,16 @@ mod tests {
         assert_eq!(codes(text, vec![c, d]), ["D"]);
     }
 
+    /// LT puts a rule applied with others above one that is not, whatever their priorities, and so
+    /// a picky one above one that is not picky.
     #[test]
-    fn a_picky_all_at_once_rule_does_not_win_over_another() {
-        // LT's default level does not run picky rules, so the other match stays.
+    fn a_picky_all_at_once_rule_wins_over_another_punctuation_fix() {
         let text = "an's";
         let picky = diag("TYPOGRAFISCHE_APOSTROPHE", 2, 3, i32::MIN + 10_000, "’");
         let other = diag("ANS_OHNE_APOSTROPH", 0, 4, 1, "ans");
-        assert_eq!(
-            codes(text, vec![other.clone(), picky.clone()]),
-            ["ANS_OHNE_APOSTROPH"]
-        );
-        assert_eq!(codes(text, vec![picky, other]), ["ANS_OHNE_APOSTROPH"]);
+        for order in [[other.clone(), picky.clone()], [picky, other]] {
+            assert_eq!(codes(text, order.to_vec()), ["TYPOGRAFISCHE_APOSTROPHE"]);
+        }
     }
 
     #[test]

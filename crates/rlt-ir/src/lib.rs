@@ -43,6 +43,12 @@ pub struct Rule {
     /// `rlt_lang::PICKY_OFFSET` for a `picky` rule: of two overlapping matches, the one with the
     /// higher priority is reported (`CleanOverlappingFilter`).
     pub priority: i32,
+    /// `tags="picky"` on the rule, its group or its category: LanguageTool runs the rule only at
+    /// its picky level.
+    pub picky: bool,
+    /// `suppress_misspelled="yes"` on the rule's `<message>`: a match none of whose suggestions is
+    /// left is not reported. Without it such a match is reported with no suggestion.
+    pub needs_suggestion: bool,
 }
 
 /// Opens an inline `<suggestion>` in a [`Rule::message`]: `START k FALLBACK SEP text END`, where
@@ -1118,6 +1124,8 @@ mod tests {
                 suppress_misspelled: false,
             }],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         }];
 
         let bytes = serialize_rules(&rules).expect("serialize");
@@ -1152,6 +1160,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let rules = vec![rule("PLAIN"), rule("SECOND")];
         let back = deserialize_rules(&serialize_rules(&rules).expect("serialize")).expect("load");

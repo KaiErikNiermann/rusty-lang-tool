@@ -151,6 +151,9 @@ pub(crate) fn starts_sentence_words(sentence: &[&str], pattern_token_pos: usize)
 /// which this matcher does not report either.
 pub(crate) struct SuppressMisspelled {
     lexicon: Arc<dyn Lexicon>,
+    /// `suppressMatch`: a match left without a suggestion is dropped, not reported without one
+    /// (lines 64-73).
+    suppress_match: bool,
 }
 
 impl fmt::Debug for SuppressMisspelled {
@@ -160,16 +163,21 @@ impl fmt::Debug for SuppressMisspelled {
 }
 
 impl SuppressMisspelled {
-    pub(crate) fn new(lexicon: Arc<dyn Lexicon>) -> Self {
-        Self { lexicon }
+    pub(crate) fn new(lexicon: Arc<dyn Lexicon>, suppress_match: bool) -> Self {
+        Self {
+            lexicon,
+            suppress_match,
+        }
     }
 
-    /// The suggestions of `rendered` whose words the spelling rule accepts.
-    pub(crate) fn apply(&self, rendered: Vec<String>) -> Vec<String> {
-        rendered
+    /// The suggestions of `rendered` whose words the spelling rule accepts; `None` when the match
+    /// is dropped for having none left.
+    pub(crate) fn apply(&self, rendered: Vec<String>) -> Option<Vec<String>> {
+        let accepted: Vec<String> = rendered
             .into_iter()
             .filter(|r| self.lexicon.is_phrase_misspelled(r) == Some(false))
-            .collect()
+            .collect();
+        (!accepted.is_empty() || !self.suppress_match).then_some(accepted)
     }
 }
 
@@ -336,10 +344,22 @@ mod tests {
 
     #[test]
     fn suppress_keeps_accepted_suggestions() {
-        let filter = SuppressMisspelled::new(Arc::new(Words(&["in", "front"], &[])));
+        let words: Arc<dyn Lexicon> = Arc::new(Words(&["in", "front"], &[]));
+        let filter = SuppressMisspelled::new(Arc::clone(&words), true);
         assert_eq!(
-            filter.apply(vec!["in front".to_owned(), "infront".to_owned()]),
+            filter
+                .apply(vec!["in front".to_owned(), "infront".to_owned()])
+                .expect("kept"),
             ["in front"]
+        );
+        // None left: `suppressMatch` decides whether the match goes too.
+        let misspelled = || vec!["infront".to_owned()];
+        assert_eq!(filter.apply(misspelled()), None);
+        assert_eq!(
+            SuppressMisspelled::new(words, false)
+                .apply(misspelled())
+                .expect("kept"),
+            [] as [String; 0]
         );
     }
 }

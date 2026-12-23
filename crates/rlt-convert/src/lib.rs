@@ -505,6 +505,7 @@ fn lower_document(doc: &rules::RulesElementType) -> Vec<Rule> {
     // over category, group and rule (`PatternRuleHandler.java:773-776`).
     let prioritized = |mut rule: Rule, cat: &rules::CategoryElementType, picky: bool| {
         rule.priority = rlt_lang::rule_priority(&doc.lang, &rule.id, &cat.id);
+        rule.picky = picky;
         if picky {
             rule.priority = rule.priority.saturating_add(rlt_lang::PICKY_OFFSET);
         }
@@ -701,6 +702,8 @@ fn lower_rule(
         message,
         suggestions,
         priority: 0,
+        picky: false,
+        needs_suggestion: rule_suppress,
     }
 }
 

@@ -30,8 +30,8 @@ use crate::date_filter::{CompiledFilter, Matched, Rewrite, Verdict};
 use crate::lookaround::{Groups, TextRegex};
 use crate::synth::CompiledSynth;
 use crate::{
-    Analysis, Diagnostic, GrammarChecker, Lexicon, Reading, Source, Span, Suggestion, Synthesizer,
-    Token, UNKNOWN_TAG,
+    Analysis, Diagnostic, GrammarChecker, Level, Lexicon, Reading, Source, Span, Suggestion,
+    Synthesizer, Token, UNKNOWN_TAG,
 };
 
 pub mod compound_rule;
@@ -218,7 +218,7 @@ impl IrMatcher {
         self.rules.len() + self.regexp_rules.len()
     }
 
-    fn diagnostics(&self, text: &str, tokens: &[Token]) -> Vec<Diagnostic> {
+    fn diagnostics(&self, text: &str, tokens: &[Token], level: Level) -> Vec<Diagnostic> {
         let mut out: Vec<(usize, Diagnostic)> = Vec::new();
         let lower: Vec<String> = tokens
             .iter()
@@ -238,13 +238,14 @@ impl IrMatcher {
                 text,
                 &tokens[sentence.clone()],
                 &lower[sentence],
+                level,
                 &mut scratch,
                 &mut first_ok,
                 &mut out,
             );
         }
         for (at, sentence) in sentence_texts(text, tokens) {
-            for rr in &self.regexp_rules {
+            for rr in self.regexp_rules.iter().filter(|r| level.runs(r.picky)) {
                 rr.diagnostics(sentence, at, &mut out);
             }
         }
@@ -278,17 +279,20 @@ impl IrMatcher {
     }
 
     /// The rules to try at each token of a sentence of the case-folded words `lower`, leaving out
-    /// those that `words` rule out.
-    fn rules_to_try(&self, words: &TextWords, lower: &[String]) -> Vec<Vec<usize>> {
-        let possible = |ri: &usize| words.allows(&self.rules[*ri].pattern);
+    /// those that `words` or `level` rule out.
+    fn rules_to_try(&self, words: &TextWords, lower: &[String], level: Level) -> Vec<Vec<usize>> {
+        let possible = |ri: &usize| {
+            let rule = &self.rules[*ri];
+            level.runs(rule.picky) && words.allows(&rule.pattern)
+        };
         let mut general: Vec<usize> = words
             .positions
             .keys()
             .filter_map(|w| self.general_by_word.get(w.as_str()))
             .flatten()
+            .chain(&self.general)
             .copied()
             .filter(possible)
-            .chain(self.general.iter().copied())
             .collect();
         general.sort_unstable();
         general.dedup();
@@ -307,18 +311,23 @@ impl IrMatcher {
 
     /// The pattern rules' matches in the sentence `tokens`, appended to `out`; `lower` are its
     /// words, case-folded.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one sentence of a check, with the buffers the sentences share"
+    )]
     fn sentence_diagnostics(
         &self,
         text: &str,
         tokens: &[Token],
         lower: &[String],
+        level: Level,
         scratch: &mut Scratch,
         first_ok: &mut [u8],
         out: &mut Vec<(usize, Diagnostic)>,
     ) {
         let words = TextWords::from_lower(lower);
         let synth = self.synthesizer.as_deref();
-        let tried = self.rules_to_try(&words, lower);
+        let tried = self.rules_to_try(&words, lower, level);
         let sentence = Sentence {
             tokens,
             synth,
@@ -408,8 +417,13 @@ impl IrMatcher {
 }
 
 impl GrammarChecker for IrMatcher {
-    fn grammar_diagnostics(&self, text: &str, analysis: &Analysis) -> Vec<Diagnostic> {
-        self.diagnostics(text, &analysis.tokens)
+    fn grammar_diagnostics_at(
+        &self,
+        text: &str,
+        analysis: &Analysis,
+        level: Level,
+    ) -> Vec<Diagnostic> {
+        self.diagnostics(text, &analysis.tokens, level)
     }
 }
 
@@ -419,6 +433,10 @@ struct CompiledRule {
     id: String,
     /// [`rlt_ir::Rule::priority`].
     priority: i32,
+    /// [`rlt_ir::Rule::picky`].
+    picky: bool,
+    /// [`rlt_ir::Rule::needs_suggestion`].
+    needs_suggestion: bool,
     /// One more than the rule's index in the rule list: LT runs its rules in this order, after
     /// its Java rules (order 0).
     order: usize,
@@ -862,8 +880,8 @@ impl TagMatch {
     }
 }
 
-/// Compile a rule, or `None` if it cannot be matched faithfully (unsupported construct, no
-/// suggestions, empty pattern, or an uncompilable main regex).
+/// Compile a rule, or `None` if it cannot be matched faithfully (unsupported construct, suggestions
+/// none of which can be rendered, empty pattern, or an uncompilable main regex).
 fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
     // A `<filter>` we implement runs on the match; any other one makes the rule unmatchable.
     let mut filter = None;
@@ -872,17 +890,7 @@ fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
             filter = Some(CompiledFilter::compile(class, args)?);
         }
     }
-    // Compile suggestions up front (pre-compiling regex transforms); a rule with no renderable
-    // suggestion cannot produce a correction, so skip it, unless its filter makes the suggestions.
-    let suggestions = if r.suggestions.is_empty()
-        && filter
-            .as_ref()
-            .is_some_and(CompiledFilter::supplies_suggestions)
-    {
-        Vec::new()
-    } else {
-        compile_suggestions(&r.suggestions, synthesis)?
-    };
+    let suggestions = compile_suggestions(&r.suggestions, synthesis)?;
     let pattern = compile_pattern(&r.pattern)?;
     // Compile antipatterns; drop (rather than skip the rule for) any that cannot be matched —
     // a missing antipattern only costs precision, whereas dropping the rule costs recall.
@@ -894,6 +902,8 @@ fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
     Some(CompiledRule {
         id: r.id.clone(),
         priority: r.priority,
+        picky: r.picky,
+        needs_suggestion: r.needs_suggestion,
         order: 0,
         message: r.message.clone(),
         pattern,
@@ -904,8 +914,9 @@ fn compile_rule(r: &Rule, synthesis: bool) -> Option<CompiledRule> {
     })
 }
 
-/// Pre-compile a rule's suggestion templates, or `None` if none render — a rule with no renderable
-/// correction cannot produce a fix, so the caller skips it.
+/// Pre-compile a rule's suggestion templates (regex transforms included); empty for a rule that
+/// has none, which reports its message alone. `None` if the rule has some and this matcher can
+/// render none of them: LT would report fixes there, so the caller skips the rule.
 ///
 /// The result keeps the IR's indices (`None` where a template cannot render), since a message names
 /// its inline suggestions by index.
@@ -917,7 +928,8 @@ fn compile_suggestions(
         .iter()
         .map(|s| compile_suggestion(s, synthesis))
         .collect();
-    compiled.iter().any(Option::is_some).then_some(compiled)
+    let usable = compiled.is_empty() || compiled.iter().any(Option::is_some);
+    usable.then_some(compiled)
 }
 
 /// Pre-compile a suggestion's parts (compiling any `regexp_replace`); `None` if a transform regex
@@ -1011,6 +1023,8 @@ struct CompiledRegexpRule {
     id: String,
     /// [`rlt_ir::Rule::priority`].
     priority: i32,
+    /// [`rlt_ir::Rule::picky`].
+    picky: bool,
     /// One more than the rule's index in the rule list: LT runs its rules in this order, after
     /// its Java rules (order 0).
     order: usize,
@@ -1073,9 +1087,6 @@ impl CompiledRegexpRule {
                         t.as_ref().is_some_and(CompiledSuggestion::deletes),
                     )
                 }));
-            if suggestions.is_empty() {
-                continue;
-            }
             out.push((
                 self.order,
                 Diagnostic {
@@ -1119,6 +1130,7 @@ fn compile_regexp_rule(r: &Rule) -> Option<CompiledRegexpRule> {
     Some(CompiledRegexpRule {
         id: r.id.clone(),
         priority: r.priority,
+        picky: r.picky,
         order: 0,
         message: r.message.clone(),
         regex,
@@ -1843,6 +1855,10 @@ fn render(
             })
         })
         .collect();
+    // LT tests this before it runs the filter (`PatternRuleMatcher.java:181-184`, v6.8).
+    if rule.needs_suggestion && rendered.iter().all(Vec::is_empty) {
+        return None;
+    }
     let message = |subst: &[(&str, String)]| {
         substitute(
             &render_message(&rule.message, &rendered, |n| {
@@ -1852,9 +1868,6 @@ fn render(
         )
     };
     if let Verdict::Replace(rep) = verdict {
-        if rep.suggestions.is_empty() {
-            return None;
-        }
         let suggestions = dedup_suggestions(std::iter::once((rep.suggestions.as_slice(), false)));
         return Some(Diagnostic {
             span: rep.span,
@@ -1872,12 +1885,9 @@ fn render(
         )
     }));
     let (span, suggestions) = match &verdict {
-        Verdict::Rewrite(edit) => rewrite(edit, text, span, suggestions),
+        Verdict::Rewrite(edit) => rewrite(edit, text, span, suggestions)?,
         _ => (span, suggestions),
     };
-    if suggestions.is_empty() {
-        return None;
-    }
     Some(Diagnostic {
         span,
         code: rule.id.clone(),
@@ -1888,15 +1898,16 @@ fn render(
     })
 }
 
-/// Apply a filter's [`Rewrite`] to a rendered match; the message is not touched, as in LT.
+/// Apply a filter's [`Rewrite`] to a rendered match; the message is not touched, as in LT. `None`
+/// when the filter drops the match for having no suggestion left.
 fn rewrite(
     edit: &Rewrite,
     text: &str,
     span: Span,
     suggestions: Vec<Suggestion>,
-) -> (Span, Vec<Suggestion>) {
+) -> Option<(Span, Vec<Suggestion>)> {
     let only = |replacement: String| vec![Suggestion { replacement }];
-    match edit {
+    Some(match edit {
         Rewrite::OrdinalSuffix => {
             let first = suggestions
                 .first()
@@ -1915,7 +1926,7 @@ fn rewrite(
         Rewrite::SuppressMisspelled(filter) => (
             span,
             filter
-                .apply(suggestions.into_iter().map(|s| s.replacement).collect())
+                .apply(suggestions.into_iter().map(|s| s.replacement).collect())?
                 .into_iter()
                 .map(|replacement| Suggestion { replacement })
                 .collect(),
@@ -1938,7 +1949,7 @@ fn rewrite(
         Rewrite::FindSuggestions(found) => {
             let rendered = suggestions.into_iter().map(|s| s.replacement).collect();
             let original = text.get(span.start..span.end).unwrap_or_default();
-            let out = crate::find_suggestions::finish(found, rendered, original);
+            let out = crate::find_suggestions::finish(found, rendered, original)?;
             (
                 span,
                 out.into_iter()
@@ -1946,7 +1957,7 @@ fn rewrite(
                     .collect(),
             )
         }
-    }
+    })
 }
 
 /// The text of the token(s) captured by the `no`-th (1-based) pattern element, or `None` if that
@@ -2376,6 +2387,8 @@ mod tests {
             message: "Did you mean “should have”?".to_owned(),
             suggestions: vec![suggest(vec![SugPart::Text("should have".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
 
@@ -2425,6 +2438,8 @@ mod tests {
                 word: None,
             }])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
 
@@ -2493,6 +2508,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(parts)],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         }
     }
 
@@ -2596,6 +2613,93 @@ mod tests {
         assert_eq!(replacements(&dropped, text, &analysis), [] as [String; 0]);
     }
 
+    /// A match left without a suggestion is reported without one, unless the rule's `<message>`
+    /// has `suppress_misspelled` too (`PatternRuleMatcher.java:181-184`, v6.8).
+    #[test]
+    fn a_match_whose_suggestions_are_all_dropped_is_reported_without_one() {
+        let (text, analysis) = synth_analysis();
+        let parts = vec![synth_part(2, "ADJ:.*", None)];
+        let mut rule = suppressing_rule(parts);
+        let found = |rule: &Rule| {
+            IrMatcher::with_synthesizer(std::slice::from_ref(rule), Some(german_forms()))
+                .grammar_diagnostics(text, &analysis)
+        };
+        let reported = found(&rule);
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].suggestions, []);
+        rule.needs_suggestion = true;
+        assert_eq!(found(&rule), []);
+    }
+
+    #[test]
+    fn a_rule_without_suggestions_reports_its_message() {
+        let mut rule = rule_of("NOTE", vec![lit("foo"), lit("bar")]);
+        rule.suggestions.clear();
+        rule.message = "\\1 needs no \\2.".to_owned();
+        let regexp = Rule {
+            id: "REGEXP_NOTE".to_owned(),
+            pattern: vec![Construct::Regexp {
+                pattern: "ba[rz]".to_owned(),
+                mark: None,
+                case_sensitive: false,
+            }],
+            ..rule.clone()
+        };
+        let text = "foo bar";
+        let found = IrMatcher::new(&[rule, regexp]).grammar_diagnostics(text, &plain(text));
+        let shown: Vec<_> = found
+            .iter()
+            .map(|d| (d.code.as_str(), &text[d.span.start..d.span.end]))
+            .collect();
+        assert_eq!(shown, [("NOTE", "foo bar"), ("REGEXP_NOTE", "bar")]);
+        assert_eq!(found[0].message, "foo needs no bar.");
+        assert!(found.iter().all(|d| d.suggestions.is_empty()));
+    }
+
+    /// A rule with suggestions this matcher cannot render is skipped, not reported without them.
+    #[test]
+    fn a_rule_whose_suggestions_cannot_be_rendered_is_skipped() {
+        let mut rule = rule_of("X", vec![lit("foo")]);
+        rule.suggestions = vec![suggest(vec![synth_part(1, "X", Some("Y"))])];
+        assert_eq!(IrMatcher::new(&[rule]).rule_count(), 0);
+    }
+
+    #[test]
+    fn picky_rules_run_only_at_the_picky_level() {
+        let plain_rule = rule_of("PLAIN", vec![lit("foo")]);
+        let mut picky = rule_of("PICKY", vec![lit("bar")]);
+        picky.picky = true;
+        let regexp = Rule {
+            id: "PICKY_REGEXP".to_owned(),
+            pattern: vec![Construct::Regexp {
+                pattern: "baz".to_owned(),
+                mark: None,
+                case_sensitive: false,
+            }],
+            ..picky.clone()
+        };
+        // No literal word to index it by, as in LT's EN_QUOTES.
+        let unindexed = Rule {
+            id: "PICKY_UNINDEXED".to_owned(),
+            pattern: vec![re_token("qu.")],
+            ..picky.clone()
+        };
+        let text = "foo bar baz qux";
+        let matcher = IrMatcher::new(&[plain_rule, picky, regexp, unindexed]);
+        let codes = |level| -> Vec<String> {
+            matcher
+                .grammar_diagnostics_at(text, &plain(text), level)
+                .into_iter()
+                .map(|d| d.code)
+                .collect()
+        };
+        assert_eq!(codes(Level::Default), ["PLAIN"]);
+        assert_eq!(
+            codes(Level::Picky),
+            ["PLAIN", "PICKY", "PICKY_REGEXP", "PICKY_UNINDEXED"]
+        );
+    }
+
     /// A lexicon whose tagger knows only these words.
     struct Tagged(&'static [&'static str]);
 
@@ -2669,6 +2773,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(parts)],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let run = |text: &str, words: &[&str]| {
@@ -2762,6 +2868,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let plain = analyze(
@@ -2805,6 +2913,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         }
     }
 
@@ -3041,6 +3151,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![sug],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let literal = IrMatcher::new(&[rule(
             "LIT",
@@ -3121,6 +3233,8 @@ mod tests {
             message: "Did you mean \"have\"?".to_owned(),
             suggestions: vec![suggest(vec![SugPart::Text("should have".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         assert_eq!(matcher.general, [] as [usize; 0]);
@@ -3215,6 +3329,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let hit = analyze("c b", &[("c", &[], &[]), ("b", &[], &[])]);
@@ -3250,6 +3366,8 @@ mod tests {
                 message: String::new(),
                 suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
                 priority: 0,
+                picky: false,
+                needs_suggestion: false,
             };
             let mut a = analyze("its", &[("its", &["PRP$"], &["its"])]);
             a.tokens[0].chunks = chunks.map(|c| c.iter().map(|s| (*s).to_owned()).collect());
@@ -3323,6 +3441,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
 
@@ -3351,6 +3471,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("led".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let filler = vec![("x", &["NN"][..], &["x"][..]); 300];
@@ -3391,6 +3513,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("done, please".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let token = |text: &str, start: usize| {
@@ -3440,6 +3564,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("led".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
 
@@ -3489,6 +3615,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("pet".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         assert_eq!(
@@ -3530,6 +3658,8 @@ mod tests {
                 word: None,
             }])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let diags =
@@ -3570,6 +3700,8 @@ mod tests {
                     word: None,
                 }])],
                 priority: 0,
+                picky: false,
+                needs_suggestion: false,
             };
             let matcher = IrMatcher::new(&[rule]);
             assert_eq!(matcher.rule_count(), 1, "{pattern} must compile");
@@ -3601,6 +3733,8 @@ mod tests {
                 },
             ])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let text = "I have 50 dollars left";
@@ -3624,6 +3758,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("in puncto".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let fix = |text: &str| {
@@ -3648,6 +3784,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let spans = |text: &str, starts: &[usize]| -> Vec<(usize, usize, String)> {
@@ -3721,6 +3859,8 @@ mod tests {
                 },
             ])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let none = Analysis { tokens: vec![] };
         let render = |m: &IrMatcher, text: &str| -> Vec<String> {
@@ -3755,6 +3895,8 @@ mod tests {
                 word: None,
             }])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let analysis = analyze("dutch", &[("dutch", &[], &[])]);
@@ -3780,6 +3922,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         // "run" tagged VB → matches; tagged NN → does not.
@@ -3822,6 +3966,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         }
     }
 
@@ -4060,6 +4206,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[delete]);
         let analysis = analyze("dog", &[("dog", &[], &[])]);
@@ -4084,6 +4232,8 @@ mod tests {
                 word: None,
             }])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[optional]);
         assert_eq!(replacements(&matcher, "dog", &analysis), [] as [String; 0]);
@@ -4200,6 +4350,8 @@ mod tests {
                 },
             ])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         let analysis = |text: &str| plain(text);
@@ -4273,6 +4425,8 @@ mod tests {
                 vec![suggest(parts)]
             },
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         }
     }
 
@@ -4707,9 +4861,12 @@ mod tests {
             found[0].message,
             "You used an adverb ('really') instead of an adjective."
         );
-        // An adverb that is its own adjective, or is not in the table, gives no correction.
-        assert_eq!(weekday_hits(&matcher, "It's a fast car."), []);
-        assert_eq!(weekday_hits(&matcher, "It's a masterly style."), []);
+        // An adverb that is its own adjective, or is not in the table, is reported without a fix.
+        for text in ["It's a fast car.", "It's a masterly style."] {
+            let found = weekday_hits(&matcher, text);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].suggestions, []);
+        }
     }
 
     #[test]
@@ -4760,6 +4917,8 @@ mod tests {
             message: String::new(),
             suggestions: vec![suggest(vec![SugPart::Text("x".to_owned())])],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         };
         let matcher = IrMatcher::new(&[rule]);
         assert_eq!(hits(&matcher, "I have 5$ for you"), 1);

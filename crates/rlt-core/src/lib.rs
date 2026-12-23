@@ -374,8 +374,75 @@ pub trait Engine {
 /// diagnostics, so the cascade and the example oracle are agnostic to which backs it.
 pub trait GrammarChecker {
     /// Produce grammar/style diagnostics for `text`, given its already-computed [`Analysis`] (the
-    /// IR matcher walks the token graph; the nlprule baseline uses `text` directly).
-    fn grammar_diagnostics(&self, text: &str, analysis: &Analysis) -> Vec<Diagnostic>;
+    /// IR matcher walks the token graph; the nlprule baseline uses `text` directly). Only the IR
+    /// matcher has rules that depend on `level`.
+    fn grammar_diagnostics_at(
+        &self,
+        text: &str,
+        analysis: &Analysis,
+        level: Level,
+    ) -> Vec<Diagnostic>;
+
+    /// [`grammar_diagnostics_at`](Self::grammar_diagnostics_at) the default level.
+    fn grammar_diagnostics(&self, text: &str, analysis: &Analysis) -> Vec<Diagnostic> {
+        self.grammar_diagnostics_at(text, analysis, Level::Default)
+    }
+}
+
+/// How strict a check is: LanguageTool's `JLanguageTool.Level`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Level {
+    /// Every rule but the `picky` ones.
+    #[default]
+    Default,
+    /// The rules LanguageTool tags `picky` too: matters of style and typography that many texts
+    /// get wrong on purpose.
+    Picky,
+}
+
+/// A level name that is not one of [`Level`]'s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownLevel(String);
+
+impl std::fmt::Display for UnknownLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "unknown level {:?}: expected \"default\" or \"picky\"",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnknownLevel {}
+
+impl std::str::FromStr for Level {
+    type Err = UnknownLevel;
+
+    /// `default` or `picky`, in any letter case (LanguageTool writes `PICKY`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "default" => Ok(Self::Default),
+            "picky" => Ok(Self::Picky),
+            _ => Err(UnknownLevel(s.to_owned())),
+        }
+    }
+}
+
+impl std::fmt::Display for Level {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Default => "default",
+            Self::Picky => "picky",
+        })
+    }
+}
+
+impl Level {
+    /// Whether a rule runs at this level (`JLanguageTool.java:1228`, v6.8).
+    fn runs(self, picky: bool) -> bool {
+        !picky || self == Self::Picky
+    }
 }
 
 /// Wires the L1 spelling and L2 grammar layers and runs the cascade over text.
@@ -417,12 +484,18 @@ impl<B: Engine + GrammarChecker> Checker<B> {
         }
     }
 
+    /// [`check_at`](Self::check_at) the default level.
+    #[must_use]
+    pub fn check(&self, text: &str) -> Vec<Diagnostic> {
+        self.check_at(text, Level::Default)
+    }
+
     /// Run the full cascade (L1 spelling + L2 grammar) over `text` and return its diagnostics,
     /// ordered by start position, with the overlapping ones LanguageTool would drop removed
     /// ([`overlap::clean_overlapping`]). L1 spelling diagnostics take part with priority 0; LT's
     /// German speller has -3 (`GERMAN_SPELLER_RULE`, `German.java:444`).
     #[must_use]
-    pub fn check(&self, text: &str) -> Vec<Diagnostic> {
+    pub fn check_at(&self, text: &str, level: Level) -> Vec<Diagnostic> {
         let analysis = self.backend.analyze(text);
         let mut diagnostics = spell::spelling_diagnostics(
             &self.backend,
@@ -430,7 +503,7 @@ impl<B: Engine + GrammarChecker> Checker<B> {
             self.alphabet,
             self.spell_message,
         );
-        diagnostics.extend(self.backend.grammar_diagnostics(text, &analysis));
+        diagnostics.extend(self.backend.grammar_diagnostics_at(text, &analysis, level));
         strip_noop_suggestions(text, &mut diagnostics);
         diagnostics.sort_by_key(|d| d.span.start);
         overlap::clean_overlapping(text, diagnostics)
@@ -484,8 +557,13 @@ impl<E: Engine, G: GrammarChecker> Engine for Composite<E, G> {
 }
 
 impl<E: Engine, G: GrammarChecker> GrammarChecker for Composite<E, G> {
-    fn grammar_diagnostics(&self, text: &str, analysis: &Analysis) -> Vec<Diagnostic> {
-        self.grammar.grammar_diagnostics(text, analysis)
+    fn grammar_diagnostics_at(
+        &self,
+        text: &str,
+        analysis: &Analysis,
+        level: Level,
+    ) -> Vec<Diagnostic> {
+        self.grammar.grammar_diagnostics_at(text, analysis, level)
     }
 }
 
@@ -496,7 +574,12 @@ impl<E: Engine, G: GrammarChecker> GrammarChecker for Composite<E, G> {
 pub struct NoGrammar;
 
 impl GrammarChecker for NoGrammar {
-    fn grammar_diagnostics(&self, _text: &str, _analysis: &Analysis) -> Vec<Diagnostic> {
+    fn grammar_diagnostics_at(
+        &self,
+        _text: &str,
+        _analysis: &Analysis,
+        _level: Level,
+    ) -> Vec<Diagnostic> {
         Vec::new()
     }
 }
@@ -528,9 +611,14 @@ impl<B: Engine + GrammarChecker, G: GrammarChecker> Engine for WithGrammar<B, G>
 }
 
 impl<B: Engine + GrammarChecker, G: GrammarChecker> GrammarChecker for WithGrammar<B, G> {
-    fn grammar_diagnostics(&self, text: &str, analysis: &Analysis) -> Vec<Diagnostic> {
-        let mut diagnostics = self.inner.grammar_diagnostics(text, analysis);
-        diagnostics.extend(self.extra.grammar_diagnostics(text, analysis));
+    fn grammar_diagnostics_at(
+        &self,
+        text: &str,
+        analysis: &Analysis,
+        level: Level,
+    ) -> Vec<Diagnostic> {
+        let mut diagnostics = self.inner.grammar_diagnostics_at(text, analysis, level);
+        diagnostics.extend(self.extra.grammar_diagnostics_at(text, analysis, level));
         diagnostics
     }
 }
