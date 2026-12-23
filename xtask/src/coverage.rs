@@ -3,8 +3,9 @@
 //! Resolves the pinned LanguageTool release from Maven Central into `tools/lt-runtime/` (Gradle,
 //! once per version and language), runs `tools/lt-probe/LtProbe.java` over the examples (cached by
 //! a hash of its inputs), and hands both sides to [`rlt_cli::coverage::compare`]. Writes
-//! `target/coverage/<lang>/report.json`, `outcomes.jsonl` and `readings.jsonl` (the tokens we read
-//! differently) and prints a summary. Needs `java`
+//! `target/coverage/<lang>/report.json`, `outcomes.jsonl`, `readings.jsonl` (the tokens we read
+//! differently) and `findings.jsonl` (the findings only one side reports, or has a fix for), and
+//! prints a summary. At the picky level the folder is `<lang>-picky`. Needs `java`
 //! (21+) and `gradle` on `PATH`, `fetch-lt` and the language's built artifacts.
 
 use std::fmt::Write as _;
@@ -15,6 +16,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use rlt_cli::coverage::{self, Cause, CauseCount, CoverageReport, LtSentence};
 use rlt_convert::Example;
+use rlt_core::Level;
 
 const PROBE_DIR: &str = "tools/lt-probe";
 const PROBE_SRC: &str = "tools/lt-probe/LtProbe.java";
@@ -26,11 +28,36 @@ const TOP_RULES: usize = 5;
 /// Rules recorded per cause in the docs' snapshot.
 const RECORDED_RULES: usize = 10;
 
-/// Run the comparison for `cfg` and print the summary; with `record`, also write its totals to
+/// The options of `coverage`.
+#[derive(Debug, clap::Args)]
+pub struct Args {
+    /// Language ISO code.
+    #[arg(long, default_value = "en")]
+    lang: String,
+    /// The level both sides check at: `default`, or `picky` (writes `target/coverage/<lang>-picky/`).
+    #[arg(long, default_value_t = Level::Default)]
+    level: Level,
+    /// Also write the totals to `metrics/coverage/<date>-<commit>/<lang>.json`, a snapshot the
+    /// docs can quote (`docs-metrics --coverage`).
+    #[arg(long)]
+    record: bool,
+}
+
+/// Run the comparison `args` asks for and print the summary; with `record`, also write its totals to
 /// `metrics/coverage/` for the docs (see [`crate::metrics`]).
-pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str, record: bool) -> Result<()> {
+pub fn run(args: &Args, lt_version: &str) -> Result<()> {
+    let cfg = crate::lang_cfg(&args.lang)?;
+    let Args { level, record, .. } = *args;
+    if record && level != Level::Default {
+        bail!(
+            "--record takes the default level only: the docs' snapshots are of what LT reports by default"
+        );
+    }
     let version = lt_version.trim_start_matches('v');
-    let out_dir = PathBuf::from(format!("target/coverage/{}", cfg.code));
+    let out_dir = PathBuf::from(match level {
+        Level::Default => format!("target/coverage/{}", cfg.code),
+        Level::Picky => format!("target/coverage/{}-picky", cfg.code),
+    });
     std::fs::create_dir_all(&out_dir)?;
 
     let grammar = cfg.grammar_xml_path();
@@ -47,7 +74,7 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str, record: bool) -
         .map_err(|e| anyhow::anyhow!("decoding {}: {e}", cfg.grammar_blob_path()))?;
 
     let runtime = ensure_runtime(version, cfg.lt_module)?;
-    let lt = probe(&runtime, cfg.code, version, &examples, &out_dir)?;
+    let lt = probe(&runtime, cfg.code, version, level, &examples, &out_dir)?;
     let engine = rlt_native::NativeEngine::for_lang(cfg)
         .map_err(|e| anyhow::anyhow!("loading the {} engine (build-lang first): {e}", cfg.code))?;
     let synthesizer = rlt_cli::oracle_score::load_synthesizer(cfg, engine.compound_splitter())?;
@@ -70,13 +97,14 @@ pub fn run(cfg: &'static rlt_lang::LangConfig, lt_version: &str, record: bool) -
             synthesizer: synthesizer.as_ref(),
             lexicon: Some(&lexicon),
             compound_rule: compound_rule.as_ref(),
+            level,
         },
     );
 
     write_outputs(&report, &out_dir)?;
     print!("{}", summary(cfg.code, version, &report));
     println!(
-        "details: report.json, outcomes.jsonl and readings.jsonl in {}",
+        "details: report.json, outcomes.jsonl, readings.jsonl and findings.jsonl in {}",
         out_dir.display()
     );
     if record {
@@ -129,6 +157,7 @@ fn probe(
     runtime: &Path,
     code: &str,
     version: &str,
+    level: Level,
     examples: &[Example],
     out_dir: &Path,
 ) -> Result<Vec<LtSentence>> {
@@ -140,7 +169,7 @@ fn probe(
             serde_json::json!({"id": i.to_string(), "text": ex.text})
         )?;
     }
-    let mut keyed = format!("{version}\n{code}\n").into_bytes();
+    let mut keyed = format!("{version}\n{code}\n{level}\n").into_bytes();
     keyed.extend(std::fs::read(PROBE_SRC)?);
     keyed.extend(std::fs::read(PROBE_BUILD)?);
     keyed.extend(input.as_bytes());
@@ -155,7 +184,7 @@ fn probe(
             "running LanguageTool {version} on {} examples…",
             examples.len()
         );
-        run_probe(runtime, code, &input, &cached)?;
+        run_probe(runtime, code, level, &input, &cached)?;
         std::fs::write(&key_file, &key)?;
     }
     let rows: Vec<LtSentence> = std::io::BufReader::new(std::fs::File::open(&cached)?)
@@ -175,7 +204,7 @@ fn probe(
 
 /// Run the probe with `input` on stdin, writing its output to `out` (via a temporary file, so an
 /// interrupted run never leaves a partial cache behind).
-fn run_probe(runtime: &Path, code: &str, input: &str, out: &Path) -> Result<()> {
+fn run_probe(runtime: &Path, code: &str, level: Level, input: &str, out: &Path) -> Result<()> {
     let partial = out.with_extension("jsonl.partial");
     let mut child = Command::new("java")
         .arg("-Xmx4g")
@@ -183,6 +212,7 @@ fn run_probe(runtime: &Path, code: &str, input: &str, out: &Path) -> Result<()> 
         .arg(runtime.join("*"))
         .arg(PROBE_SRC)
         .arg(code)
+        .arg(level.to_string().to_uppercase())
         .stdin(Stdio::piped())
         .stdout(std::fs::File::create(&partial)?)
         .spawn()
@@ -229,8 +259,10 @@ fn write_lines<T: serde::Serialize>(path: &Path, rows: &[T]) -> Result<()> {
 fn write_outputs(report: &CoverageReport, out_dir: &Path) -> Result<()> {
     write_lines(&out_dir.join("outcomes.jsonl"), &report.outcomes)?;
     write_lines(&out_dir.join("readings.jsonl"), &report.token_differences)?;
+    write_lines(&out_dir.join("findings.jsonl"), &report.finding_differences)?;
     let summary = serde_json::json!({
         "totals": report.totals,
+        "findings": report.findings,
         "gaps": report.gaps,
         "false_positives": report.false_positives,
         "analysis": report.analysis,
@@ -294,6 +326,13 @@ fn summary(code: &str, version: &str, r: &CoverageReport) -> String {
         out,
         "false positives ({} correct examples): LT {}, ours {}, ours on LT's analysis {}",
         t.negatives, t.lt_false_positives, t.ours_false_positives, t.ours_on_lt_false_positives,
+    );
+    let f = &r.findings;
+    let _ = writeln!(
+        out,
+        "findings of the same rules on these texts: LT {}, ours {}, both {}; without a \
+         suggestion LT {}, ours {}, both {}",
+        f.lt, f.ours, f.shared, f.lt_without_fix, f.ours_without_fix, f.shared_without_fix,
     );
     let a = &r.analysis;
     let _ = writeln!(

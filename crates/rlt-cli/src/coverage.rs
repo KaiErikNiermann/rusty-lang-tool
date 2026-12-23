@@ -10,12 +10,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::parity;
+use crate::{findings, parity};
 use rayon::prelude::*;
 use rlt_convert::Example;
 use rlt_core::{
     Analysis, Checker, Composite, CompoundRule, Diagnostic, Engine, GrammarChecker, IrMatcher,
-    Lexicon, Reading, Source, Span, Synthesizer, Token,
+    Level, Lexicon, Reading, Source, Span, Synthesizer, Token,
 };
 use rlt_ir::{Construct, Rule};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use crate::oracle_score::EXAMPLES_CLOCK;
 pub struct LtSentence {
     /// The example's index, as sent to the probe.
     pub id: String,
-    /// LT's matches with its default rule set.
+    /// LT's matches with its default rule set, at the level it was run at.
     pub matches: Vec<LtMatch>,
     /// LT's tokens (whitespace excluded) with their readings after disambiguation.
     pub tokens: Vec<LtToken>,
@@ -42,6 +42,10 @@ pub struct LtMatch {
     pub full_id: String,
     /// Whether the rule is implemented in Java rather than as an XML pattern.
     pub java: bool,
+    /// Start of the match in the text, in UTF-16 code units.
+    pub from: usize,
+    /// End of the match, likewise.
+    pub to: usize,
     /// Suggested replacements.
     pub repl: Vec<String>,
 }
@@ -67,8 +71,6 @@ pub enum RuleStatus {
     Filter(String),
     /// The pattern has a construct the converter does not lower (named by its LT element).
     Unsupported(String),
-    /// No suggestion survived lowering, so the rule can never produce a correction.
-    NoSuggestion,
     /// Every suggestion needs inflected forms and no synthesizer is loaded for the language.
     NeedsSynthesizer,
     /// The matcher rejects it otherwise (in practice a regex the `regex` crate cannot compile).
@@ -92,13 +94,7 @@ impl RuleStatus {
                 _ => {}
             }
         }
-        let has_filter = rule
-            .pattern
-            .iter()
-            .any(|c| matches!(c, Construct::Opaque { .. }));
-        if rule.suggestions.is_empty() && !(has_filter && compiles(synthesizer.cloned())) {
-            Self::NoSuggestion
-        } else if compiles(synthesizer.cloned()) {
+        if compiles(synthesizer.cloned()) {
             Self::Compiled
         } else if synthesizer.is_none() && compiles(Some(Arc::new(NoForms))) {
             Self::NeedsSynthesizer
@@ -159,7 +155,6 @@ impl std::fmt::Display for RuleStatus {
             Self::Compiled => f.write_str("compiled"),
             Self::Filter(class) => write!(f, "filter {class}"),
             Self::Unsupported(kind) => write!(f, "unsupported <{kind}>"),
-            Self::NoSuggestion => f.write_str("no suggestion survives lowering"),
             Self::NeedsSynthesizer => {
                 f.write_str("every suggestion needs inflected forms and no synthesizer is loaded")
             }
@@ -203,7 +198,6 @@ impl RuleStatus {
             Self::Compiled => "compiled",
             Self::Filter(_) => "filter",
             Self::Unsupported(_) => "unsupported",
-            Self::NoSuggestion => "no-suggestion",
             Self::NeedsSynthesizer => "needs-synthesizer",
             Self::Uncompilable => "uncompilable",
         }
@@ -350,8 +344,12 @@ pub struct CoverageReport {
     pub outcomes: Vec<Outcome>,
     /// How far the analyses agree, token by token.
     pub analysis: parity::Totals,
-    /// The tokens of LT's that differ.
+    /// How far the findings agree, one by one.
+    pub findings: findings::Totals,
+    /// The findings only one side reports, or only one side has a fix for.
     #[serde(skip)]
+    pub finding_differences: Vec<findings::Difference>,
+    /// The tokens of LT's that differ.
     pub token_differences: Vec<parity::Difference>,
 }
 
@@ -418,10 +416,14 @@ pub fn lt_analysis(text: &str, lt: &LtSentence) -> Analysis {
     Analysis { tokens }
 }
 
-/// The grammar diagnostics of the oracle path (`Checker::check`, grammar source only).
-fn grammar_only<B: Engine + GrammarChecker>(checker: &Checker<B>, text: &str) -> Vec<Diagnostic> {
+/// The grammar diagnostics of the oracle path (`Checker::check_at`, grammar source only).
+fn grammar_only<B: Engine + GrammarChecker>(
+    checker: &Checker<B>,
+    text: &str,
+    level: Level,
+) -> Vec<Diagnostic> {
     checker
-        .check(text)
+        .check_at(text, level)
         .into_iter()
         .filter(|d| d.source == Source::Grammar)
         .collect()
@@ -586,6 +588,8 @@ pub struct MatcherParts<'a> {
     pub lexicon: Option<&'a Arc<dyn Lexicon>>,
     /// The language's compound rule (`DE_COMPOUNDS`, `EN_COMPOUNDS`).
     pub compound_rule: Option<&'a Arc<CompoundRule>>,
+    /// The level both sides are run at.
+    pub level: Level,
 }
 
 /// Compare our pipeline (`engine` + `rules`) with LanguageTool on `examples`.
@@ -606,6 +610,7 @@ pub fn compare<E: Engine + Sync>(
         synthesizer,
         lexicon,
         compound_rule,
+        level,
     } = parts;
     assert_eq!(examples.len(), lt.len(), "one LT row per example");
     // Analyse each sentence once per side; both checkers then read the stored analyses, which is
@@ -655,10 +660,10 @@ pub fn compare<E: Engine + Sync>(
             let runs = Runs {
                 ex,
                 lt: l,
-                ours: grammar_only(&ours, &ex.text),
-                ours_on_lt: grammar_only(&on_lt, &ex.text),
-                raw_on_lt: raw.grammar_diagnostics(&ex.text, &lt_by_text[&ex.text]),
-                raw_ours: raw.grammar_diagnostics(&ex.text, &ours_by_text[&ex.text]),
+                ours: grammar_only(&ours, &ex.text, level),
+                ours_on_lt: grammar_only(&on_lt, &ex.text, level),
+                raw_on_lt: raw.grammar_diagnostics_at(&ex.text, &lt_by_text[&ex.text], level),
+                raw_ours: raw.grammar_diagnostics_at(&ex.text, &ours_by_text[&ex.text], level),
                 ours_analysis: &ours_by_text[&ex.text],
                 lt_analysis: &lt_by_text[&ex.text],
             };
@@ -671,8 +676,15 @@ pub fn compare<E: Engine + Sync>(
         .into_iter()
         .map(|&text| (text, &ours_by_text[text], &lt_by_text[text]));
     let (analysis, token_differences) = parity::compare(pairs);
+    let per_text: Vec<(&str, Vec<Diagnostic>, &LtSentence)> = by_text
+        .par_iter()
+        .map(|(&text, &l)| (text, grammar_only(&ours, text, level), l))
+        .collect();
+    let (findings, finding_differences) = findings::compare(per_text, &ctx.grammar_full_ids);
     CoverageReport {
         analysis,
+        findings,
+        finding_differences,
         token_differences,
         ..summarize(rules, examples, outcomes)
     }
@@ -713,6 +725,8 @@ fn summarize(rules: &[Rule], examples: &[Example], outcomes: Vec<Outcome>) -> Co
         gaps: ranked(gaps),
         false_positives: ranked(fps),
         analysis: parity::Totals::default(),
+        findings: findings::Totals::default(),
+        finding_differences: Vec::new(),
         token_differences: Vec::new(),
         outcomes,
     }
@@ -781,6 +795,8 @@ mod tests {
                 suppress_misspelled: false,
             }],
             priority: 0,
+            picky: false,
+            needs_suggestion: false,
         }
     }
 
@@ -802,6 +818,8 @@ mod tests {
                 rule: rule.to_owned(),
                 full_id: format!("{rule}[1]"),
                 java: false,
+                from: 0,
+                to: words.iter().map(|w| w.encode_utf16().count()).sum(),
                 repl: vec![fix.to_owned()],
             }],
             tokens: words
@@ -917,16 +935,18 @@ mod tests {
     #[test]
     fn attributes_gaps_to_tokenization_and_unrun_rules() {
         // Rule 0 matches the whole word "E-Mail", which our engine splits; rule 1 cannot run.
-        let mut unrunnable = rule("NO_SUG", "foo", "bar");
-        unrunnable.suggestions.clear();
+        let mut unrunnable = rule("UNRUN", "foo", "bar");
+        unrunnable.pattern.push(Construct::Unsupported {
+            kind: "unify".to_owned(),
+        });
         let rules = [rule("EMAIL", "E-Mail", "Mail"), unrunnable];
         let examples = [
             example(0, "EMAIL", "E-Mail", "Mail"),
-            example(1, "NO_SUG", "foo", "bar"),
+            example(1, "UNRUN", "foo", "bar"),
         ];
         let lt = [
             lt_row(0, "EMAIL", "Mail", &["E-Mail"]),
-            lt_row(1, "NO_SUG", "bar", &["foo"]),
+            lt_row(1, "UNRUN", "bar", &["foo"]),
         ];
         let report = compare(
             &SplitEngine,
@@ -940,7 +960,9 @@ mod tests {
             gaps,
             [
                 Some(GapCause::Tokenization),
-                Some(GapCause::NotCompiled(RuleStatus::NoSuggestion))
+                Some(GapCause::NotCompiled(RuleStatus::Unsupported(
+                    "unify".to_owned()
+                )))
             ]
         );
         assert_eq!(

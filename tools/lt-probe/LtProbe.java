@@ -6,7 +6,8 @@
 // `java` is true for rules implemented in Java rather than as XML patterns. Readings are those left
 // after LT's disambiguation, each a [lemma, tag] pair, either of which may be null; "chunks" are the
 // token's chunk tags (`getChunkTags`, empty when the language has no chunker). The language is LT's default
-// variant of the short code given as the only argument (de -> de-DE, en -> en-US).
+// variant of the short code given as the first argument (de -> de-DE, en -> en-US); the second is the level,
+// DEFAULT or PICKY.
 //
 // The class is in a package under `org.junit` on purpose: LT's date filters use 1 January 2014, the year
 // its examples are written for, when a class of such a package is on the call stack
@@ -15,7 +16,7 @@
 // RecentYearFilter, which has no such switch.
 //
 // Run with the runtime `cargo xtask coverage` resolves (see build.gradle):
-//   java -cp 'tools/lt-runtime/<ver>/<lang>/*' tools/lt-probe/LtProbe.java de < in.jsonl > out.jsonl
+//   java -cp 'tools/lt-runtime/<ver>/<lang>/*' tools/lt-probe/LtProbe.java de DEFAULT < in.jsonl > out.jsonl
 
 package org.junit.ltprobe;
 
@@ -42,6 +43,7 @@ public class LtProbe {
     if (lang.getDefaultLanguageVariant() != null) {
       lang = lang.getDefaultLanguageVariant();
     }
+    JLanguageTool.Level level = JLanguageTool.Level.valueOf(args[1]);
     JLanguageTool lt = new JLanguageTool(lang);
     ObjectMapper json = new ObjectMapper();
     PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
@@ -52,7 +54,7 @@ public class LtProbe {
       ObjectNode row = json.createObjectNode();
       row.put("id", req.get("id").asText());
       ArrayNode matches = row.putArray("matches");
-      for (RuleMatch m : lt.check(text)) {
+      for (RuleMatch m : lt.check(text, level)) {
         ObjectNode o = matches.addObject();
         boolean pattern = m.getRule() instanceof AbstractPatternRule;
         o.put("rule", m.getRule().getId());

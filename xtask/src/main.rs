@@ -338,15 +338,7 @@ enum Task {
     /// example LT reproduces and we miss to a cause (rule not run, matcher, tokenization, tags).
     /// Needs `java` 21+ and `gradle`, `fetch-lt` and the language's built artifacts; writes
     /// `target/coverage/<lang>/`. Validated for `en` and `de`.
-    Coverage {
-        /// Language ISO code.
-        #[arg(long, default_value = "en")]
-        lang: String,
-        /// Also write the totals to `metrics/coverage/<date>-<commit>/<lang>.json`, a snapshot the
-        /// docs can quote (`docs-metrics --coverage`).
-        #[arg(long)]
-        record: bool,
-    },
+    Coverage(coverage::Args),
     /// Point the docs at the benchmark run and coverage snapshot they report (`metrics/docs.json`)
     /// and print the pin. Each takes a run id (`<date>-<commit>`) or `latest`; omitted ones keep
     /// their current value.
@@ -420,7 +412,7 @@ fn main() -> Result<()> {
         Task::LangCodes { json, confusion } => lang_codes(json, confusion),
         Task::WebManifest { out, langs } => web_manifest(&out, &langs),
         Task::AuditRules { lang } => audit_rules(lang_cfg(&lang)?),
-        Task::Coverage { lang, record } => coverage::run(lang_cfg(&lang)?, &lt_version(), record),
+        Task::Coverage(args) => coverage::run(&args, &lt_version()),
         Task::DocsMetrics { bench, coverage } => {
             metrics::pin(bench.as_deref(), coverage.as_deref())
         }
@@ -2116,7 +2108,7 @@ fn audit_rules(cfg: &'static rlt_lang::LangConfig) -> Result<()> {
     for text in &sentences {
         let analysis = engine.analyze(text);
         let mut seen_here = std::collections::HashSet::new();
-        for d in ir.grammar_diagnostics(text, &analysis) {
+        for d in ir.grammar_diagnostics_at(text, &analysis, rlt_core::Level::Picky) {
             let matched = text.get(d.span.start..d.span.end).unwrap_or_default();
             if d.suggestions.iter().any(|s| s.replacement == matched) {
                 noop.entry(d.code.clone())

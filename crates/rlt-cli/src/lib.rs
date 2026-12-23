@@ -3,5 +3,6 @@
 //! LanguageTool behind `cargo xtask coverage`.
 
 pub mod coverage;
+pub mod findings;
 pub mod oracle_score;
 pub mod parity;

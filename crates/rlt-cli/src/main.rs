@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand, ValueEnum};
 use rlt_core::{
-    Checker, Composite, ConfusionChecker, Diagnostic, Engine, GrammarChecker, IrMatcher,
+    Checker, Composite, ConfusionChecker, Diagnostic, Engine, GrammarChecker, IrMatcher, Level,
     WithConfusion, WithGrammar,
 };
 use rlt_engine::VendoredEngine;
@@ -44,7 +44,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Lint a text file and print diagnostics (`file:line:col CODE "x" -> "y"`).
+    /// Lint a text file and print diagnostics (`file:line:col CODE "x" -> "y"`, or the rule's
+    /// message in place of the fix where it has none).
     Check {
         /// Path to the UTF-8 text file to check.
         file: PathBuf,
@@ -58,6 +59,9 @@ enum Command {
         /// Ignored for `--matcher nlprule` (which bundles its own analysis).
         #[arg(long, value_enum, default_value_t = AnalysisEngine::Native)]
         engine: AnalysisEngine,
+        /// `default`, or `picky` to run the rules LanguageTool tags picky as well (IR matcher only).
+        #[arg(long, default_value_t = Level::Default)]
+        level: Level,
     },
     /// Convert a LanguageTool grammar.xml into the runtime rkyv artifact.
     Convert {
@@ -141,7 +145,8 @@ fn main() -> Result<()> {
             lang,
             matcher,
             engine,
-        } => run_check(&file, matcher, engine, resolve_lang(&lang)?),
+            level,
+        } => run_check(&file, matcher, engine, level, resolve_lang(&lang)?),
         Command::Convert { grammar, out } => {
             let report = rlt_convert::convert(&grammar, &out)?;
             tracing::info!(
@@ -323,14 +328,13 @@ fn check_with_layers<B: Engine + GrammarChecker>(
     tagger: Option<Tagger<RtenTagSource>>,
     alphabet: &'static str,
     spell_message: &'static str,
-    text: &str,
+    (text, level): (&str, Level),
 ) -> Vec<Diagnostic> {
     let confused = WithConfusion::new(backend, confusion);
     match tagger {
-        Some(t) => {
-            Checker::with_spell(WithGrammar::new(confused, t), alphabet, spell_message).check(text)
-        }
-        None => Checker::with_spell(confused, alphabet, spell_message).check(text),
+        Some(t) => Checker::with_spell(WithGrammar::new(confused, t), alphabet, spell_message)
+            .check_at(text, level),
+        None => Checker::with_spell(confused, alphabet, spell_message).check_at(text, level),
     }
 }
 
@@ -366,8 +370,12 @@ fn run_check(
     file: &std::path::Path,
     matcher: Matcher,
     engine: AnalysisEngine,
+    level: Level,
     cfg: &'static rlt_lang::LangConfig,
 ) -> Result<()> {
+    if level == Level::Picky && matches!(matcher, Matcher::Nlprule) {
+        tracing::warn!("--level picky changes nothing here: nlprule's rules have no picky tag");
+    }
     let text =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
 
@@ -397,7 +405,7 @@ fn run_check(
                 tagger,
                 cfg.spell.alphabet,
                 cfg.spell.message,
-                &text,
+                (&text, level),
             )
         }
         Matcher::Ir => match engine {
@@ -415,7 +423,7 @@ fn run_check(
                     tagger,
                     cfg.spell.alphabet,
                     cfg.spell.message,
-                    &text,
+                    (&text, level),
                 )
             }
             AnalysisEngine::Nlprule => {
@@ -427,7 +435,7 @@ fn run_check(
                     tagger,
                     cfg.spell.alphabet,
                     cfg.spell.message,
-                    &text,
+                    (&text, level),
                 )
             }
         },
@@ -440,15 +448,15 @@ fn run_check(
     Ok(())
 }
 
-/// Render one diagnostic as `path:line:col CODE "span text" -> "suggestion"`.
+/// Render one diagnostic as `path:line:col CODE "span text" -> "suggestion"`, or with the message
+/// after the span text where there is no suggestion.
 fn print_diagnostic(file: &std::path::Path, text: &str, d: &Diagnostic) {
     let (line, col) = line_col(text, d.span.start);
     let span_text = text.get(d.span.start..d.span.end).unwrap_or("");
-    let fix = d
-        .suggestions
-        .first()
-        .map(|s| format!(" -> {:?}", s.replacement))
-        .unwrap_or_default();
+    let fix = d.suggestions.first().map_or_else(
+        || format!(": {}", d.message),
+        |s| format!(" -> {:?}", s.replacement),
+    );
     println!(
         "{}:{}:{}  {}  {:?}{}",
         file.display(),

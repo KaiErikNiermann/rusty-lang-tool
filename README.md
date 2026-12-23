@@ -48,7 +48,7 @@ Each layer slots in additively behind clean traits (`Engine` / `GrammarChecker`,
 | `rlt-engine` | Vendored nlprule analysis engine behind `rlt-core::Engine` |
 | `rlt-core` | Runtime: `Engine`/`GrammarChecker` seams, `Diagnostic` types, L1–L4 cascade composition |
 | `rlt-tagger` | L4 neural edit-tagger: GECToR decoder + `rten` int8 inference + RoBERTa tokenizer |
-| `rlt-cli` | `rlt check <file> [--matcher nlprule\|ir]` / `rlt convert` / `rlt tokens` |
+| `rlt-cli` | `rlt check <file> [--matcher nlprule\|ir] [--level default\|picky]` / `rlt convert` / `rlt tokens` |
 | `rlt-wasm` | `wasm-bindgen` surface for the browser/Node |
 | `pipeline/` | Offline L4 model pipeline (uv + Python): export + int8-quantize the GECToR tagger |
 | `xtask` | `fetch-lt` / `gen-schema` / `fetch-engine` / `build-blob` / `build-l4` / `build-wasm` / `run-oracle` |
