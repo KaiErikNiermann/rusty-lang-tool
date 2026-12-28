@@ -31,7 +31,7 @@ authors = ["Kai Niermann <kai.niermann@googlemail.com>"]
 rkyv = "0.8"
 zerocopy = "0.8"
 # XML + schema codegen (converter)
-quick-xml = "0.42"
+quick-xml = "0.43"
 xsd-parser = "1.6"
 # `quick-xml` feature enables the quick_xml + xml modules the generated deserializers use.
 xsd-parser-types = { version = "0.4", features = ["quick-xml"] }
@@ -44,7 +44,7 @@ serde = { version = "1", features = ["derive"] }
 nlprule = { version = "0.6.4", default-features = false, features = ["regex-fancy"] }
 # Pattern matching (engine)
 regex-automata = "0.4"
-fancy-regex = "0.21"
+fancy-regex = "0.22"
 aho-corasick = "1.1"
 # Dictionaries / FSA
 fst = "0.4"
