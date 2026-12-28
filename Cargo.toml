@@ -31,7 +31,7 @@ authors = ["Kai Niermann <kai.niermann@googlemail.com>"]
 rkyv = "0.8"
 zerocopy = "0.8"
 # XML + schema codegen (converter)
-quick-xml = "0.42"
+quick-xml = "0.43"
 xsd-parser = "1.6"
 # `quick-xml` feature enables the quick_xml + xml modules the generated deserializers use.
 xsd-parser-types = { version = "0.4", features = ["quick-xml"] }
