@@ -1745,6 +1745,15 @@ checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "encoding_rs",
  "memchr",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
  "serde",
 ]
 
@@ -1890,7 +1899,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1980,13 +1989,13 @@ name = "rlt-chunk"
 version = "0.0.0"
 dependencies = [
  "hashbrown",
- "quick-xml",
+ "quick-xml 0.43.0",
  "rkyv",
  "rlt-ir",
  "rustc-hash",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
 ]
 
@@ -2018,7 +2027,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "fst",
- "quick-xml",
+ "quick-xml 0.43.0",
  "regex",
  "rlt-core",
  "rlt-ir",
@@ -2052,7 +2061,7 @@ version = "0.0.0"
 dependencies = [
  "nlprule",
  "rlt-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -2063,7 +2072,7 @@ dependencies = [
  "fst",
  "rkyv",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -2091,7 +2100,7 @@ dependencies = [
  "criterion",
  "fancy-regex 0.22.0",
  "fst",
- "quick-xml",
+ "quick-xml 0.43.0",
  "regex",
  "rkyv",
  "rlt-chunk",
@@ -2103,7 +2112,7 @@ dependencies = [
  "rlt-morfologik",
  "rlt-spell",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-properties",
 ]
 
@@ -2121,7 +2130,7 @@ dependencies = [
  "rlt-morfologik",
  "serde_json",
  "strsim",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
 ]
 
@@ -2135,7 +2144,7 @@ dependencies = [
  "serde",
  "serde_json",
  "similar",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokenizers",
 ]
 
@@ -2339,7 +2348,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tiny_http",
  "tracing",
  "ureq",
@@ -2610,11 +2619,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.27",
 ]
 
 [[package]]
@@ -2630,13 +2639,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -2741,7 +2751,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spm_precompiled",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-normalization-alignments",
  "unicode-segmentation",
  "unicode_categories",
@@ -3295,11 +3305,11 @@ dependencies = [
  "indexmap",
  "parking_lot",
  "proc-macro2",
- "quick-xml",
+ "quick-xml 0.42.0",
  "quote",
  "regex",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "unindent",
  "url",
@@ -3316,9 +3326,9 @@ dependencies = [
  "const-hex",
  "encoding_rs",
  "indexmap",
- "quick-xml",
+ "quick-xml 0.42.0",
  "regex",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -3472,9 +3482,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.10.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",

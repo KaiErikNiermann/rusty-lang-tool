@@ -70,8 +70,10 @@ describe.skipIf(!staged)("checker on the staged English artifacts", () => {
 
   it("runs LanguageTool's picky rules only at the picky level", async () => {
     const text = "Well -- yes.";
-    const codes = async (options?: { level: "default" | "picky" }) =>
-      (await checker.check(text, options)).diagnostics.map((d) => d.code);
+    const codes = async (options?: { level: "default" | "picky" }) => {
+      const { diagnostics } = await checker.check(text, options);
+      return diagnostics.map((d) => d.code);
+    };
     expect(await codes()).not.toContain("TWO_HYPHENS");
     expect(await codes({ level: "default" })).not.toContain("TWO_HYPHENS");
     expect(await codes({ level: "picky" })).toContain("TWO_HYPHENS");
@@ -80,7 +82,8 @@ describe.skipIf(!staged)("checker on the staged English artifacts", () => {
 
   it("reports a problem LanguageTool offers no fix for", async () => {
     const text = "Who's the and why?";
-    const found = (await checker.check(text)).diagnostics.filter((d) => d.suggestions.length === 0);
+    const { diagnostics } = await checker.check(text);
+    const found = diagnostics.filter((d) => d.suggestions.length === 0);
     expect(found.map((d) => d.code)).toContain("THE_CC");
     expect(found.every((d) => d.message !== "")).toBe(true);
   });
